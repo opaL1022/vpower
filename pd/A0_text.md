@@ -56,21 +56,31 @@
 - **tuner 與資料。** SGLang v0.5.19 原始碼的 `benchmark/kernels/fused_moe_triton/tuning_fused_moe_triton_sep.py`，由 `src/pd/moetune/tune_moe.py` 驅動：ray 用 stub、不改 venv、開 up TMA 搜尋、down 有獨立 config。路由用真實文字 8192 token 的 topk dump（`pdm.py --vp-mode dumptopk`）。
 - **搜尋範圍。** M＝1～8192 共 19 點；BLOCK_M 依 M 修剪。
 - **結果。** 合併成 `results/moecfg_tuned/configs/triton_3_7_1/`（up＋`_down`），以 `SGLANG_MOE_CONFIG_DIR` 給兩臂用；server log 確認載入的是這兩個檔。
-- **這一輪的臂。** chunk4096、chunk8192、pdprio、mixfix2048，兩種負載各 2 輪（TAG `a0ta*`／`a0tb*`）。
+- **這一輪的臂。**
+  - TAG `a0ta*`／`a0tb*`：chunk4096、chunk8192、pdprio、mixfix2048，兩種負載各 2 輪。
+  - TAG `a0tm*`（coordinator 決定把 mixed-chunk 算進最強 baseline 之後補跑）：mixed2048 與 mixfix2048 同 job 同節點各 2 輪；(a) 再加 mixed4096、mixfix4096 各 2 輪（rate 網格延伸到 23）；(b) 加 mixed4096、mixed8192 各 1 輪。
+  - (a) 第一次跑的 mixed4096／mixed8192（848415）在 17 req/s 時仍 ≥98.9% 達標，網格不夠高，改名為 `scout_a0tmxa1_*`，不計分。
 
-## 結果：Qwen3-30B-A3B（預設 MoE config）
+## 主比較：Qwen3-30B-A3B，兩臂都用本機 tune 的 MoE config，最強 baseline 含 mixed-chunk
+
+**規則（coordinator 決定，使用者可推翻）。**
+- 最強 baseline 的候選是 SGLang 原生設定：chunked（`chunk*`）與 mixed-chunk（`mixed*`）。
+- 帶 FA3 修補的 `mixfix*` 是「修過人為因素」的版本，單獨列出，不參加最強 baseline 的評選。pd_prio 是我們的 patch，也不參加。
+- 排名先用最嚴的門檻（各候選 solo 的 TTFT_solo 與 TPOT_solo 分別取最小）排，第一名就是最強 baseline。
+- 主表依 SCOREBOARD 的字面規定，用最強 baseline 自己的 rep-1 solo 當門檻。若它不是最嚴的那組，表下另附「最嚴門檻」的版本。
+- 同一 TAG 裡同名的臂，第二份標成 `<arm>@a0tm`（例如與 mixed2048 同 job 的 mixfix2048）。
+
+{{A0_MAIN}}
+
+## 結果：Qwen3-30B-A3B，預設 MoE config（只比 chunked；mixed-chunk 決定之前的紀錄）
 
 {{A0_30B}}
 
-## 結果：Qwen3-30B-A3B，兩臂都用本機 tune 的 MoE config
-
-{{A0_30B_TUNED}}
-
-## 結果：Qwen3-8B-FP8（dense 對照）
+## 結果：Qwen3-8B-FP8（dense 對照；只比 chunked，同上）
 
 {{A0_8B}}
 
-各 rate 點的完整表（tok/s、達標率、TTFT p50／p99、TPOT p50／p99、P99 TBT）在 `results/a0/A0_<a0|a0t|a8>_detail.md`。
+各 rate 點的完整表（tok/s、達標率、TTFT p50／p99、TPOT p50／p99、P99 TBT）在 `results/a0/A0_<a0t_a0tm|a0|a8>_detail.md`。
 
 ## 觀察（數字取自上表；goodput 單位 req/s，tight＝k 7.5、90% 達標）
 
@@ -93,10 +103,27 @@
   - 這三個臂同在打包 job 847689（hgpn028）。同一包裡 overlap 開的 mixed2048 第 2 輪與第 1 輪完全相同（17.25）。
   - 推論：overlap 關掉時每一步 GPU 都要等 CPU 排程，對 CPU 速度或爭用最敏感。未驗證。這三格兩個值都保留，結論只用「noov 一律較差」，不用它們的確切值。
 
-**30B，兩臂都用本機 tune 的 MoE config（a0t）**
-- (a)：chunk8192 13.31→13.42／13.46（+1%），loose 90% 15.1→16.7（+10%）。pd_prio 13.12→13.86／13.98（+6%），變成比 chunk8192 高 3%。mixfix 13.50→14.06／13.85（+3%）。
-- (b)：chunk8192 15.46→15.79／15.72（+2%）；mixfix 17.25→17.48／17.43（+1%）；pd_prio 仍 <6（TTFT）。
-- 推論：tune 主要改善 decode 步（M=bs 的 MoE），在 decode 時間佔比高、TPOT 決定 loose 門檻的情況收益較大。pd_prio 的 decode 是純 decode 呼叫，吃到的好處比 chunked 臂多。
+**主比較（30B，tuned MoE，最強 baseline 含 mixed-chunk）**
+- **(a) 最強 baseline 是 mixed4096：tight 90% goodput 17.20／17.20。**
+  - chunk8192 是 13.42／13.47，mixed4096 高 28%。mixed2048 只有 13.68／13.69。
+  - 原因：(a) 的輸入超過 2048 token，mixed2048 每個 prompt 要分兩個 chunk，TTFT 多一步（TTFT_solo 51 對 42 ms）。chunk 4096 時一個 prompt 一次併進 decode 步。
+  - 13 req/s 時，mixed4096 的 TPOT p50 15.0 ms、P99 TBT 53 ms；chunk8192 是 18.7 ms、101 ms。
+  - mixed4096 在 17 req/s 時仍 99.9% 達標，19 req/s 時 0%（TTFT 3.3 s）。這時輸出吞吐約 4,300 tok/s，約 16.8 req/s，已到吞吐上限。所以 goodput 等於飽和吞吐，17.20 是 17 與 19 之間的線性內插，實際交叉點在這兩點之間。
+  - mixed4096 兩輪同 job 同節點（hgpn003），所以 Δ 0.00 不代表跨節點的散布。
+- **(b) 最強 baseline 是 mixed4096≈mixed2048≈mixed8192（17.43／17.43／17.42）**，比 chunk8192（15.78／15.71）高 11%。主表用 mixed4096 的 solo；三者的 solo 幾乎相同（TTFT_solo 19.7～20.9 ms）。
+- **門檻。**
+  - (a)：最強 baseline mixed4096 的 solo（TTFT_solo 42.1 ms、TPOT_solo 3.61 ms）正好就是各候選中最嚴的，所以只有一組門檻。
+  - (b)：mixed4096 的 solo（19.7 ms、3.54 ms）也是最嚴的。
+  - 先前擔心「若以 mixed2048 為 baseline，(a) 的 TTFT 門檻會鬆 18%」，因為最強的是 mixed4096，這件事不成立。
+- **修過人為因素的版本（FA3 修補）。**
+  - (a)：mixfix4096 17.20／17.20，與 mixed4096 完全相同。
+  - (b)：mixfix2048 17.47～17.49，mixed2048 17.39～17.47，差 ≤0.1（同 job 同節點那一對是 17.47／17.49 對 17.39／17.47）。
+  - 這兩種負載的 prefill chunk 都 ≥512 token，修補只影響 16～256 token 的 chunk，所以沒有差別。
+- **pd_prio 對最強 baseline。**
+  - (a)：13.80／13.95，低 19%。tight 99% 只有 9.00／8.40。
+  - (b)：<6（TTFT）。
+  - 原因見下面「pd_prio 的 TTFT 尾巴拆解」。
+- **tune 過的 MoE config 的效果**（都用 chunk8192 的門檻，tuned 對預設）：chunk8192 (a) 13.31→13.42（+1%）、(b) 15.46→15.75（+2%）；pd_prio (a) 13.12→13.86（+6%）。
 
 **8B dense（a8）**
 - (a)：最強 chunk 是 chunk2048≈chunk4096（12.20／12.43、12.20／12.11）；mixed2048 13.23（+8%）；pd_prio 12.58／12.56（+3%）。
@@ -110,11 +137,14 @@
 - 修補對 A0 的排名沒有影響，但對 ShareGPT 型短輸入會有影響（未量）。
 
 **對 SCOREBOARD 的意義**
-- 「最強 baseline」若只算 chunked（不混批次）：(a)、(b) 都是 chunk8192（與 chunk4096 打平），本頁門檻即取它的 solo。
-- 若把 `--enable-mixed-chunk` 也算成 baseline 的一種設定：(b) 的最強 baseline 是 mixed2048，高 11.6%；(a) 也略高。它的 solo 與 chunk8192 幾乎相同（decode-only 的單一 request 路徑一樣），門檻不變，但被比較的對象應換成 mixed2048。
-- 這需要使用者決定，本頁兩種都列。
-- **本機 tune 的 MoE config 應該兩臂都套**（+1%～6%），之後的比較建議都以 a0t 這組為基準。
-- 還沒處理、兩臂對稱的人為因素：DeepGEMM 在 M≈2048 的 o_proj 選錯設定（MEASURE「DeepGEMM num_sms 掃描」）。(a) 的 2048-token prefill 正好落在這個點，修正後 (a) 的所有臂都可能再快。
+- 依 coordinator 的決定，最強 baseline 含 mixed-chunk，並套 tune 過的 MoE config：
+  - (a)：mixed4096，17.20 req/s。
+  - (b)：mixed4096（≈mixed2048／8192），17.43 req/s。
+  - 兩者的 solo 都是各候選中最嚴的，門檻就取它們的 solo。
+- 「修過人為因素」的版本（FA3 修補）在這兩種負載下與原版相同，所以不改變排名。
+- 只看 chunked 的舊結論（chunk8192≈chunk4096）保留在「預設 MoE config」那張表，作為歷史紀錄。
+- 還沒處理、兩臂對稱的人為因素：DeepGEMM 在 M≈2048 的 o_proj 選錯設定（MEASURE「DeepGEMM num_sms 掃描」）。
+- mixed-chunk 只試了 2048／4096／8192，沒有試 1024 以下，也沒有搭配 overlap 關閉。
 
 ## pd_prio 的 TTFT 尾巴拆解（只用現有 log，沒有新 job）
 
@@ -171,11 +201,16 @@
 - 每個 rate 點 1,000 request，丟前後 10% 後各 800 筆；goodput 是 rate 網格上線性內插，網格間距 2～4 req/s。標「>=」或「<」的是落在網格外。
 - 兩輪重複多在不同節點（表中列出）。打包 job 讓同一比較的臂同節點，但第 1 輪是單卡 job，分散在多個節點。
 - 排隊延遲是用 TTFT − TTFT_solo 近似。
-- 8B 只跑 6 個臂；MoE tune 只做 30B（8B 是 dense）。
+- 8B 只跑 6 個臂；MoE tune 只做 30B（8B 是 dense）。8B 沒有補跑 mixed4096，所以 8B 的表仍是「只比 chunked」的規則。
+- 主比較裡 mixed2048／mixfix2048（a0tm）與 mixed4096／mixfix4096 的兩輪都在同一個 job、同一節點，同時跑。它們的 Δ 反映的是同機重複，不是跨節點散布；跨節點散布請看 chunk 臂（≤0.2）。
 
 ## SU
 
 - 本頁與同期 microbench（MEASURE「A1 前置」、X1、X2、第 4 臂前置）合計：126 個 job，**約 1,471 SU**（sacct billing × elapsed × 5，2026-11-23 20:30 起）。
 - 主要是打包 job（約 848）與第 1 輪單卡 serving job（約 549）。
 - 第 1 輪最初沒有綁核的 job 已取消，沒有計入結果。
+- **coordinator 決定之後的續作（2026-11-24 02:54～03:44）：8 個 job，約 233 SU。**
+  - mixed-chunk 主比較：848394、848395、848415、848468，約 222 SU。
+  - 不同步並行的二分、sanitizer 與 (1)–(4) 臂：848419、848427、848436、848437，約 11 SU（見 MEASURE「不同步並行（續）」）。
+  - pd_prio 的 TTFT 拆解只用現有 log，沒有花 SU。
 

@@ -1,0 +1,26 @@
+== node 25a-hgpn003 2026-11-24T03:23:56+08:00 port 31133 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=a in=2048 out=256 arms=mixfix4096 rates=6 9 11 13 15 17 19 21 23 nreq=1000 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 38, 124.55 W, 1980 MHz, 0x0000000000000000
+   cpus: server 74,77,78,79,80,81,82,83 | client 84,85 ; triton 3.7.1
+== arm mixfix4096 03:23:57 39, 0x0000000000000000
+   env: PYTHONPATH=/work/<user>/vp/pd/fa3fix VP_FA3_MIXED_SPLITS=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 31133 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 128 --disable-radix-cache --chunked-prefill-size 4096 --enable-mixed-chunk   (taskset -c 74,77,78,79,80,81,82,83)
+   healthy=1 after ~102 s
+   mixfix4096.warm rc=0 03:26:00 Output token throughput (tok/s)=3591.93 Median TTFT (ms)=980.96 Median TPOT (ms)=13.51 P99 ITL (ms)=56.78 
+   mixfix4096.solo rc=0 03:27:20 Output token throughput (tok/s)=265.66 Median TTFT (ms)=42.24 Median TPOT (ms)=3.61 P99 ITL (ms)=3.67 
+   mixfix4096.r6 rc=0 03:30:22 Output token throughput (tok/s)=1589.08 Median TTFT (ms)=51.29 Median TPOT (ms)=7.88 P99 ITL (ms)=32.50 
+   mixfix4096.r9 rc=0 03:32:31 Output token throughput (tok/s)=2349.37 Median TTFT (ms)=56.99 Median TPOT (ms)=10.47 P99 ITL (ms)=38.43 
+   mixfix4096.r11 rc=0 03:34:26 Output token throughput (tok/s)=2706.00 Median TTFT (ms)=61.13 Median TPOT (ms)=12.25 P99 ITL (ms)=44.00 
+   mixfix4096.r13 rc=0 03:36:08 Output token throughput (tok/s)=3167.80 Median TTFT (ms)=69.47 Median TPOT (ms)=14.81 P99 ITL (ms)=53.44 
+   mixfix4096.r15 rc=0 03:37:37 Output token throughput (tok/s)=3729.84 Median TTFT (ms)=86.36 Median TPOT (ms)=19.49 P99 ITL (ms)=58.98 
+   mixfix4096.r17 rc=0 03:39:02 Output token throughput (tok/s)=3945.04 Median TTFT (ms)=98.97 Median TPOT (ms)=22.71 P99 ITL (ms)=61.33 
+   mixfix4096.r19 rc=0 03:40:22 Output token throughput (tok/s)=4287.15 Median TTFT (ms)=3378.69 Median TPOT (ms)=28.41 P99 ITL (ms)=68.02 
+   mixfix4096.r21 rc=0 03:41:41 Output token throughput (tok/s)=4377.32 Median TTFT (ms)=4320.03 Median TPOT (ms)=28.14 P99 ITL (ms)=67.79 
+   mixfix4096.r23 rc=0 03:43:01 Output token throughput (tok/s)=4296.12 Median TTFT (ms)=4836.82 Median TPOT (ms)=28.29 P99 ITL (ms)=63.40 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"e016c8bece234713
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   log: [vp_fa3] patched FlashAttentionBackend.forward_extend (mixed batches -> num_splits=1)
+   log: [vp_fa3] mixed extend batch #1: 35 reqs, max q 2073, num_splits 0 -> 1
+   log: [vp_fa3] mixed extend batch #10: 51 reqs, max q 2073, num_splits 0 -> 1
+   log: [vp_fa3] mixed extend batch #100: 34 reqs, max q 2129, num_splits 0 -> 1
+   log: [vp_fa3] mixed extend batch #1000: 37 reqs, max q 2170, num_splits 0 -> 1
+54M	/work/<user>/vp/a0tma2_848468_g3
+== done 2026-11-24T03:43:11+08:00

@@ -88,7 +88,7 @@ P0 = pd_prio TTFT_solo median 90.5 ms; chunk solo (chunk8192.solo.json) 20.0 ms;
 | 20 | 405 | 2.00 | 42% | 120 / 188 | 1.00 | 80.0 / 171 | 125 | 4552 / 4463 / 9168 | 4432 | +30 |
 
 ### a8a1_847855_g1 (hgpn003)
-skip: results/a0/a8a1_847855_g1: 0 segments for 0 rates (solo segment None)
+skip: /home/<user>/Documents/vpower/results/a0/a8a1_847855_g1: 0 segments for 0 rates (solo segment None)
 
 ### a8a1_848104_g0 (hgpn005)
 P0 = pd_prio TTFT_solo median 47.4 ms; chunk solo (chunk4096.solo.json) 45.7 ms; prefill run_batch CPU per call p50 32 ms (p10 30, p90 33)
@@ -102,7 +102,7 @@ P0 = pd_prio TTFT_solo median 47.4 ms; chunk solo (chunk4096.solo.json) 45.7 ms;
 | 17 | 224 | 3.78 | 6% | 246 / 561 | 1.00 | 31.0 / 88 | 113 | 2562 / 2662 / 5688 | 2316 | +198 |
 
 ### a8a2_847952_g1 (hgpn013)
-skip: results/a0/a8a2_847952_g1: 0 segments for 0 rates (solo segment None)
+skip: /home/<user>/Documents/vpower/results/a0/a8a2_847952_g1: 0 segments for 0 rates (solo segment None)
 
 ### a8a2_848147_g0 (hgpn005)
 P0 = pd_prio TTFT_solo median 47.4 ms; chunk solo (chunk4096.solo.json) 46.5 ms; prefill run_batch CPU per call p50 32 ms (p10 31, p90 34)
@@ -116,7 +116,7 @@ P0 = pd_prio TTFT_solo median 47.4 ms; chunk solo (chunk4096.solo.json) 46.5 ms;
 | 17 | 272 | 3.07 | 15% | 119 / 192 | 1.00 | 31.0 / 90 | 116 | 2527 / 2700 / 5439 | 2408 | +71 |
 
 ### a8b1_847887_g1 (hgpn026)
-skip: results/a0/a8b1_847887_g1: 0 segments for 0 rates (solo segment None)
+skip: /home/<user>/Documents/vpower/results/a0/a8b1_847887_g1: 0 segments for 0 rates (solo segment None)
 
 ### a8b1_848146_g0 (hgpn002)
 P0 = pd_prio TTFT_solo median 43.8 ms; chunk solo (chunk4096.solo.json) 17.9 ms; prefill run_batch CPU per call p50 38 ms (p10 36, p90 40)
@@ -129,7 +129,7 @@ P0 = pd_prio TTFT_solo median 43.8 ms; chunk solo (chunk4096.solo.json) 17.9 ms;
 | 19 | 602 | 1.33 | 70% | 80 / 143 | 0.99 | 83.2 / 169 | 125 | 4616 / 4988 / 9479 | 4536 | +36 |
 
 ### a8b2_847998_g1 (hgpn001)
-skip: results/a0/a8b2_847998_g1: 0 segments for 0 rates (solo segment None)
+skip: /home/<user>/Documents/vpower/results/a0/a8b2_847998_g1: 0 segments for 0 rates (solo segment None)
 
 ### a8b2_848182_g0 (hgpn018)
 P0 = pd_prio TTFT_solo median 42.4 ms; chunk solo (chunk4096.solo.json) 19.0 ms; prefill run_batch CPU per call p50 37 ms (p10 36, p90 39)

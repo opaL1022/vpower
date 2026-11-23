@@ -1,0 +1,21 @@
+== node 25a-hgpn040 2026-11-24T03:03:20+08:00 port 32605 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=b in=512 out=512 arms=mixed4096 rates=6 10 13 15 17 20 nreq=1000 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 39, 123.75 W, 1980 MHz, 0x0000000000000000
+   cpus: server 80,81,82,83,84,85,86,87 | client 88,89 ; triton 3.7.1
+== arm mixed4096 03:03:21 39, 0x0000000000000000
+   env: X=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 32605 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 128 --disable-radix-cache --chunked-prefill-size 4096 --enable-mixed-chunk   (taskset -c 80,81,82,83,84,85,86,87)
+   healthy=1 after ~96 s
+   mixed4096.warm rc=0 03:05:19 Output token throughput (tok/s)=6865.85 Median TTFT (ms)=289.04 Median TPOT (ms)=8.69 P99 ITL (ms)=9.26 
+   mixed4096.solo rc=0 03:07:34 Output token throughput (tok/s)=280.20 Median TTFT (ms)=19.75 Median TPOT (ms)=3.54 P99 ITL (ms)=3.58 
+   mixed4096.r6 rc=0 03:10:37 Output token throughput (tok/s)=3153.80 Median TTFT (ms)=29.35 Median TPOT (ms)=7.34 P99 ITL (ms)=14.57 
+   mixed4096.r10 rc=0 03:12:37 Output token throughput (tok/s)=5128.53 Median TTFT (ms)=33.19 Median TPOT (ms)=8.58 P99 ITL (ms)=16.74 
+   mixed4096.r13 rc=0 03:14:19 Output token throughput (tok/s)=6224.21 Median TTFT (ms)=35.74 Median TPOT (ms)=9.90 P99 ITL (ms)=18.11 
+   mixed4096.r15 rc=0 03:15:51 Output token throughput (tok/s)=7096.18 Median TTFT (ms)=37.92 Median TPOT (ms)=10.74 P99 ITL (ms)=20.73 
+   mixed4096.r17 rc=0 03:17:14 Output token throughput (tok/s)=8158.87 Median TTFT (ms)=41.98 Median TPOT (ms)=11.94 P99 ITL (ms)=22.71 
+   mixed4096.r20 rc=0 03:18:32 Output token throughput (tok/s)=8843.91 Median TTFT (ms)=420.19 Median TPOT (ms)=12.96 P99 ITL (ms)=26.24 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"e191d2318b2d456c
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   log: [2026-11-24 03:18:33] ERROR:    Traceback (most recent call last):
+   log: Traceback (most recent call last):
+   log: asyncio.exceptions.CancelledError
+69M	/work/<user>/vp/a0tmb1_848415_g2
+== done 2026-11-24T03:18:44+08:00

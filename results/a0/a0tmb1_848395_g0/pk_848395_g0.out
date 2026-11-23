@@ -1,0 +1,18 @@
+== node 25a-hgpn028 2026-11-24T02:54:41+08:00 port 32589 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=b in=512 out=512 arms=mixed2048 rates=6 10 13 15 17 20 nreq=1000 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 39, 123.45 W, 1980 MHz, 0x0000000000000000
+   cpus: server 6,7,8,9,10,11,18,19 | client 20,21 ; triton 3.7.1
+== arm mixed2048 02:54:42 39, 0x0000000000000000
+   env: X=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 32589 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 128 --disable-radix-cache --chunked-prefill-size 2048 --enable-mixed-chunk   (taskset -c 6,7,8,9,10,11,18,19)
+   healthy=1 after ~108 s
+   mixed2048.warm rc=0 02:56:55 Output token throughput (tok/s)=6699.84 Median TTFT (ms)=328.11 Median TPOT (ms)=8.78 P99 ITL (ms)=30.28 
+   mixed2048.solo rc=0 02:59:14 Output token throughput (tok/s)=278.11 Median TTFT (ms)=20.86 Median TPOT (ms)=3.56 P99 ITL (ms)=3.80 
+   mixed2048.r6 rc=0 03:02:20 Output token throughput (tok/s)=3151.97 Median TTFT (ms)=31.09 Median TPOT (ms)=7.35 P99 ITL (ms)=13.71 
+   mixed2048.r10 rc=0 03:04:22 Output token throughput (tok/s)=5126.24 Median TTFT (ms)=35.31 Median TPOT (ms)=8.60 P99 ITL (ms)=16.19 
+   mixed2048.r13 rc=0 03:06:07 Output token throughput (tok/s)=6220.22 Median TTFT (ms)=38.42 Median TPOT (ms)=9.93 P99 ITL (ms)=19.14 
+   mixed2048.r15 rc=0 03:07:43 Output token throughput (tok/s)=7092.48 Median TTFT (ms)=41.19 Median TPOT (ms)=10.77 P99 ITL (ms)=20.95 
+   mixed2048.r17 rc=0 03:09:08 Output token throughput (tok/s)=8156.79 Median TTFT (ms)=45.02 Median TPOT (ms)=12.03 P99 ITL (ms)=23.30 
+   mixed2048.r20 rc=0 03:10:29 Output token throughput (tok/s)=8820.66 Median TTFT (ms)=480.35 Median TPOT (ms)=13.00 P99 ITL (ms)=29.02 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"1f1334d5e58f496f
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+69M	/work/<user>/vp/a0tmb1_848395_g0
+== done 2026-11-24T03:10:40+08:00

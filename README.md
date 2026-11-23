@@ -1179,3 +1179,18 @@ E2E／G it/s／平均 W：none 362、364、356／~354／~695；all（無人超�
 - decode 在少 SM 上變慢的原因：fused_moe 是在路上資料不足（occupancy 24%、DRAM 58%）；FA3 decode 是 grid 不縮造成的 wave 量化加在路上資料不足。分區內 tune 讓 MoE −18%。
 - DeepGEMM 在 o_proj M=2048 時，num_sms=132 選到 256×128／3 段／無 multicast，比 num_sms=104 那組慢 2.3 倍。
 - 打包多卡 job（`jobs/pack4.job.sh`）帶每卡健康檢查；hgpn012 gpu2 GEMM 慢 18%，已排除（`results/node_health.csv`）。
+
+## A0 主比較改含 mixed-chunk＋不同步並行恢復（2026-11-24 02:54～03:44；8 個 job，約 233 SU；詳見 `pd/A0.md` 主比較、`pd/MEASURE.md`「不同步並行（續）」）
+- 依 coordinator 決定，最強 baseline 含 mixed-chunk，並套 tune 過的 MoE config。
+  - (a) 是 mixed4096，17.20 req/s，比 chunk8192 的 13.42 高 28%；mixed2048 只有 13.68，因為 2048+ token 的 prompt 要切兩個 chunk。
+  - (b) 是 mixed4096≈mixed2048≈mixed8192，17.43，比 chunk8192 的 15.75 高 11%。
+  - FA3 修補版與原版相同。pd_prio 在 (a) 低 19%，(b) <6。
+- pd_prio 的 TTFT 尾巴（只用現有 log）：
+  - 根本原因是 prefill 本身慢。eager prefill 每次呼叫 CPU 約 82 ms，與 token 數無關；solo TTFT 是 chunk 臂的 2.3～5 倍。
+  - 單一 prefill 槽因此在 13 req/s 時已忙 87%，造成排隊。
+  - 被 decode 優先權餓到的部分 ≤12 ms。
+- 不同步並行：
+  - IMA 的條件是「graph 在一般 stream capture、到 green-context stream 並行 replay」。改在分區 stream 上 capture 後消失。
+  - 共用的 graph pool 與 `num_token_non_padded` 已隔離。sanitizer 沒有定位到 kernel：主機端 cuGraphLaunch 出現 segfault，沒有任何 device 端錯誤。
+  - 分區 48｜84 SM 時，並行 decode 慢 28%～39%：MoE 與 attention 各約 +30%，干擾來自記憶體系統。prefill 慢 19%～26%。
+  - 整卡臂 (1) 有 1 個 token 的 argmax 與單跑不同，依關卡沒有量，待決定。

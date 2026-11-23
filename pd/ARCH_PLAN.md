@@ -51,3 +51,16 @@ PD 分離的初衷是兩個 phase 特性不同、要分開調。既有同卡 PD 
 3. 分開跑不能共用權重 → 以 expert 為單位延後 prefill 的 MoE，等 decode 讀到該 expert（4.72 MB，L2 50 MB 放得下）時一起算；進階版用 DSM／multicast 分給 prefill CTA。驗證：X2（連續兩個 kernel 用同 expert 的 L2 命中）。
 4. prefill 形狀不定錄不成 graph → chunk 限幾個固定檔位，在 prefill green context 內逐檔錄 graph（graph 節點綁擷取時的 context 反而有利）。
 5. 投機解碼 drafter 吃不滿 GPU → 同卡 PD 在空檔跑 prefill。
+
+## 2026-11-23 晚：依原始出發點分類（使用者原則：PD 分離＝解耦，單卡＝更細粒度；只加強或補足）
+| 做法 | 判斷 |
+|---|---|
+| 分區感知 kernel 設定（sm_margin／num_sms、MoE 依 phase×SM 數） | ✓ 加強解耦 |
+| decode 改 TMA，少數 SM 吃滿頻寬（X1） | ✓ 更細粒度 |
+| FA3 有界讓路（tile 級搶占） | ✓ 更細粒度 |
+| 每分區固定 chunk 檔位錄 prefill graph | ✓ 補足 |
+| 投機參數只依 decode 調、drafter 空檔跑 prefill | ✓ 加強 |
+| 雙 layout 權重 | ✓ 補足 |
+| A1 單卡 ConfluxServe、A2 decode 主導錯層混合 | ✗ 違背（重新耦合）→ 只當參考 |
+| 以 expert 為單位延後 prefill MoE（X2） | △ 張力：prefill 進度綁 decode 的 expert 讀取 → 排在解耦類之後 |
+| A4 DSM 共用權重 tile | △ 張力；使用者要求保留，定位「非共用不可時的最小耦合（try-wait 不等待）」 |

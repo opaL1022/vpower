@@ -970,6 +970,141 @@ def dumptopk(mr, T, corpus, off, outdir, n=8192):
     log(f"dumptopk: wrote 100 files of shape {tuple(caps[0][0].shape)} to {outdir}")
     return off
 
+
+# ---- GC2: partition-aware launch sizing on green contexts. Prefill-side work is either FA3 prefill attention (with or
+# without sm_margin = 132 - prefill SMs, injected into flash_attn_with_kvcache) or a DeepGEMM FP8 GEMM (layer o_proj on
+# n prefill tokens, with or without deep_gemm.set_num_sms(prefill SMs)). Decode attention runs on the decode partition.
+# Reports alone / concurrent (layer-synchronous) times and the launched grids (torch.profiler).
+@torch.no_grad()
+def gc2bench(mr, T, corpus, dec_all, pctx, off, reps, bss, pcfg, gemm_ns):
+    import ctypes, json as _j
+    import deep_gemm
+    import sglang.srt.layers.attention.flashattention_backend as fab
+    from torch.cuda.streams import ExternalStream
+    from sglang.srt.model_executor.forward_context import forward_context, ForwardContext
+    lib = ctypes.CDLL(os.environ.get("VP_GC_LIB", "vp_gc.so"))
+    be, attn, hd3 = _attn_ctx(mr)
+    layers = mr.model.model.layers
+    nl = len(attn); dev = torch.device("cuda"); main = torch.cuda.current_stream()
+    NSM = torch.cuda.get_device_properties(0).multi_processor_count
+    margin = [0]
+    orig_fa = fab.flash_attn_with_kvcache
+    def fa_wrap(*a, **k):
+        if margin[0]:
+            k["sm_margin"] = margin[0]
+        return orig_fa(*a, **k)
+    fab.flash_attn_with_kvcache = fa_wrap
+    dg_default = deep_gemm.get_num_sms()
+    log(f"gc2: device SMs {NSM}, deep_gemm default num_sms {dg_default}")
+    splits = {}
+    for ndg in (4, 6, 8):
+        gd = list(range(ndg)); gp = [g for g in range(16) if g not in gd]
+        A = (ctypes.c_int * len(gp))(*gp); B = (ctypes.c_int * len(gd))(*gd)
+        out = (ctypes.c_ulonglong * 2)(); sms = (ctypes.c_int * 2)()
+        if lib.vp_gc_streams(A, len(gp), B, len(gd), out, sms) != 0:
+            continue
+        splits[ndg] = (ExternalStream(stream_ptr=out[1], device=dev), ExternalStream(stream_ptr=out[0], device=dev),
+                       int(sms[1]), int(sms[0]))
+    full_hi = torch.cuda.Stream(priority=-1); full_lo = torch.cuda.Stream(priority=0)
+    D = {bs: _mkx(be, Step(mr, dec_all[:bs], None, 0, 0, 0, None, mode="decode"), hd3) for bs in bss}
+    P = {}
+    for (c, n) in pcfg:
+        P[(c, n)] = _mkx(be, Step(mr, [], pctx, c, n, off, corpus), hd3); off += n + 3
+    G = {n: torch.randn(n, layers[0].self_attn.o_proj.input_size, device=dev, dtype=torch.bfloat16) for n in gemm_ns}
+    # prefill-side work: ("attn", key) or ("gemm", n); limit = None (unrestricted) or #SMs of the prefill partition
+    def pwork(kind, key, li, limit):
+        if kind == "attn":
+            margin[0] = (NSM - limit) if limit else 0
+            try:
+                _call(be, attn, P[key], li)
+            finally:
+                margin[0] = 0
+        else:
+            if limit:
+                deep_gemm.set_num_sms(limit)
+            try:
+                layers[li].self_attn.o_proj(G[key])
+            finally:
+                if limit:
+                    deep_gemm.set_num_sms(dg_default)
+    def run(d, pk, sD, sP, limit):
+        torch.cuda.synchronize(); sleep_ms(QA_MS[0])
+        t0 = torch.cuda.Event(enable_timing=True); t0.record(main)
+        seg_start, bad, evs = t0, 0, []
+        with forward_context(ForwardContext(attn_backend=be)):
+            for li in range(nl):
+                if li > 0 and li % 8 == 0:
+                    if seg_start.query(): bad += 1
+                    sleep_ms(SEG_MS[0]); seg_start = torch.cuda.Event(enable_timing=True); seg_start.record(main)
+                st = torch.cuda.Event(enable_timing=True); st.record(main); de = pe = None
+                if d is not None:
+                    sD.wait_event(st)
+                    with torch.cuda.stream(sD):
+                        _call(be, attn, d, li); de = torch.cuda.Event(enable_timing=True); de.record(sD)
+                    main.wait_event(de)
+                if pk is not None:
+                    sP.wait_event(st)
+                    with torch.cuda.stream(sP):
+                        pwork(pk[0], pk[1], li, limit); pe = torch.cuda.Event(enable_timing=True); pe.record(sP)
+                    main.wait_event(pe)
+                jn = torch.cuda.Event(enable_timing=True); jn.record(main); evs.append((st, de, pe, jn))
+        if seg_start.query(): bad += 1
+        torch.cuda.synchronize()
+        if bad:
+            QA_MS[0] = min(1000.0, QA_MS[0] * 1.5); SEG_MS[0] = min(500.0, SEG_MS[0] * 1.5)
+        return dict(span=sum(a.elapsed_time(j) for a, _, _, j in evs),
+                    d=sum(a.elapsed_time(x) for a, x, _, _ in evs if x is not None),
+                    p=sum(a.elapsed_time(x) for a, _, x, _ in evs if x is not None), qa_ok=int(bad == 0))
+    pkeys = [("attn", k) for k in pcfg] + [("gemm", n) for n in gemm_ns]
+    # grids (layer 0) for each prefill-side variant on each partition
+    try:
+        from torch.profiler import profile, ProfilerActivity
+        for sp, (sD, sP, nd, npf) in list(splits.items()) + [("full", (full_hi, full_lo, NSM, NSM))]:
+            for pk in pkeys:
+                for lim in ((None, npf) if sp != "full" else (None,)):
+                    with profile(activities=[ProfilerActivity.CUDA]) as prof:
+                        with forward_context(ForwardContext(attn_backend=be)):
+                            with torch.cuda.stream(sP):
+                                pwork(pk[0], pk[1], 0, lim)
+                        torch.cuda.synchronize()
+                    tf = os.path.join(OUT, "tmp", "gc2.trace.json"); prof.export_chrome_trace(tf)
+                    ev = _j.load(open(tf)).get("traceEvents", []); os.remove(tf)
+                    ks = [dict(name=e["name"][:80], grid=e.get("args", {}).get("grid"), us=e.get("dur")) for e in ev
+                          if e.get("cat") == "kernel" and ("Flash" in e["name"] or "flash" in e["name"] or "gemm" in e["name"])]
+                    dump("gc2_grid.jsonl", dict(split=str(sp), prefill_sms=npf, work=list(map(str, pk)), limit=lim, kernels=ks))
+    except Exception as e:
+        log("gc2 grid probe failed", repr(e))
+    jobs = []
+    for sp in list(splits) + ["full"]:
+        for bs in bss:
+            jobs.append(("D", bs, None, sp, None))
+        for pk in pkeys:
+            for lim in ((None, "part") if sp != "full" else (None,)):
+                jobs.append(("P", None, pk, sp, lim))
+                for bs in bss:
+                    jobs.append(("C", bs, pk, sp, lim))
+    def do(kind, bs, pk, sp, lim):
+        if sp == "full":
+            sD, sP, npf = full_hi, full_lo, NSM
+        else:
+            sD, sP, _, npf = splits[sp]
+        limit = npf if lim == "part" else None
+        return run(D[bs] if kind in ("D", "C") else None, pk if kind in ("P", "C") else None, sD, sP, limit)
+    for w in range(2):
+        for j in jobs: do(*j)
+    QA_MS[0], SEG_MS[0] = 100.0, 40.0
+    for rep in range(reps):
+        order = list(jobs); random.Random(500 + rep).shuffle(order)
+        for kind, bs, pk, sp, lim in order:
+            r = do(kind, bs, pk, sp, lim)
+            dump("gc2.jsonl", dict(kind=kind, bs=bs, work=list(map(str, pk)) if pk else None, split=str(sp),
+                                   limit=lim, rep=rep, **r, gpu=gpu_state()))
+        log(f"gc2 round {rep} done")
+    fab.flash_attn_with_kvcache = orig_fa
+    for x in list(D.values()) + list(P.values()):
+        x["st"].free()
+    return off
+
 # ---- M4: one prefill under ncu (NVTX range "vpm4")
 @torch.no_grad()
 def m4(mr, T, corpus, off, n):
@@ -1070,6 +1205,9 @@ def work(server_args, port_args, bench_args, gpu_id, tp_rank):
         off = dumptopk(mr, T, corpus, off, os.path.join(OUT, "topk"))
     if mode == "fafix":
         off = fafix(mr, T, corpus, dec_all, off, reps, bss, ns)
+    if mode == "gc2":
+        pcfg = [tuple(int(x) for x in t.split(",")) for t in VP.vp_p.split(";")]
+        off = gc2bench(mr, T, corpus, dec_all, pctx, off, reps, bss, pcfg, [int(x) for x in VP.vp_n.split(",")])
     if mode == "gc":
         pcfg = [tuple(int(x) for x in t.split(",")) for t in VP.vp_p.split(";")]
         off = gcbench(mr, T, corpus, dec_all, pctx, off, reps, bss, pcfg)

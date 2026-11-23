@@ -1,0 +1,38 @@
+== node 25a-hgpn024 2026-11-23T21:19:27+08:00 port 31619 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=a in=2048 out=256 arms=mixed2048 mixfix2048 mixed2048_r2 rates= nreq=1000
+NVIDIA H200, 36, 77.94 W, 345 MHz, 0x0000000000000001
+   cpus: server 4,5,6,7,20,60,61,62 | client 63,76 ; triton 3.7.1
+== arm mixed2048 21:19:27 37, 0x0000000000000001
+   env: X=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 31619 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 128 --disable-radix-cache --chunked-prefill-size 2048 --enable-mixed-chunk   (taskset -c 4,5,6,7,20,60,61,62)
+   healthy=1 after ~81 s
+   mixed2048.warm rc=0 21:21:11 Output token throughput (tok/s)=3191.21 Median TTFT (ms)=1245.90 Median TPOT (ms)=14.22 P99 ITL (ms)=38.42 
+   mixed2048.solo rc=0 21:22:35 Output token throughput (tok/s)=252.99 Median TTFT (ms)=53.51 Median TPOT (ms)=3.77 P99 ITL (ms)=3.98 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"f52f332512474aca
+   moecfg: Config file not found at ~/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_7_1/E=128
+   moecfg: Down MoE config file not found at ~/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_7_1/E=128
+   moecfg: Fallback to triton version 3.2.0 and use MoE kernel config from ~/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_2_0/E=128
+   log: [2026-11-23 21:22:35] ERROR:    Traceback (most recent call last):
+   log: Traceback (most recent call last):
+   log: asyncio.exceptions.CancelledError
+== arm mixfix2048 21:22:43 37, 0x0000000000000001
+   env: PYTHONPATH=/work/<user>/vp/pd/fa3fix VP_FA3_MIXED_SPLITS=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 31619 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 128 --disable-radix-cache --chunked-prefill-size 2048 --enable-mixed-chunk   (taskset -c 4,5,6,7,20,60,61,62)
+   healthy=1 after ~75 s
+   mixfix2048.warm rc=0 21:24:20 Output token throughput (tok/s)=3192.32 Median TTFT (ms)=1244.93 Median TPOT (ms)=14.21 P99 ITL (ms)=38.67 
+   mixfix2048.solo rc=0 21:25:43 Output token throughput (tok/s)=253.02 Median TTFT (ms)=53.31 Median TPOT (ms)=3.77 P99 ITL (ms)=3.96 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"2bbab3365e884f40
+   moecfg: Config file not found at ~/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_7_1/E=128
+   moecfg: Down MoE config file not found at ~/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_7_1/E=128
+   moecfg: Fallback to triton version 3.2.0 and use MoE kernel config from ~/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_2_0/E=128
+   log: [vp_fa3] patched FlashAttentionBackend.forward_extend (mixed batches -> num_splits=1)
+   log: [vp_fa3] mixed extend batch #1: 34 reqs, max q 1700, num_splits 0 -> 1
+   log: [vp_fa3] mixed extend batch #10: 42 reqs, max q 1413, num_splits 0 -> 1
+== arm mixed2048_r2 21:25:51 37, 0x0000000000000001
+   env: X=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 31619 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 128 --disable-radix-cache --chunked-prefill-size 2048 --enable-mixed-chunk   (taskset -c 4,5,6,7,20,60,61,62)
+   healthy=1 after ~75 s
+   mixed2048_r2.warm rc=0 21:27:28 Output token throughput (tok/s)=3191.58 Median TTFT (ms)=1242.87 Median TPOT (ms)=14.22 P99 ITL (ms)=38.97 
+   mixed2048_r2.solo rc=0 21:28:52 Output token throughput (tok/s)=252.99 Median TTFT (ms)=53.36 Median TPOT (ms)=3.77 P99 ITL (ms)=3.97 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"38a98f5a43724f53
+   moecfg: Config file not found at ~/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_7_1/E=128
+   moecfg: Down MoE config file not found at ~/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_7_1/E=128
+   moecfg: Fallback to triton version 3.2.0 and use MoE kernel config from ~/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_2_0/E=128
+3.3M	/work/<user>/vp/a0id_846886
+== done 2026-11-23T21:29:00+08:00

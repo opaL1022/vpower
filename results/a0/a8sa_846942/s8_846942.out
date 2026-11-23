@@ -1,0 +1,17 @@
+== node 25a-hgpn013 2026-11-23T21:50:16+08:00 port 32383 model /work/<user>/models/Qwen3-8B-FP8 wl=a in=2048 out=256 arms=chunk4096 rates=4 8 12 16 20 26 nreq=300
+NVIDIA H200, 38, 80.55 W, 345 MHz, 0x0000000000000001
+   cpus: server 16,17,23,24,25,72,73,79 | client 80,81 ; triton 3.7.1
+== arm chunk4096 21:50:16 38, 0x0000000000000001
+   env: X=1  args: --model-path /work/<user>/models/Qwen3-8B-FP8 --host 127.0.0.1 --port 32383 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 128 --disable-radix-cache --chunked-prefill-size 4096   (taskset -c 16,17,23,24,25,72,73,79)
+   healthy=1 after ~93 s
+   chunk4096.warm rc=0 21:52:11 Output token throughput (tok/s)=3518.20 Median TTFT (ms)=1234.80 Median TPOT (ms)=13.32 P99 ITL (ms)=14.04 
+   chunk4096.solo rc=0 21:53:05 Output token throughput (tok/s)=238.24 Median TTFT (ms)=46.93 Median TPOT (ms)=4.04 P99 ITL (ms)=4.27 
+   chunk4096.r4 rc=0 21:54:42 Output token throughput (tok/s)=1018.63 Median TTFT (ms)=52.51 Median TPOT (ms)=5.26 P99 ITL (ms)=36.77 
+   chunk4096.r8 rc=0 21:55:41 Output token throughput (tok/s)=2038.62 Median TTFT (ms)=57.17 Median TPOT (ms)=8.04 P99 ITL (ms)=47.39 
+   chunk4096.r12 rc=0 21:56:28 Output token throughput (tok/s)=2906.39 Median TTFT (ms)=80.88 Median TPOT (ms)=15.24 P99 ITL (ms)=123.56 
+   chunk4096.r16 rc=0 21:57:12 Output token throughput (tok/s)=3322.14 Median TTFT (ms)=132.34 Median TPOT (ms)=29.11 P99 ITL (ms)=226.90 
+   chunk4096.r20 rc=0 21:57:54 Output token throughput (tok/s)=3448.08 Median TTFT (ms)=1390.90 Median TPOT (ms)=31.16 P99 ITL (ms)=241.95 
+   chunk4096.r26 rc=0 21:58:36 Output token throughput (tok/s)=3580.57 Median TTFT (ms)=3758.51 Median TPOT (ms)=28.98 P99 ITL (ms)=185.67 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"5e651ea59d114706
+12M	/work/<user>/vp/a8sa_846942
+== done 2026-11-23T21:58:45+08:00

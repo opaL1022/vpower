@@ -25,9 +25,9 @@ def arms_in(root, tag):
     return out
 
 
-def main(root):
+def main(root, pre="a0"):
     for wl in ("a", "b"):
-        reps = {r: arms_in(root, f"a0{wl}{r}") for r in (1, 2)}
+        reps = {r: arms_in(root, f"{pre}{wl}{r}") for r in (1, 2)}
         if not reps[1]:
             continue
         # pick strongest baseline among chunk arms
@@ -51,7 +51,7 @@ def main(root):
         print("| arm | goodput tight 90% (rep1 / rep2) | loose 90% | tight 99% | loose 99% | good tok/s tight 90% | cap m=5 | cap m=25 | node (rep1/rep2) |")
         print("|--|--|--|--|--|--|--|--|--|")
         allres = {}
-        for arm in sorted(reps[1], key=lambda a: (not a.startswith("chunk"), int(re.sub(r"\D", "", a) or 0), a)):
+        for arm in sorted(reps[1], key=lambda a: (not a.startswith("chunk"), a.endswith("_noov"), int(re.sub(r"\D", "", a) or 0), a)):
             rs = []
             for r in (1, 2):
                 if arm in reps[r]:
@@ -89,4 +89,4 @@ def main(root):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else "a0")

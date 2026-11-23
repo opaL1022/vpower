@@ -1,0 +1,29 @@
+21:15:22 846869 TAG=a0sm WL=b ARMS="chunk4096_noov" RATES="13" NREQ=200 NSOLO=16 sbatch -J sm -o /work/$USER/vp/sm_%j.out --export=ALL a0srv.job.sh
+21:15:23 846870 VP_GC_LIB=/work/$USER/vp/vp_gc.so DO_NCU_PERM=0 DO_M4=0 GBS=128 CTXLEN=32768 PDM_TO=1500 TAG=pqd PDM_MODE=gc PDM_ARGS="--vp-bs 16,64,128 --vp-ctx 1536 --vp-reps 5 --vp-cmax 16384 --vp-p 0,512;0,2048;4096,1024;4096,2048;16384,2048" sbatch -J mbf -o /work/$USER/vp/mbf_%j.out --export=ALL pq0.job.sh
+21:15:24 846871 DO_NCU_PERM=0 DO_M4=0 GBS=128 CTXLEN=32768 PDM_TO=1500 TAG=pqe PDM_MODE=fafix PDM_ARGS="--vp-bs 16,64,128 --vp-n 16,32,64,128,256,512,2048 --vp-ctx 1536 --vp-reps 5" sbatch -J mbg -o /work/$USER/vp/mbg_%j.out --export=ALL pq0.job.sh
+21:19:25 barrier sm passed
+21:19:25 gate smoke open
+21:19:26 846886 TAG=a0id WL=a ARMS="mixed2048 mixfix2048 mixed2048_r2" RATES="" NSOLO=64 KEEPTEXT=1 sbatch -J sc -o /work/$USER/vp/sc_%j.out --export=ALL a0srv.job.sh
+21:19:27 846887 TAG=a0a1 WL=a ARMS="chunk512" RATES="6 9 11 13 15 17" NREQ=1000 NSOLO=64 sbatch -J sa -o /work/$USER/vp/sa_%j.out --export=ALL a0srv.job.sh
+21:19:29 846888 TAG=a0b1 WL=b ARMS="chunk512" RATES="6 10 13 15 17 20" NREQ=1000 NSOLO=64 sbatch -J sb -o /work/$USER/vp/sb_%j.out --export=ALL a0srv.job.sh
+21:19:30 846890 TAG=a0a1 WL=a ARMS="chunk1024" RATES="6 9 11 13 15 17" NREQ=1000 NSOLO=64 sbatch -J sa -o /work/$USER/vp/sa_%j.out --export=ALL a0srv.job.sh
+21:19:31 846891 TAG=a0b1 WL=b ARMS="chunk1024" RATES="6 10 13 15 17 20" NREQ=1000 NSOLO=64 sbatch -J sb -o /work/$USER/vp/sb_%j.out --export=ALL a0srv.job.sh
+21:19:33 846892 TAG=a0a1 WL=a ARMS="chunk2048" RATES="6 9 11 13 15 17" NREQ=1000 NSOLO=64 sbatch -J sa -o /work/$USER/vp/sa_%j.out --export=ALL a0srv.job.sh
+21:19:34 846893 TAG=a0b1 WL=b ARMS="chunk2048" RATES="6 10 13 15 17 20" NREQ=1000 NSOLO=64 sbatch -J sb -o /work/$USER/vp/sb_%j.out --export=ALL a0srv.job.sh
+21:19:35 846894 TAG=a0a1 WL=a ARMS="chunk4096" RATES="6 9 11 13 15 17" NREQ=1000 NSOLO=64 sbatch -J sa -o /work/$USER/vp/sa_%j.out --export=ALL a0srv.job.sh
+21:20:36 846897 TAG=a0b1 WL=b ARMS="chunk4096" RATES="6 10 13 15 17 20" NREQ=1000 NSOLO=64 sbatch -J sb -o /work/$USER/vp/sb_%j.out --export=ALL a0srv.job.sh
+21:29:39 846929 DO_NCU_PERM=0 DO_M4=0 GBS=16 CTXLEN=32768 PDM_TO=900 TAG=pqf PDM_MODE=dumptopk PDM_ARGS="--vp-bs 1 --vp-ctx 64 --vp-reps 1" sbatch -J dt -o /work/$USER/vp/dt_%j.out --export=ALL pq0.job.sh
+21:35:41 846942 TAG=a8sa MODEL=8b WL=a ARMS="chunk4096" RATES="4 8 12 16 20 26" NREQ=300 NSOLO=32 sbatch -J s8 -o /work/$USER/vp/s8_%j.out --export=ALL a0srv.job.sh
+21:35:43 846943 TAG=a8sb MODEL=8b WL=b ARMS="chunk4096" RATES="4 8 12 16 24 32" NREQ=300 NSOLO=32 sbatch -J s8 -o /work/$USER/vp/s8_%j.out --export=ALL a0srv.job.sh
+21:35:45 846944 TAG=a0a1 WL=a ARMS="chunk8192" RATES="6 9 11 13 15 17" NREQ=1000 NSOLO=64 sbatch -J sa -o /work/$USER/vp/sa_%j.out --export=ALL a0srv.job.sh
+21:45:26 846967 VP_GC_LIB=/work/$USER/vp/vp_gc.so DO_NCU_PERM=0 DO_M4=0 GBS=128 CTXLEN=32768 PDM_TO=900 TAG=pqg PDM_MODE=gc2 PDM_ARGS="--vp-bs 64 --vp-ctx 1536 --vp-reps 2 --vp-cmax 4096 --vp-p 0,2048 --vp-n 2048" sbatch -J mbh -o /work/$USER/vp/mbh_%j.out --export=ALL pq0.job.sh
+21:50:29 846988 TOPK=/work/$USER/vp/pqf_846929/topk MS="128" UPTMA=1 MOUT=/work/$USER/vp/moetune_res sbatch -J mt -d afterok:846929 -o /work/$USER/vp/mt_%j.out --export=ALL moetune.job.sh
+21:50:30 846990 TAG=a0b1 WL=b ARMS="chunk8192" RATES="6 10 13 15 17 20" NREQ=1000 NSOLO=64 sbatch -J sb -o /work/$USER/vp/sb_%j.out --export=ALL a0srv.job.sh
+21:50:31 846991 TAG=a0a1 WL=a ARMS="chunk512_noov" RATES="6 9 11 13 15 17" NREQ=1000 NSOLO=64 sbatch -J sa -o /work/$USER/vp/sa_%j.out --export=ALL a0srv.job.sh
+21:51:32 847000 TAG=a0b1 WL=b ARMS="chunk512_noov" RATES="6 10 13 15 17 20" NREQ=1000 NSOLO=64 sbatch -J sb -o /work/$USER/vp/sb_%j.out --export=ALL a0srv.job.sh
+21:59:44 847037 TAG=a0a1 WL=a ARMS="chunk1024_noov" RATES="6 9 11 13 15 17" NREQ=1000 NSOLO=64 sbatch -J sa -o /work/$USER/vp/sa_%j.out --export=ALL a0srv.job.sh
+21:59:45 847038 TAG=a0b1 WL=b ARMS="chunk1024_noov" RATES="6 10 13 15 17 20" NREQ=1000 NSOLO=64 sbatch -J sb -o /work/$USER/vp/sb_%j.out --export=ALL a0srv.job.sh
+22:00:46 847041 TAG=a0a1 WL=a ARMS="chunk2048_noov" RATES="6 9 11 13 15 17" NREQ=1000 NSOLO=64 sbatch -J sa -o /work/$USER/vp/sa_%j.out --export=ALL a0srv.job.sh
+22:02:18 847043 TAG=a0b1 WL=b ARMS="chunk2048_noov" RATES="6 10 13 15 17 20" NREQ=1000 NSOLO=64 sbatch -J sb -o /work/$USER/vp/sb_%j.out --export=ALL a0srv.job.sh
+22:07:19 847077 VP_GC_LIB=/work/$USER/vp/vp_gc.so DO_NCU_PERM=0 DO_M4=0 GBS=128 CTXLEN=32768 PDM_TO=1500 TAG=pqg PDM_MODE=gc2 PDM_ARGS="--vp-bs 16,64,128 --vp-ctx 1536 --vp-reps 5 --vp-cmax 4096 --vp-p 0,512;0,2048;4096,2048 --vp-n 512,2048" sbatch -J mbh -o /work/$USER/vp/mbh_%j.out --export=ALL pq0.job.sh
+22:11:23 847091 TAG=a0a1 WL=a ARMS="chunk4096_noov" RATES="6 9 11 13 15 17" NREQ=1000 NSOLO=64 sbatch -J sa -o /work/$USER/vp/sa_%j.out --export=ALL a0srv.job.sh

@@ -15,6 +15,8 @@ ap.add_argument("--out", required=True)
 ap.add_argument("--M", type=int, nargs="+", required=True)
 ap.add_argument("--up-tma", action="store_true")
 ap.add_argument("--block-k", type=int, default=128, help="restrict BLOCK_SIZE_K (FP8 block quant is 128x128)")
+ap.add_argument("--stages", type=int, nargs="+", default=[3, 4, 5])
+ap.add_argument("--groups", type=int, nargs="+", default=[1, 16, 32])
 a = ap.parse_args()
 
 # --- ray stub (the tuner imports ray at module level; the single-batch path never uses it)
@@ -35,11 +37,21 @@ os.makedirs(a.out, exist_ok=True)
 server_args = ServerArgs(model_path=a.model, tp_size=1, ep_size=1)
 mc = get_model_config(a.model, 1, 1, False, a.topk_ids_dir)
 print("model config:", {k: v for k, v in mc.items() if k != "dtype"}, flush=True)
-space = [c for c in get_configs_compute_bound() if c["BLOCK_SIZE_K"] == a.block_k]
-print(f"search space: {len(space)} configs (BLOCK_SIZE_K={a.block_k}), up TMA search: {a.up_tma}", flush=True)
+full = [c for c in get_configs_compute_bound() if c["BLOCK_SIZE_K"] == a.block_k
+        and c["num_stages"] in a.stages and c["GROUP_SIZE_M"] in a.groups]
+
+
+def space_for(M):
+    # BLOCK_SIZE_M candidates by total token count M (tokens x top-8 spread over 128 experts)
+    bms = [16, 32, 64] if M <= 256 else ([32, 64, 128] if M <= 2048 else [64, 128, 256])
+    return [c for c in full if c["BLOCK_SIZE_M"] in bms]
+print(f"search space: {len(full)} configs before BLOCK_M pruning (BLOCK_SIZE_K={a.block_k}, stages {a.stages}, "
+      f"groups {a.groups}), up TMA search: {a.up_tma}", flush=True)
 w = T.BenchmarkWorker(0, server_args)
 for M in a.M:
     t0 = time.time()
+    space = space_for(M)
+    print(f"M={M}: {len(space)} configs, BLOCK_M {sorted({c['BLOCK_SIZE_M'] for c in space})}", flush=True)
     up, down, tu, td = w.tune(M, mc["num_experts"], mc["shard_intermediate_size"], mc["hidden_size"], mc["topk"],
                               mc["dtype"], True, False, False, False, mc["block_shape"], space, a.topk_ids_dir, 1,
                               enable_up_tma=a.up_tma)

@@ -4,6 +4,7 @@
 #SBATCH --nodes=1
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=10
+#SBATCH --mem=64G
 #SBATCH --exclude=25a-hgpn010
 #SBATCH --time=00:29:00
 #SBATCH --no-requeue

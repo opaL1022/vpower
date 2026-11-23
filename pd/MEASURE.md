@@ -851,3 +851,20 @@ Smoke 有兩個不符預期的結果，所以停下，沒有繞道：
   - 把 tune 後的 GEMM 節省（每層 39.5 µs × 48）套進 x1dec 的 MoE 時間，估計 48 SM 時 MoE 約 10.2 ms、整步約 24.5 ms，即整卡的 **約 1.41～1.43 倍**。這是估計，沒有用 tune 後的設定重跑 x1dec。
   - 剩下的差距主要在 FA3 decode：+75%，num_splits 無效，grid 不跟分區縮。
 - **對照 S11。** S11 是「decode 釘在 64 SM 慢 +29%」（整步、serving 中）；x1dec 在 64 SM 是 +29%（22.37 vs 17.37），吻合。
+
+### DeepGEMM 挑錯設定的機制（job 847886 hgpn012 gpu3，`DG_PRINT_CONFIGS=1`；設定原文見 `results/a0/pqm_847886_g3/dg_configs.txt`）
+
+o_proj 形狀（M=2048、N=2048、K=4096），48 層，3 次中位數：
+
+| 要求 num_sms | block_m×block_n | 段數 | multicast | 波數（最後一波使用率） | DeepGEMM 自估 cycles | 實測 48 層 ms |
+|--:|--|--:|--|--|--:|--:|
+| 132（預設） | 256×128 | 3 | 無（cluster 1） | 1（128/132） | 35,148 | **4.14** |
+| 128 | 256×128 | 3 | 無 | 1（128/128） | 34,083 | 4.14 |
+| 112 | 128×160 | 5 | cluster_n=2 | 2（96） | 38,143 | **1.82** |
+| 104 | 128×160 | 5 | cluster_n=2 | 2（104） | 38,144 | **1.83** |
+| 100 | 128×192 | 4 | cluster_n=2 | 2（76） | 42,495 | 2.01 |
+
+- **【已證】選到的設定。** num_sms=132／128 時，DeepGEMM 選 block 256×128、只有 3 段 pipeline、沒有 TMA multicast、一波 128 個 tile。它自己的 cycle 模型認為這組最快（35k），但實測慢 2.3 倍：每次約 86 µs，對比 104／112 SM 那組的約 38 µs。
+- **【已證】改善的那組。** num_sms 104／112 時改選 128×160、5 段、cluster 2 multicast、兩波；實測與自估一致（約 38k cycles ≈ 19 µs 純運算，再加上載入）。
+- **【推論】原因。** K=4096 很長，256×128 的 tile 在 216 KB shared memory 下只放得下 3 段 pipeline，載入延遲藏不住；又沒有 multicast，每個 CTA 各自讀 A／B。DeepGEMM 的 cycle 模型只算 tensor-core 週期與波數，沒有算 pipeline 深度不足造成的停頓，所以排錯。沒有用 ncu 的 stall 指標驗證（847688 的 ncu 版因整個模型在 ncu 下太慢而逾時）。
+- **qkv（M=2048、N=5120、K=2048）。** 132 與 112 都選 256 寬的 tile 搭配 multicast；只有 112 時快 8%（2.25→2.05 ms）。差距小，機制同類。

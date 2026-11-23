@@ -793,3 +793,61 @@ Smoke 有兩個不符預期的結果，所以停下，沒有繞道：
 **推論。**
 - 呼叫端給的 num_splits 在 decode 路徑大概沒有生效。decode 帶了預先算好的 scheduler_metadata，split 數由 GPU 端的 `prepare_varlen_num_blocks` 重算；這與 IDEAS_FROM_QWEN 引用的 qwen 紀錄一致。
 - 要真的改 split 數，必須連 scheduler_metadata 一起重算。decode 少 SM 變慢的拆解等 x4 的 ncu 結果。
+
+## 第 4 臂前置：decode kernel 在少 SM 下為什麼變慢（ncu；tune 前 job 847931 hgpn013，tune 後 847945 hgpn013；tune 847886 hgpn012）
+
+- **方法。** `src/pd/x4_decncu.py`，不載模型；分析用 `src/pd/x4_an.py`。
+- **fused_moe。** M=128 token，路由取自 topk dump（第 3 層前 128 列，共 112 個 expert），隨機 FP8 權重，直接呼叫 SGLang 的 fused_moe。
+- **FA3 decode。** `flash_attn_with_kvcache`，bs=128、ctx 1536、32／4 heads、page_size 1，page table 打散。
+- **SM 分區。** green context 48／64 SM 與整卡，都走 eager（沒有 graph 陷阱）。ncu 用 `--cache-control all`，DRAM 讀量即權重／KV 讀量；`--clock-control none`。
+- **全表。** `results/a0/x1_847931_g0/summary.md`（tune 前）、`results/a0/x1_847945_g{0,1}/`（tune 後）。
+
+**主要 kernel（單層、單次）**
+
+| kernel | SM | grid | waves/SM | 每 SM 可駐留 block（reg/smem 限制） | achieved occ | DRAM % 峰值 | 時間 µs |
+|--|--:|--:|--:|--|--:|--:|--:|
+| fused_moe up（預設） | 48 | 2,220 | 11.6 | 6／4 | 24.6% | 58.6 | 127.3 |
+| fused_moe up（預設） | 64 | 2,220 | 8.7 | 6／4 | 24.2% | 68.9 | 108.4 |
+| fused_moe up（預設） | 132 | 2,220 | 4.2 | 6／4 | 24.0% | 81.1 | 91.8 |
+| fused_moe down（預設） | 48 | 2,960 | 15.4 | 6／4 | 24.2% | 41.4 | 91.9 |
+| fused_moe down（預設） | 132 | 2,960 | 5.6 | 6／4 | 24.3% | 70.8 | 53.5 |
+| FA3 decode | 48 | **132** | 2.75 | **1／1** | 12.5% | 44.9 | 189.2 |
+| FA3 decode | 64 | **132** | 2.06 | 1／1 | 12.5% | 57.3 | 148.1 |
+| FA3 decode | 132 | 132 | 1.0 | 1／1 | 12.6% | 78.1 | 108.6 |
+
+- 參考：X1 純串流讀在 48 SM 時 DRAM 是峰值的 92%（ncu 847509）。
+- FA3 的 combine kernel 每次只有 3.2～3.6 µs，佔 FA3 decode 總時間不到 2.5%。
+
+**判斷。**
+- **fused_moe 是「在路上資料不足」。【已證：指標；推論：因果】**
+  - 已證：kernel 不是 persistent（2,220 個 CTA，48 SM 上 11.6 波），不是 wave 量化，也不是小 kernel。
+  - 已證：shared memory 限制每 SM 只能放 4 個 block，achieved occupancy 只有約 24%。
+  - 已證：DRAM 吞吐在 48 SM 時只到峰值 58.6%（down 41.4%），而同樣 48 SM 的串流讀可到 92%。
+  - 推論：SM 數少時，每 SM 的未完成請求數撐不起頻寬。這與 X1 的「每 SM 約 155 GB/s 封頂」一致；fused_moe 在 48 SM 上平均每 SM 只有 58 GB/s。
+- **FA3 decode 是「wave 量化＋在路上資料不足」。【已證：指標；推論：比例】**
+  - 已證：在 green context 內 grid 仍是 132（不跟著分區縮）；48 SM 上要跑 2.75 波（最後一波 75% 滿），64 SM 上 2.06 波。
+  - 已證：每 SM 只能駐留 1 個 CTA（occupancy 12.5%），48 SM 時 DRAM 只到 44.9%。
+  - 推論：48 SM 時約 9% 的時間損在 wave 量化（3 波中最後一波只滿 75%），其餘是每 SM 只有一個 CTA、在路上的 KV 不夠。
+  - 前一節顯示 num_splits 注入沒有效果；要改善需要依分區大小設定 persistent grid（sm_margin 類），並讓每個 CTA 有更多 outstanding load。這些沒有實作。
+- **不是「延遲鏈／小 kernel」。【已證】** 小 kernel 合計每層約 20 µs（align、sort、quant、act、sum），只佔 MoE 的 8%～10%，而且不隨 SM 數明顯變化。
+
+**tune 後（green context 內 tune 的 fused_moe config，graph 已改在分區 stream 上 capture；tune 結果見 `results/moetune_gc6b`、`moetune_gc8b`）**
+
+| kernel | SM | 預設 µs → tune 後 | DRAM % 峰值 | occupancy | tune 後設定 |
+|--|--:|--|--|--|--|
+| up | 48 | 127.3 → 112.8（−11%） | 58.6 → 66.2 | 24.6 → 24.4% | BM16 BN128 BK128 w4 s3，**TMA** |
+| down | 48 | 91.9 → 66.9（**−27%**） | 41.4 → 57.2 | 24.2 → **46.8%** | BM16 BN128 **BK64** w4 s3，**TMA** |
+| up | 64 | 108.4 → 98.3～100.5 | 68.9 → 74～76 | 24% | 同上 |
+| down | 64 | 73.1 → 55.2～55.8（−24%） | 52.0 → 68～70 | 24 → 48% | 同上 |
+| up／down | 132 | 91.8 → 90.2；53.5 → 49.4 | 81 → 83；71 → 77 | — | 同上 |
+
+- 兩組 tune（48 SM 與 64 SM 各自 tune）在三種 SM 數下的結果相同。
+
+**觀察與推論。**
+- **已證。** 依 coordinator 的優先順序「先增加在路上的資料」：TMA 載入，加上 down 用較小的 BLOCK_K 讓每 SM 可駐留的 block 加倍。48 SM 時 MoE 兩個 GEMM 合計 219.2→179.7 µs（−18%），DRAM 吞吐提高 8～16 個百分點。
+- **已證。** tune 後 MoE 在 48 SM 的 DRAM 吞吐為峰值的 57%～66%，約是 X1 同 SM 上限（92%）的 62%～72%；64 SM 時約 75%～83%。
+- **推論：decode 一步的比例（48 SM vs 整卡，bs=128）。**
+  - tune 前（x1dec 847238 實測）：26.43 vs 17.37 ms，即 1.52 倍。其中 MoE 12.12 vs 8.50、FA3 10.05 vs 5.74。
+  - 把 tune 後的 GEMM 節省（每層 39.5 µs × 48）套進 x1dec 的 MoE 時間，估計 48 SM 時 MoE 約 10.2 ms、整步約 24.5 ms，即整卡的 **約 1.41～1.43 倍**。這是估計，沒有用 tune 後的設定重跑 x1dec。
+  - 剩下的差距主要在 FA3 decode：+75%，num_splits 無效，grid 不跟分區縮。
+- **對照 S11。** S11 是「decode 釘在 64 SM 慢 +29%」（整步、serving 中）；x1dec 在 64 SM 是 +29%（22.37 vs 17.37），吻合。

@@ -64,3 +64,7 @@ PD 分離的初衷是兩個 phase 特性不同、要分開調。既有同卡 PD 
 | A1 單卡 ConfluxServe、A2 decode 主導錯層混合 | ✗ 違背（重新耦合）→ 只當參考 |
 | 以 expert 為單位延後 prefill MoE（X2） | △ 張力：prefill 進度綁 decode 的 expert 讀取 → 排在解耦類之後 |
 | A4 DSM 共用權重 tile | △ 張力；使用者要求保留，定位「非共用不可時的最小耦合（try-wait 不等待）」 |
+
+## 2026-11-23 深夜：方向對齊（主張）
+**主張**：同卡 PD 要靠空間切分（green context）才能真正解耦——priority 搶不走 persistent kernel，只有切 SM 能讓 decode 延遲不受 prefill 影響（實測並行時 decode attention 只比同分區單跑多 0.4～1.5 ms，整卡＋priority 最多慢 9 倍）。切分的代價不是物理必然，而是 kernel 都假設「整張卡是我的」：FA3／DeepGEMM 在分區內仍以 132 SM 定 grid（prefill 多跑一波），decode kernel 依整卡調（48 SM 時每 SM 在路上的資料太少；X1 顯示純串流 48 SM 已達 98% 頻寬）。所以主線＝**分區感知的逐 phase kernel 設定**，把切分變便宜，再加上動態 SM 份額、每分區 graph、decode 專屬的投機參數。
+驗證關鍵路徑：(1) A0 公平 baseline 下 pd_prio 是否仍領先；(2) decode 在 48 SM 能否調到接近整卡；(3) 不同步並行量測。

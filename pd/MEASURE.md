@@ -671,3 +671,49 @@ coordinator 要求的兩件事：green context 內 FA3 prefill（persistent）�
 - decode 變慢不是因為 64 SM 拉不到 HBM 頻寬（串流讀 48 SM 就飽和），而是 kernel 本身在少 SM 上延遲與並行度不夠：FA3 decode 的 tile 數、fused_moe 的 block 數，以及每 SM 能同時掛的 outstanding load。
 - 所以「給 decode 一半 SM 就夠吃滿頻寬」對真實 kernel 不成立。
 - TMA 對純頻寬沒有額外上限；它的價值只在少 SM 時用較少 thread 撐住頻寬（24 SM 時 +4%）。
+
+## X2：同一個 expert 被兩個 fused_moe kernel 連續使用時，第二次會不會吃到 L2（job 847406 hgpn008；先前 847214／847296）
+
+- **工具。** `src/pd/x2_l2.py`：Qwen3-30B-A3B 的 MoE 形狀，E=128、hidden 2048、intermediate 768、FP8 block 128、top-8，隨機 FP8 權重；直接呼叫 SGLang 的 `fused_moe`（triton）。
+- **kernel 1（decode 列）。** 128 token，top-8 路由到 expert 0..97，共 98 個，與實測 bs=128 decode 相同。
+- **kernel 2（prefill 列）。** P token 只路由到 kernel 1 用過的子集 S，|S| ∈ {1, 4, 8, 16}，每個 expert 的 w13＋w2 是 4.72 MB。S 取 kernel 1 處理順序的最後（last）或最前（first）。
+- **情境。** 都先 flush L2（寫 256 MB）：
+  - cold：只跑 kernel 2。
+  - after_dec：kernel 1 → kernel 2。
+  - after_gemm：kernel 1 → bf16 GEMM [2048×4096]×[4096×2048]（模擬 prefill GEMM）→ kernel 2。
+  - after_stream：kernel 1 → 256 MB device copy（模擬 prefill attention 的串流）→ kernel 2。
+  - repeat_k2：kernel 2 → kernel 2，**正對照**。
+
+**量法驗證。**
+- 第一版用 ncu 預設的 kernel replay（加 `--cache-control none`）。連正對照（k=1，只有 4.7 MB）都顯示第二次照樣從 DRAM 讀滿，表示 kernel replay 會在 kernel 之間弄髒 L2，那組數據作廢。
+- 改用 `--replay-mode application`（每個 pass 重跑整個程式，L2 狀態自然）。正對照 k≤4 時 DRAM 讀 0 MB，量法成立。
+- 另用 torch.profiler 量 kernel 時間，不會干擾 L2。
+
+**ncu（application replay，P=16），kernel 2 的 DRAM 讀量（MB）。** 預期的權重量：up 為 k×3.15，down 為 k×1.57。
+
+| k | 位置 | cold up／down | after_dec up／down | after_gemm up／down | after_stream up／down | repeat_k2 up／down |
+|--:|--|--|--|--|--|--|
+| 1 | last | 3.16／1.59 | 3.15／**0.00** | 3.16／1.59 | 3.15／1.58 | 0.00／0.00 |
+| 1 | first | 3.16／1.59 | 3.15／1.58 | 3.16／1.58 | 3.15／1.58 | 0.00／0.00 |
+| 4 | last | 12.60／6.31 | 12.59／**0.47** | 12.60／6.30 | 12.59／6.30 | 0.00／0.05 |
+| 4 | first | 12.60／6.31 | 12.59／6.30 | 12.60／6.30 | 12.59／6.30 | 0.00／0.00 |
+| 8 | last | 25.19／12.60 | 25.18／**8.76** | 25.18／12.60 | 25.18／12.59 | 6.37／3.74 |
+| 8 | first | 25.19／12.60 | 25.18／12.59 | 25.18／12.59 | 25.18／12.59 | 7.92／3.53 |
+| 16 | last | 50.36／25.19 | 50.35／25.18 | 50.35／25.18 | 50.35／25.18 | 50.35／25.17 |
+
+**kernel 時間（torch.profiler，P=16，10 次中位數，µs）。** k=8、last：
+- up：cold 16.6，after_dec 13.4，after_gemm 13.9，after_stream 17.7，repeat 13.4。
+- down：cold 10.5，after_dec 8.7，after_gemm 9.7，after_stream 10.2，repeat 7.7。
+- P=512 時 kernel 2 是運算綁（up 約 38 µs、down 約 31～33 µs），各情境差 ≤3%。
+- 全表見 `results/a0/x1_847406/` 的 `x2prof_P16.log`、`x2prof_P512.log`、`x2app.csv`。
+
+**觀察。**
+1. 緊接在 decode 的 fused_moe 之後，prefill 的 **up（w13）一律吃不到 L2**：DRAM 讀量與 cold 完全相同。fused_moe 是先 up 後 down，kernel 1 的 down 階段又讀了 98×1.57≈154 MB 的 w2，L2 只有 50 MB。
+2. **down（w2）只有 kernel 1 最後處理的那幾個 expert 吃得到**：k=1、4 幾乎全命中，k=8 省 30%，k=16 為 0。最前面的 expert 一律吃不到。
+3. 中間插任何東西就失效：一個約 32 MB 輸入的 GEMM 或一段 256 MB 的串流，DRAM 讀量就回到 cold 的值。
+4. 正對照證明 kernel 2 本身的權重若在 L2，確實能 0 DRAM 讀取；限制來自 kernel 1 與中間工作的流量。
+
+**推論（對「以 expert 為單位延後 prefill MoE、靠 L2 共用 decode 讀進來的權重」）。**
+- 以 kernel 為單位串接（decode fused_moe 跑完再跑 prefill fused_moe）**物理上不可行**。up 權重 100% 被擋掉，down 權重只剩最後約 10 個 expert（≈L2÷1.57 MB）的機會，而且並行的 prefill attention／GEMM 會把這點也擠掉。
+- 要靠 L2 共用，必須把粒度降到「同一個 expert 的 tile 在 decode 讀完後立刻給 prefill 用」：在同一個 kernel 或同一個 CTA 內交錯，例如 A4 的 DSM／multicast 共用 tile，或 decode 與 prefill 合在同一個 fused_moe 呼叫，也就是混批次本來就做到的事。
+- L2 延後重用最多讓 prefill 的 MoE 少讀約 1/3（只有 down、而且只有最近的 expert），P=512 這種運算綁的 chunk 換算到時間幾乎為 0。

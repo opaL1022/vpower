@@ -38,6 +38,19 @@ if [ "${DO_X2NCU:-1}" = 1 ]; then
     --csv --page raw --log-file $OUT/x2ncu.csv $PY $VP_DIR/pd/x2_l2.py --out $OUT --ncu > $OUT/x2ncu.stdout 2>&1
   echo "   rc=$?"; grep -E "pass|Error|ERR" $OUT/x2ncu.csv | head -3 | sed 's/^/   /'; wc -l $OUT/x2ncu.csv
 fi
+if [ "${DO_X2PROF:-0}" = 1 ]; then
+  for P in 16 512; do
+    echo "== x2 profiler P=$P $(date +%T)"; timeout 600 $PY $VP_DIR/pd/x2_l2.py --out $OUT --prof --P $P --reps 10 > $OUT/x2prof_P$P.log 2>&1
+    echo "   rc=$?"; grep -E "^prof|Error|Traceback" $OUT/x2prof_P$P.log | head -45 | sed 's/^/   /'
+  done
+fi
+if [ "${DO_X2APP:-0}" = 1 ]; then
+  echo "== x2 ncu application replay P=16 $(date +%T)"
+  timeout 1000 ncu --replay-mode application --nvtx --nvtx-include "k2/" --cache-control none --clock-control none \
+    --metrics dram__bytes_read.sum,lts__t_sector_hit_rate.pct \
+    --csv --page raw --log-file $OUT/x2app.csv $PY $VP_DIR/pd/x2_l2.py --out $OUT --ncu --P 16 > $OUT/x2app.stdout 2>&1
+  echo "   rc=$?"; grep -iE "pass|error" $OUT/x2app.stdout | head -3 | sed 's/^/   /'; wc -l $OUT/x2app.csv
+fi
 kill $SMI 2>/dev/null
 du -sh $OUT
 echo "== done $(date -Is)"

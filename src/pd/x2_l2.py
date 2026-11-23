@@ -21,6 +21,7 @@ ap.add_argument("--out", required=True)
 ap.add_argument("--P", type=int, default=512)
 ap.add_argument("--reps", type=int, default=20)
 ap.add_argument("--ncu", action="store_true", help="one pass per case, no timing loop")
+ap.add_argument("--prof", action="store_true", help="kernel durations of kernel 2's fused_moe GEMMs via torch.profiler (no L2 interference)")
 a = ap.parse_args()
 os.makedirs(a.out, exist_ok=True)
 
@@ -99,7 +100,7 @@ for _ in range(3):
     x_dec.copy_(x_dec0); x_pre.copy_(x_pre0); moe(x_dec, r_dec); moe(x_pre, route(a.P, EDEC[-8:], g))
 torch.cuda.synchronize()
 res = []
-for k in (1, 4, 8, 16):
+for k in ((1, 4, 8, 16) if not a.prof else ()):
     for pos in ("last", "first"):
         S = EDEC[-k:] if pos == "last" else EDEC[:k]
         r_pre = route(a.P, S, torch.Generator().manual_seed(100 + k))
@@ -112,6 +113,27 @@ for k in (1, 4, 8, 16):
                 res.append(dict(case=case, pos=pos, k=k, P=a.P, ms_med=statistics.median(ts), ms_min=min(ts), ms_max=max(ts)))
                 print(f"{label}: kernel-2 fused_moe {statistics.median(ts)*1e3:.1f} us [{min(ts)*1e3:.1f}-{max(ts)*1e3:.1f}]", flush=True)
 torch.cuda.synchronize()
+if a.prof:
+    from torch.profiler import profile, ProfilerActivity
+    out = []
+    for k in (1, 4, 8, 16):
+        for pos in ("last", "first"):
+            S = EDEC[-k:] if pos == "last" else EDEC[:k]
+            r_pre = route(a.P, S, torch.Generator().manual_seed(100 + k))
+            for case in ("cold", "after_dec", "after_gemm", "after_stream", "repeat_k2"):
+                ups, downs = [], []
+                for it in range(a.reps):
+                    with profile(activities=[ProfilerActivity.CUDA]) as prof:
+                        run_case(case, r_pre, f"{case}|{pos}|{k}", False); torch.cuda.synchronize()
+                    ks = sorted([e for e in prof.events() if e.device_type.name == "CUDA" and "fused_moe_kernel" in e.name],
+                                key=lambda e: e.time_range.start)
+                    if len(ks) >= 2:
+                        ups.append(ks[-2].device_time); downs.append(ks[-1].device_time)
+                rec = dict(case=case, pos=pos, k=k, P=a.P, up_us=statistics.median(ups), down_us=statistics.median(downs),
+                           up_rng=[min(ups), max(ups)], down_rng=[min(downs), max(downs)], n=len(ups))
+                out.append(rec)
+                print(f"prof {case}|{pos}|{k} P={a.P}: up {rec['up_us']:.1f} us [{min(ups):.1f}-{max(ups):.1f}]  down {rec['down_us']:.1f} us [{min(downs):.1f}-{max(downs):.1f}]", flush=True)
+    json.dump(out, open(os.path.join(a.out, f"x2_prof_P{a.P}.json"), "w"), indent=1)
 if res:
     json.dump(res, open(os.path.join(a.out, "x2_times.json"), "w"), indent=1)
 print("x2 done", flush=True)

@@ -3,7 +3,7 @@
 #SBATCH --account=<project>
 #SBATCH --nodes=1
 #SBATCH --gres=gpu:1
-#SBATCH --cpus-per-task=8
+#SBATCH --cpus-per-task=10
 #SBATCH --exclude=25a-hgpn010
 #SBATCH --time=00:29:00
 #SBATCH --no-requeue
@@ -36,27 +36,37 @@ nvidia-smi --query-gpu=name,temperature.gpu,power.draw,clocks.sm,clocks_event_re
 if [ $(( RS & 0x88 )) -ne 0 ]; then echo "HW power brake / slowdown on idle GPU -> exit 3"; exit 3; fi
 nvidia-smi --query-gpu=timestamp,clocks.sm,power.draw,temperature.gpu,clocks_event_reasons.active --format=csv -lms 1000 > $OUT/gpu.csv 2>&1 &
 SMI=$!
+# CPU pinning (same for every arm): server gets the job's CPUs minus the last 2, bench client gets the last 2
+read SRV CLI < <(taskset -cp $$ | sed 's/.*: //' | $PY -c "
+import sys
+s=[]
+for p in sys.stdin.read().strip().split(','):
+    a,_,b=p.partition('-'); s+=list(range(int(a),int(b or a)+1))
+print(','.join(map(str,s[:-2])), ','.join(map(str,s[-2:])))")
+echo "   cpus: server $SRV | client $CLI ; triton $($PY -c 'import triton; print(triton.__version__)' 2>/dev/null)"
 printf 'sm_group_num: 3\nmanual_divisions:\n  - [68, 64, 0]\n' > $OUT/pdmux.yaml
 BASE="--model-path $M --host 127.0.0.1 --port $PORT --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 128 --disable-radix-cache"
 bench() {  # bench <name> <seed> <nprompts> <rate|inf> [max-concurrency]
   local mc=""; [ -n "$5" ] && mc="--max-concurrency $5"
-  timeout ${BTO:-900} $PY -m sglang.bench_serving --backend sglang --host 127.0.0.1 --port $PORT --dataset-name random-ids \
+  timeout ${BTO:-900} taskset -c $CLI $PY -m sglang.bench_serving --backend sglang --host 127.0.0.1 --port $PORT --dataset-name random-ids \
     --random-input-len $IN --random-output-len $OL --random-range-ratio 1.0 --num-prompts $3 --request-rate $4 $mc --seed $2 \
     --tokenizer $M --disable-tqdm --output-file $OUT/$1.json --output-details > $OUT/$1.bench.log 2>&1
   echo "   $1 rc=$? $(date +%T) $(grep -E "Output token throughput|Median TTFT|Median TPOT|P99 ITL" $OUT/$1.bench.log | awk -F: '{gsub(/ /,"",$2); printf "%s=%s ", $1, $2}')"
 }
 for arm in $ARMS; do
-  envp="X=1"; extra=""
-  case $arm in
-    chunk*)  extra="--chunked-prefill-size ${arm#chunk}" ;;
-    mixed*)  extra="--chunked-prefill-size ${arm#mixed} --enable-mixed-chunk" ;;
-    mixfix*) extra="--chunked-prefill-size ${arm#mixfix} --enable-mixed-chunk"; envp="PYTHONPATH=$VP_DIR/pd/fa3fix VP_FA3_MIXED_SPLITS=1" ;;
+  envp="X=1"; extra=""; base=${arm%_r2}; ov=""
+  case $base in *_noov) base=${base%_noov}; ov="--disable-overlap-schedule";; esac
+  case $base in
+    chunk*)  extra="--chunked-prefill-size ${base#chunk}" ;;
+    mixed*)  extra="--chunked-prefill-size ${base#mixed} --enable-mixed-chunk" ;;
+    mixfix*) extra="--chunked-prefill-size ${base#mixfix} --enable-mixed-chunk"; envp="PYTHONPATH=$VP_DIR/pd/fa3fix VP_FA3_MIXED_SPLITS=1" ;;
     pdprio)  extra="--chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path $OUT/pdmux.yaml"
              envp="PYTHONPATH=$VP_DIR/pyhook7 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=$VP_DIR/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_LOG=$OUT/$arm.ctl.csv" ;;
   esac
   echo "== arm $arm $(date +%T) $(nvidia-smi --query-gpu=temperature.gpu,clocks_event_reasons.active --format=csv,noheader)"
-  echo "   env: $envp  args: $BASE $extra" | sed "s#$HOME#~#g"
-  env $envp timeout 1700 $PY -m sglang.launch_server $BASE $extra > $OUT/$arm.server.log 2>&1 &
+  extra="$extra $ov"
+  echo "   env: $envp  args: $BASE $extra  (taskset -c $SRV)" | sed "s#$HOME#~#g"
+  env $envp timeout 1700 taskset -c $SRV $PY -m sglang.launch_server $BASE $extra > $OUT/$arm.server.log 2>&1 &
   sp=$! ok=0
   for i in $(seq 1 200); do
     curl -s -m 2 http://127.0.0.1:$PORT/health > /dev/null 2>&1 && { ok=1; break; }
@@ -75,9 +85,10 @@ for arm in $ARMS; do
       -d '{"text":"List the first five prime numbers:","sampling_params":{"temperature":0,"max_new_tokens":24}}' | head -c 200 | sed 's/^/   gen: /'; echo
   fi
   kill $sp 2>/dev/null; sleep 5; kill -9 $sp 2>/dev/null; wait $sp 2>/dev/null
+  grep -hoE "(Config file not found at|Using MoE kernel config from|Fallback to triton version|Down MoE config file not found)[^,]*" $OUT/$arm.server.log | sed "s#$HOME#~#g" | sort -u | head -4 | sed 's/^/   moecfg: /'
   grep -hE "vp_pdmux|vp_fa3|Traceback|Error" $OUT/$arm.server.log | grep -v "error_" | cut -c1-250 | head -6 | sed 's/^/   log: /'
   # keep outputs small: generated texts are not needed for scoring
-  $PY - "$OUT" "$arm" <<'EOF'
+  [ "${KEEPTEXT:-0}" = 1 ] || $PY - "$OUT" "$arm" <<'EOF'
 import json, glob, sys, os
 for f in glob.glob(os.path.join(sys.argv[1], sys.argv[2] + ".*.json")):
     try:

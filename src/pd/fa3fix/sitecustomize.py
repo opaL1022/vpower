@@ -3,7 +3,9 @@
 # scheduler_metadata and with num_splits=0 (runtime heuristic); for prefill chunks of 16..256 tokens the heuristic
 # picks split-KV and the FlashAttnFwdCombine kernel grows to ~60-117 us/layer. This patch forces num_splits=1 for
 # extend batches that contain both 1-token rows and longer rows. Pure prefill / pure decode batches are untouched.
-# Enabled by VP_FA3_MIXED_SPLITS=<n> (the num_splits value to use, normally 1).
+# Enabled by VP_FA3_MIXED_SPLITS=<n> (the num_splits value to use, normally 1). Applied only when the batch has at
+# least VP_FA3_MIN_DEC (default 32) one-token rows: fafix microbench (job 846871) showed bit-identical outputs and
+# -0.18..-4.5 ms per step for bs>=64, but +0.1..+0.23 ms and non-identical logits at bs=16 with n<=64.
 import os
 import sys
 
@@ -15,6 +17,7 @@ if _N:
     import importlib.machinery
 
     _n = int(_N)
+    _mind = int(os.environ.get("VP_FA3_MIN_DEC", "32"))
     _count = [0, 0]
 
     def _patch(module):
@@ -26,7 +29,7 @@ if _N:
 
         def forward_extend(self, q, k, v, layer, forward_batch, *a, **kw):
             lens = getattr(forward_batch, "extend_seq_lens_cpu", None)
-            mixed = bool(lens) and min(lens) == 1 and max(lens) > 1
+            mixed = bool(lens) and max(lens) > 1 and sum(1 for x in lens if x == 1) >= _mind
             if not mixed:
                 return orig(self, q, k, v, layer, forward_batch, *a, **kw)
             old = self.num_splits

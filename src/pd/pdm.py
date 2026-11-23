@@ -951,6 +951,25 @@ def gcbench(mr, T, corpus, dec_all, pctx, off, reps, bss, pcfg):
         x["st"].free()
     return off
 
+
+# ---- DUMPTOPK: real-text routing for the fused_moe tuner (tuning_fused_moe_triton_sep.py load_topk_ids naming:
+# topk_ids_layer{i % 58 + 3}_idx{i // 58}.pt for i in range(100), a DeepSeek-V3 layout; we map i -> our layer i % 48,
+# batch (i // 48) % 2). Two 8192-token prefills of corpus text.
+@torch.no_grad()
+def dumptopk(mr, T, corpus, off, outdir, n=8192):
+    os.makedirs(outdir, exist_ok=True)
+    caps = []
+    for b in range(2):
+        st = Step(mr, [], None, 0, n, off, corpus); off += n + 3
+        T.topk = []; mr.forward(st.fb); torch.cuda.synchronize()
+        caps.append([x.to(torch.int32).cpu() for x in T.topk]); T.topk = None; st.free()
+    nl = len(caps[0])
+    for i in range(100):
+        t = caps[(i // nl) % 2][i % nl]
+        torch.save(t.cuda(), os.path.join(outdir, f"topk_ids_layer{i % 58 + 3}_idx{i // 58}.pt"))
+    log(f"dumptopk: wrote 100 files of shape {tuple(caps[0][0].shape)} to {outdir}")
+    return off
+
 # ---- M4: one prefill under ncu (NVTX range "vpm4")
 @torch.no_grad()
 def m4(mr, T, corpus, off, n):
@@ -1047,6 +1066,8 @@ def work(server_args, port_args, bench_args, gpu_id, tp_rank):
         torch.cuda.set_sync_debug_mode(0)
         log(f"dbg: {len(seen)} synchronizing torch ops in one mixed EXTEND forward")
         st.free()
+    if mode == "dumptopk":
+        off = dumptopk(mr, T, corpus, off, os.path.join(OUT, "topk"))
     if mode == "fafix":
         off = fafix(mr, T, corpus, dec_all, off, reps, bss, ns)
     if mode == "gc":

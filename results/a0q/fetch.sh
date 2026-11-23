@@ -1,0 +1,12 @@
+#!/bin/bash
+# copy finished A0/A1 job dirs (<TAG>_<jobid>) + their .out into results/a0/ (skips dirs already fetched and running jobs)
+D=/home/<user>/Documents/vpower/results/a0; mkdir -p $D
+running=$(ssh nano4 'squeue -h -u $USER -o %i' | tr '\n' ' ')
+for d in $(ssh nano4 'cd /work/$USER/vp; ls -d a0[ab][12]_* a0id_* pqd_* pqe_* 2>/dev/null'); do
+  j=${d##*_}; case " $running " in *" $j "*) continue;; esac
+  [ -e $D/$d/.done ] && continue
+  mkdir -p $D/$d
+  scp -O -q "nano4:/work/<user>/vp/$d/*.json" "nano4:/work/<user>/vp/$d/*.jsonl" "nano4:/work/<user>/vp/$d/*.log" $D/$d/ 2>/dev/null
+  scp -O -q "nano4:/work/<user>/vp/*_$j.out" $D/$d/ 2>/dev/null
+  touch $D/$d/.done; echo "fetched $d"
+done

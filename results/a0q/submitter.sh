@@ -5,6 +5,16 @@ while [ -s $Q ]; do
   n=$(ssh nano4 'squeue -h -u $USER | wc -l' 2>/dev/null) || { sleep 60; continue; }
   if [ "$n" -lt "$LIMIT" ]; then
     line=$(head -1 $Q)
+    if [ "${line%% *}" = GATE ]; then
+      g=/home/<user>/Documents/vpower/results/a0q/gate_${line#GATE }
+      [ -e $g ] || { sleep 30; continue; }
+      echo "$(date +%T) gate ${line#GATE } open" >> $LOG; sed -i 1d $Q; continue
+    fi
+    if [ "${line%% *}" = WAIT ]; then
+      nm=${line#WAIT }
+      if ssh nano4 "squeue -h -u \$USER -n $nm" 2>/dev/null | grep -q .; then sleep 60; continue; fi
+      echo "$(date +%T) barrier $nm passed" >> $LOG; sed -i 1d $Q; continue
+    fi
     out=$(ssh nano4 "cd /work/\$USER/vp; $line" 2>&1)
     if echo "$out" | grep -q "Submitted batch job"; then
       echo "$(date +%T) $(echo $out | awk '{print $4}') $line" >> $LOG; sed -i 1d $Q

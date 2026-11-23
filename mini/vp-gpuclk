@@ -1,0 +1,28 @@
+#!/bin/bash
+# vp-gpuclk: lock / reset the integrated GPU (card1, gfx1151) core clock for vPower fidelity experiments.
+# Usage: vp-gpuclk set <MHz 600-2900> | reset | show
+# Only touches the amdgpu DPM / overdrive sysfs of card1. Install as root:root 0755 in /usr/local/sbin and allow it
+# via sudoers NOPASSWD so experiments can change the clock without a password (nothing else is granted).
+D=/sys/class/drm/card1/device
+case "$1" in
+  set)
+    f="$2"
+    case "$f" in ""|*[!0-9]*) echo "MHz must be an integer"; exit 2;; esac
+    if [ "$f" -lt 600 ] || [ "$f" -gt 2900 ]; then echo "MHz out of range 600-2900"; exit 2; fi
+    echo manual > $D/power_dpm_force_performance_level || exit 1
+    echo "s 0 $f" > $D/pp_od_clk_voltage || exit 1
+    echo "s 1 $f" > $D/pp_od_clk_voltage || exit 1
+    echo c > $D/pp_od_clk_voltage || exit 1
+    ;;
+  reset)
+    echo manual > $D/power_dpm_force_performance_level
+    echo "s 0 600" > $D/pp_od_clk_voltage
+    echo "s 1 2900" > $D/pp_od_clk_voltage
+    echo c > $D/pp_od_clk_voltage
+    echo auto > $D/power_dpm_force_performance_level
+    ;;
+  show) ;;
+  *) echo "usage: vp-gpuclk set <MHz> | reset | show"; exit 2;;
+esac
+echo "level: $(cat $D/power_dpm_force_performance_level)"
+cat $D/pp_od_clk_voltage

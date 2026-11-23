@@ -1,0 +1,18 @@
+== node 25a-hgpn024 2026-11-24T01:44:34+08:00 port 31447 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=b in=512 out=512 arms=chunk4096 rates=6 10 13 15 17 20 nreq=1000 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 38, 122.73 W, 1980 MHz, 0x0000000000000000
+   cpus: server 2,3,4,5,7,8,9,10 | client 11,18 ; triton 3.7.1
+== arm chunk4096 01:44:35 38, 0x0000000000000000
+   env: X=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 31447 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 128 --disable-radix-cache --chunked-prefill-size 4096   (taskset -c 2,3,4,5,7,8,9,10)
+   healthy=1 after ~90 s
+   chunk4096.warm rc=0 01:46:28 Output token throughput (tok/s)=6818.06 Median TTFT (ms)=314.91 Median TPOT (ms)=8.75 P99 ITL (ms)=8.98 
+   chunk4096.solo rc=0 01:48:45 Output token throughput (tok/s)=279.62 Median TTFT (ms)=19.88 Median TPOT (ms)=3.54 P99 ITL (ms)=3.62 
+   chunk4096.r6 rc=0 01:51:49 Output token throughput (tok/s)=3152.28 Median TTFT (ms)=28.23 Median TPOT (ms)=7.73 P99 ITL (ms)=20.96 
+   chunk4096.r10 rc=0 01:53:50 Output token throughput (tok/s)=5126.67 Median TTFT (ms)=30.35 Median TPOT (ms)=9.45 P99 ITL (ms)=26.29 
+   chunk4096.r13 rc=0 01:55:34 Output token throughput (tok/s)=6208.36 Median TTFT (ms)=31.72 Median TPOT (ms)=11.42 P99 ITL (ms)=35.82 
+   chunk4096.r15 rc=0 01:57:07 Output token throughput (tok/s)=7078.41 Median TTFT (ms)=33.34 Median TPOT (ms)=12.37 P99 ITL (ms)=38.26 
+   chunk4096.r17 rc=0 01:58:31 Output token throughput (tok/s)=8061.05 Median TTFT (ms)=38.87 Median TPOT (ms)=13.95 P99 ITL (ms)=38.08 
+   chunk4096.r20 rc=0 01:59:53 Output token throughput (tok/s)=8439.71 Median TTFT (ms)=1552.80 Median TPOT (ms)=14.07 P99 ITL (ms)=37.89 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"97b30addec9c4f58
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+69M	/work/<user>/vp/a0tb2_848091_g0
+== done 2026-11-24T02:00:04+08:00

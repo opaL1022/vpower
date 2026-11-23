@@ -1,0 +1,31 @@
+Config file not found at /home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_7_1/E=128,N=768,device_name=NVIDIA_H200,dtype=fp8_w8a8,block_shape=[128, 128].json. Fallback to triton version 3.2.0 and use MoE kernel config from /home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_2_0/E=128,N=768,device_name=NVIDIA_H200,dtype=fp8_w8a8,block_shape=[128, 128].json. Performance might be sub-optimal!
+Down MoE config file not found at /home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_7_1/E=128,N=768,device_name=NVIDIA_H200,dtype=fp8_w8a8,block_shape=[128, 128]_down.json; reusing the tuned up-projection config without TMA. Performance might be sub-optimal.
+Traceback (most recent call last):
+  File "/work/<user>/vp/pd/x2_l2.py", line 93, in <module>
+    moe(x_dec, r_dec); moe(x_pre, route(a.P, EDEC[-8:], g))
+    ^^^^^^^^^^^^^^^^^
+  File "/work/<user>/vp/pd/x2_l2.py", line 64, in moe
+    return fused_moe(x, w1, w2, r, moe_runner_config=cfg, use_fp8_w8a8=True, w1_scale=s1, w2_scale=s2,
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/fused_moe.py", line 1156, in fused_moe
+    return fused_experts(
+           ^^^^^^^^^^^^^^
+  File "/home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/fused_moe.py", line 331, in fused_experts
+    return outplace_fused_experts(
+           ^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/torch/_ops.py", line 1279, in __call__
+    return self._op(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/fused_moe.py", line 231, in outplace_fused_experts
+    return fused_experts_impl(
+           ^^^^^^^^^^^^^^^^^^^
+  File "/home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/fused_moe.py", line 1030, in fused_experts_impl
+    return _fused_moe_kernel_sequence(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/fused_moe.py", line 581, in _fused_moe_kernel_sequence
+    get_tp_group(), disabled=not is_allocation_symmetric()
+    ^^^^^^^^^^^^^^
+  File "/home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/distributed/parallel_state.py", line 1955, in get_tp_group
+    assert _TP is not None, "tensor model parallel group is not initialized"
+           ^^^^^^^^^^^^^^^
+AssertionError: tensor model parallel group is not initialized

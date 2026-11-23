@@ -1,0 +1,63 @@
+[transformers] `torch_dtype` is deprecated! Use `dtype` instead!
+model config: {'num_experts': 128, 'topk': 8, 'hidden_size': 2048, 'shard_intermediate_size': 1536, 'block_shape': [128, 128], 'architecture': 'Qwen3MoeForCausalLM'}
+search space: 360 configs before BLOCK_M pruning (BLOCK_SIZE_K=128, stages [3, 4, 5], groups [1, 16, 32]), up TMA search: True
+M=1: 216 configs, BLOCK_M [16, 32, 64]
+Round 1 (down):   0%|          | 0/216 [00:00<?, ?it/s]Round 1 (down):  23%|██▎       | 49/216 [00:30<01:43,  1.61it/s]Round 1 (down):  23%|██▎       | 49/216 [00:50<01:43,  1.61it/s]Round 1 (down):  43%|████▎     | 92/216 [01:00<01:22,  1.50it/s]Round 1 (down):  43%|████▎     | 92/216 [01:20<01:22,  1.50it/s]Round 1 (down):  64%|██████▍   | 139/216 [01:31<00:50,  1.52it/s]Round 1 (down):  64%|██████▍   | 139/216 [01:50<00:50,  1.52it/s]Round 1 (down):  84%|████████▍ | 181/216 [02:01<00:23,  1.46it/s]Round 1 (down):  84%|████████▍ | 181/216 [02:20<00:23,  1.46it/s]Round 1 (down): 100%|██████████| 216/216 [02:30<00:00,  1.43it/s]
+Round 1 done. Down TMA decisions per BLOCK_SIZE_M: {16: True, 32: True, 64: True}
+Round 2 (up):   0%|          | 0/216 [00:00<?, ?it/s]Round 2 (up):  22%|██▏       | 47/216 [00:30<01:50,  1.53it/s]Round 2 (up):  22%|██▏       | 47/216 [00:49<01:50,  1.53it/s]Round 2 (up):  41%|████      | 89/216 [01:00<01:27,  1.45it/s]Round 2 (up):  41%|████      | 89/216 [01:19<01:27,  1.45it/s]Round 2 (up):  62%|██████▏   | 133/216 [01:31<00:57,  1.44it/s]Round 2 (up):  62%|██████▏   | 133/216 [01:49<00:57,  1.44it/s]Round 2 (up):  81%|████████▏ | 176/216 [02:02<00:28,  1.43it/s]Round 2 (up):  81%|████████▏ | 176/216 [02:19<00:28,  1.43it/s]Round 2 (up): 100%|██████████| 216/216 [02:31<00:00,  1.42it/s]
+Mon Nov 23 23:16:50 2026] Completed tuning for batch_size=1
+M=1: up {'BLOCK_SIZE_M': 16, 'BLOCK_SIZE_N': 64, 'BLOCK_SIZE_K': 128, 'GROUP_SIZE_M': 16, 'num_warps': 4, 'num_stages': 5, 'USE_TMA': True} 10.3 us | down {'BLOCK_SIZE_M': 16, 'BLOCK_SIZE_N': 64, 'BLOCK_SIZE_K': 128, 'GROUP_SIZE_M': 16, 'num_warps': 8, 'num_stages': 4, 'USE_TMA': True} 7.0 us | 303 s
+M=2: 216 configs, BLOCK_M [16, 32, 64]
+Round 1 (down):   0%|          | 0/216 [00:00<?, ?it/s]Round 1 (down):  21%|██▏       | 46/216 [00:30<01:52,  1.51it/s]Round 1 (down):  21%|██▏       | 46/216 [00:47<01:52,  1.51it/s]Round 1 (down):  41%|████      | 88/216 [01:01<01:29,  1.43it/s]Round 1 (down):  41%|████      | 88/216 [01:17<01:29,  1.43it/s]Round 1 (down):  61%|██████    | 131/216 [01:31<00:59,  1.43it/s]Round 1 (down):  61%|██████    | 131/216 [01:47<00:59,  1.43it/s]Round 1 (down):  79%|███████▊  | 170/216 [02:01<00:33,  1.38it/s]Round 1 (down):  79%|███████▊  | 170/216 [02:17<00:33,  1.38it/s]Round 1 (down):  98%|█████████▊| 212/216 [02:32<00:02,  1.36it/s]Round 1 (down): 100%|██████████| 216/216 [02:37<00:00,  1.37it/s]
+Round 1 done. Down TMA decisions per BLOCK_SIZE_M: {16: True, 32: True, 64: True}
+Round 2 (up):   0%|          | 0/216 [00:00<?, ?it/s]Round 2 (up):  24%|██▎       | 51/216 [00:30<01:38,  1.68it/s]Round 2 (up):  24%|██▎       | 51/216 [00:50<01:38,  1.68it/s]Round 2 (up):  43%|████▎     | 93/216 [01:00<01:21,  1.50it/s]Round 2 (up):  43%|████▎     | 93/216 [01:20<01:21,  1.50it/s]Round 2 (up):  62%|██████▎   | 135/216 [01:30<00:55,  1.46it/s]Round 2 (up):  62%|██████▎   | 135/216 [01:50<00:55,  1.46it/s]Round 2 (up):  81%|████████  | 174/216 [02:01<00:30,  1.39it/s]Round 2 (up):  81%|████████  | 174/216 [02:20<00:30,  1.39it/s]Round 2 (up):  98%|█████████▊| 212/216 [02:31<00:03,  1.33it/s]Round 2 (up): 100%|██████████| 216/216 [02:36<00:00,  1.38it/s]
+Mon Nov 23 23:22:04 2026] Completed tuning for batch_size=2
+M=2: up {'BLOCK_SIZE_M': 16, 'BLOCK_SIZE_N': 64, 'BLOCK_SIZE_K': 128, 'GROUP_SIZE_M': 16, 'num_warps': 4, 'num_stages': 4, 'USE_TMA': True} 15.3 us | down {'BLOCK_SIZE_M': 16, 'BLOCK_SIZE_N': 64, 'BLOCK_SIZE_K': 128, 'GROUP_SIZE_M': 16, 'num_warps': 4, 'num_stages': 4, 'USE_TMA': True} 9.3 us | 314 s
+M=4: 216 configs, BLOCK_M [16, 32, 64]
+Round 1 (down):   0%|          | 0/216 [00:00<?, ?it/s]Round 1 (down):  53%|█████▎    | 114/216 [00:30<00:27,  3.73it/s]Round 1 (down):  53%|█████▎    | 114/216 [00:43<00:27,  3.73it/s]Round 1 (down): 100%|██████████| 216/216 [00:56<00:00,  3.85it/s]
+Round 1 done. Down TMA decisions per BLOCK_SIZE_M: {16: True, 32: True, 64: True}
+Round 2 (up):   0%|          | 0/216 [00:00<?, ?it/s]Round 2 (up): 100%|██████████| 216/216 [00:07<00:00, 27.48it/s]
+Mon Nov 23 23:23:08 2026] Completed tuning for batch_size=4
+M=4: up {'BLOCK_SIZE_M': 16, 'BLOCK_SIZE_N': 64, 'BLOCK_SIZE_K': 128, 'GROUP_SIZE_M': 1, 'num_warps': 4, 'num_stages': 3, 'USE_TMA': True} 22.5 us | down {'BLOCK_SIZE_M': 16, 'BLOCK_SIZE_N': 64, 'BLOCK_SIZE_K': 128, 'GROUP_SIZE_M': 16, 'num_warps': 4, 'num_stages': 3, 'USE_TMA': True} 12.8 us | 64 s
+M=8: 216 configs, BLOCK_M [16, 32, 64]
+Round 1 (down):   0%|          | 0/216 [00:00<?, ?it/s]Round 1 (down):  43%|████▎     | 93/216 [00:30<00:40,  3.02it/s]Round 1 (down):  43%|████▎     | 93/216 [00:49<00:40,  3.02it/s]Round 1 (down): 100%|██████████| 216/216 [00:55<00:00,  3.88it/s]
+Round 1 done. Down TMA decisions per BLOCK_SIZE_M: {16: True, 32: True, 64: True}
+Round 2 (up):   0%|          | 0/216 [00:00<?, ?it/s]Round 2 (up): 100%|██████████| 216/216 [00:09<00:00, 22.86it/s]
+Mon Nov 23 23:24:13 2026] Completed tuning for batch_size=8
+M=8: up {'BLOCK_SIZE_M': 16, 'BLOCK_SIZE_N': 64, 'BLOCK_SIZE_K': 128, 'GROUP_SIZE_M': 16, 'num_warps': 4, 'num_stages': 5, 'USE_TMA': True} 31.0 us | down {'BLOCK_SIZE_M': 16, 'BLOCK_SIZE_N': 64, 'BLOCK_SIZE_K': 128, 'GROUP_SIZE_M': 16, 'num_warps': 4, 'num_stages': 4, 'USE_TMA': True} 18.1 us | 65 s
+M=16: 216 configs, BLOCK_M [16, 32, 64]
+Round 1 (down):   0%|          | 0/216 [00:00<?, ?it/s]Round 1 (down): 100%|██████████| 216/216 [00:08<00:00, 25.00it/s]
+Round 1 done. Down TMA decisions per BLOCK_SIZE_M: {16: True, 32: True, 64: True}
+Round 2 (up):   0%|          | 0/216 [00:00<?, ?it/s]Round 2 (up): 100%|██████████| 216/216 [00:10<00:00, 20.21it/s]
+Mon Nov 23 23:24:33 2026] Completed tuning for batch_size=16
+M=16: up {'BLOCK_SIZE_M': 16, 'BLOCK_SIZE_N': 64, 'BLOCK_SIZE_K': 128, 'GROUP_SIZE_M': 1, 'num_warps': 4, 'num_stages': 4, 'USE_TMA': True} 40.4 us | down {'BLOCK_SIZE_M': 16, 'BLOCK_SIZE_N': 64, 'BLOCK_SIZE_K': 128, 'GROUP_SIZE_M': 1, 'num_warps': 4, 'num_stages': 3, 'USE_TMA': True} 24.0 us | 19 s
+M=24: 216 configs, BLOCK_M [16, 32, 64]
+Round 1 (down):   0%|          | 0/216 [00:00<?, ?it/s]Round 1 (down): 100%|██████████| 216/216 [00:11<00:00, 18.30it/s]
+Round 1 done. Down TMA decisions per BLOCK_SIZE_M: {16: True, 32: True, 64: True}
+Round 2 (up):   0%|          | 0/216 [00:00<?, ?it/s]Round 2 (up): 100%|██████████| 216/216 [00:13<00:00, 15.44it/s]
+Mon Nov 23 23:24:58 2026] Completed tuning for batch_size=24
+M=24: up {'BLOCK_SIZE_M': 16, 'BLOCK_SIZE_N': 128, 'BLOCK_SIZE_K': 128, 'GROUP_SIZE_M': 1, 'num_warps': 4, 'num_stages': 4, 'USE_TMA': True} 45.5 us | down {'BLOCK_SIZE_M': 16, 'BLOCK_SIZE_N': 128, 'BLOCK_SIZE_K': 128, 'GROUP_SIZE_M': 32, 'num_warps': 4, 'num_stages': 3, 'USE_TMA': True} 26.6 us | 26 s
+M=32: 216 configs, BLOCK_M [16, 32, 64]
+Round 1 (down):   0%|          | 0/216 [00:00<?, ?it/s]Round 1 (down): 100%|██████████| 216/216 [00:09<00:00, 22.36it/s]
+Round 1 done. Down TMA decisions per BLOCK_SIZE_M: {16: True, 32: True, 64: True}
+Round 2 (up):   0%|          | 0/216 [00:00<?, ?it/s]Round 2 (up): 100%|██████████| 216/216 [00:12<00:00, 17.47it/s]
+Mon Nov 23 23:25:21 2026] Completed tuning for batch_size=32
+M=32: up {'BLOCK_SIZE_M': 16, 'BLOCK_SIZE_N': 64, 'BLOCK_SIZE_K': 128, 'GROUP_SIZE_M': 16, 'num_warps': 4, 'num_stages': 3, 'USE_TMA': True} 48.8 us | down {'BLOCK_SIZE_M': 16, 'BLOCK_SIZE_N': 128, 'BLOCK_SIZE_K': 128, 'GROUP_SIZE_M': 1, 'num_warps': 4, 'num_stages': 3, 'USE_TMA': True} 28.5 us | 22 s
+M=48: 216 configs, BLOCK_M [16, 32, 64]
+Round 1 (down):   0%|          | 0/216 [00:00<?, ?it/s]Round 1 (down): 100%|██████████| 216/216 [00:10<00:00, 21.06it/s]
+Round 1 done. Down TMA decisions per BLOCK_SIZE_M: {16: True, 32: True, 64: True}
+Round 2 (up):   0%|          | 0/216 [00:00<?, ?it/s]Round 2 (up): 100%|██████████| 216/216 [00:13<00:00, 16.12it/s]
+Mon Nov 23 23:25:44 2026] Completed tuning for batch_size=48
+M=48: up {'BLOCK_SIZE_M': 16, 'BLOCK_SIZE_N': 64, 'BLOCK_SIZE_K': 128, 'GROUP_SIZE_M': 32, 'num_warps': 4, 'num_stages': 3, 'USE_TMA': True} 54.3 us | down {'BLOCK_SIZE_M': 16, 'BLOCK_SIZE_N': 128, 'BLOCK_SIZE_K': 128, 'GROUP_SIZE_M': 1, 'num_warps': 4, 'num_stages': 4, 'USE_TMA': True} 31.8 us | 24 s
+M=64: 216 configs, BLOCK_M [16, 32, 64]
+Round 1 (down):   0%|          | 0/216 [00:00<?, ?it/s]Round 1 (down): 100%|██████████| 216/216 [00:10<00:00, 20.45it/s]
+Round 1 done. Down TMA decisions per BLOCK_SIZE_M: {16: True, 32: True, 64: True}
+Round 2 (up):   0%|          | 0/216 [00:00<?, ?it/s]Round 2 (up): 100%|██████████| 216/216 [00:13<00:00, 15.62it/s]
+Mon Nov 23 23:26:09 2026] Completed tuning for batch_size=64
+M=64: up {'BLOCK_SIZE_M': 16, 'BLOCK_SIZE_N': 128, 'BLOCK_SIZE_K': 128, 'GROUP_SIZE_M': 16, 'num_warps': 4, 'num_stages': 3, 'USE_TMA': True} 57.5 us | down {'BLOCK_SIZE_M': 16, 'BLOCK_SIZE_N': 64, 'BLOCK_SIZE_K': 128, 'GROUP_SIZE_M': 16, 'num_warps': 4, 'num_stages': 3, 'USE_TMA': True} 33.5 us | 24 s
+M=96: 216 configs, BLOCK_M [16, 32, 64]
+Round 1 (down):   0%|          | 0/216 [00:00<?, ?it/s]Round 1 (down): 100%|██████████| 216/216 [00:11<00:00, 19.57it/s]
+Round 1 done. Down TMA decisions per BLOCK_SIZE_M: {16: True, 32: True, 64: True}
+Round 2 (up):   0%|          | 0/216 [00:00<?, ?it/s]Round 2 (up): 100%|██████████| 216/216 [00:14<00:00, 14.76it/s]
+Mon Nov 23 23:26:34 2026] Completed tuning for batch_size=96
+M=96: up {'BLOCK_SIZE_M': 16, 'BLOCK_SIZE_N': 128, 'BLOCK_SIZE_K': 128, 'GROUP_SIZE_M': 16, 'num_warps': 4, 'num_stages': 4, 'USE_TMA': True} 63.3 us | down {'BLOCK_SIZE_M': 16, 'BLOCK_SIZE_N': 128, 'BLOCK_SIZE_K': 128, 'GROUP_SIZE_M': 16, 'num_warps': 4, 'num_stages': 3, 'USE_TMA': True} 36.4 us | 26 s

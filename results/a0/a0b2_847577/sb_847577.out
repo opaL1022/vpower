@@ -1,0 +1,20 @@
+== node 25a-hgpn015 2026-11-24T00:18:43+08:00 port 32510 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=b in=512 out=512 arms=chunk512_noov rates=6 10 13 15 17 20 nreq=1000 moecfg=default
+NVIDIA H200, 36, 78.19 W, 345 MHz, 0x0000000000000001
+   cpus: server 12,13,18,19,40,68,69,74 | client 75,96 ; triton 3.7.1
+== arm chunk512_noov 00:18:44 36, 0x0000000000000001
+   env: X=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 32510 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 128 --disable-radix-cache --chunked-prefill-size 512 --disable-overlap-schedule  (taskset -c 12,13,18,19,40,68,69,74)
+   healthy=1 after ~75 s
+   chunk512_noov.warm rc=0 00:20:22 Output token throughput (tok/s)=5389.25 Median TTFT (ms)=577.45 Median TPOT (ms)=10.72 P99 ITL (ms)=10.55 
+   chunk512_noov.solo rc=0 00:23:05 Output token throughput (tok/s)=227.61 Median TTFT (ms)=27.78 Median TPOT (ms)=4.35 P99 ITL (ms)=4.59 
+   chunk512_noov.r6 rc=0 00:26:09 Output token throughput (tok/s)=3140.25 Median TTFT (ms)=32.42 Median TPOT (ms)=10.13 P99 ITL (ms)=33.91 
+   chunk512_noov.r10 rc=0 00:28:11 Output token throughput (tok/s)=5067.02 Median TTFT (ms)=33.91 Median TPOT (ms)=14.47 P99 ITL (ms)=59.05 
+   chunk512_noov.r13 rc=0 00:29:55 Output token throughput (tok/s)=6121.08 Median TTFT (ms)=55.99 Median TPOT (ms)=18.51 P99 ITL (ms)=68.22 
+   chunk512_noov.r15 rc=0 00:31:36 Output token throughput (tok/s)=6412.10 Median TTFT (ms)=2289.18 Median TPOT (ms)=18.70 P99 ITL (ms)=83.24 
+   chunk512_noov.r17 rc=0 00:33:15 Output token throughput (tok/s)=6536.65 Median TTFT (ms)=6409.75 Median TPOT (ms)=18.51 P99 ITL (ms)=83.35 
+   chunk512_noov.r20 rc=0 00:34:52 Output token throughput (tok/s)=6703.05 Median TTFT (ms)=7868.72 Median TPOT (ms)=18.06 P99 ITL (ms)=85.02 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"cfccf569cd8844b6
+   moecfg: Config file not found at ~/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_7_1/E=128
+   moecfg: Down MoE config file not found at ~/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_7_1/E=128
+   moecfg: Fallback to triton version 3.2.0 and use MoE kernel config from ~/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_2_0/E=128
+70M	/work/<user>/vp/a0b2_847577
+== done 2026-11-24T00:35:03+08:00

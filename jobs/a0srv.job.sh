@@ -71,7 +71,7 @@ for arm in $ARMS; do
   echo "   env: $envp  args: $BASE $extra  (taskset -c $SRV)" | sed "s#$HOME#~#g"
   env $envp timeout 1700 taskset -c $SRV $PY -m sglang.launch_server $BASE $extra > $OUT/$arm.server.log 2>&1 &
   sp=$! ok=0
-  for i in $(seq 1 200); do
+  for i in $(seq 1 $(( ${HWAIT:-600} / 3 ))); do
     curl -s -m 2 http://127.0.0.1:$PORT/health > /dev/null 2>&1 && { ok=1; break; }
     kill -0 $sp 2>/dev/null || break; sleep 3
   done

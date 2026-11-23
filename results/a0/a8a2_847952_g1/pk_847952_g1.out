@@ -1,0 +1,13 @@
+== node 25a-hgpn013 2026-11-24T01:20:25+08:00 port 32357 model /work/<user>/models/Qwen3-8B-FP8 wl=a in=2048 out=256 arms=pdprio rates=6 9 11 13 15 17 nreq=1000 moecfg=default
+NVIDIA H200, 39, 144.62 W, 1980 MHz, 0x0000000000000000
+   cpus: server 56,57,62,63,70,73,74,75 | client 82,87 ; triton 3.7.1
+== arm pdprio 01:20:25 39, 0x0000000000000000
+   env: PYTHONPATH=/work/<user>/vp/pyhook7 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=/work/<user>/vp/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_LOG=/work/<user>/vp/a8a2_847952_g1/pdprio.ctl.csv  args: --model-path /work/<user>/models/Qwen3-8B-FP8 --host 127.0.0.1 --port 32357 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 128 --disable-radix-cache --chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path /work/<user>/vp/a8a2_847952_g1/pdmux.yaml   (taskset -c 56,57,62,63,70,73,74,75)
+   healthy=0 after ~600 s
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled (prefill worker thread) loop
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled (prefill worker thread) loop
+   log: [vp_pdmux] priority sharing: 3 groups, prefill prio 0, decode prio -3, no SM partition
+836K	/work/<user>/vp/a8a2_847952_g1
+== done 2026-11-24T01:30:35+08:00

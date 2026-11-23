@@ -1,0 +1,19 @@
+[transformers] `torch_dtype` is deprecated! Use `dtype` instead!
+model config: {'num_experts': 128, 'topk': 8, 'hidden_size': 2048, 'shard_intermediate_size': 1536, 'block_shape': [128, 128], 'architecture': 'Qwen3MoeForCausalLM'}
+search space: 640 configs before BLOCK_M pruning (BLOCK_SIZE_K=[64, 128], stages [2, 3, 4, 5], groups [1, 16]), up TMA search: True
+tuning inside a green context: 48 SMs
+M=64: 384 configs, BLOCK_M [16, 32, 64]
+Round 1 (down):   0%|          | 0/384 [00:00<?, ?it/s]Round 1 (down):  20%|██        | 78/384 [00:30<01:59,  2.57it/s]Round 1 (down):  20%|██        | 78/384 [00:50<01:59,  2.57it/s]Round 1 (down):  45%|████▍     | 171/384 [01:00<01:14,  2.86it/s]Round 1 (down):  45%|████▍     | 171/384 [01:20<01:14,  2.86it/s]Round 1 (down):  68%|██████▊   | 262/384 [01:31<00:41,  2.92it/s]Round 1 (down):  68%|██████▊   | 262/384 [01:50<00:41,  2.92it/s]Round 1 (down):  87%|████████▋ | 335/384 [02:01<00:17,  2.73it/s]Round 1 (down): 100%|██████████| 384/384 [02:15<00:00,  2.83it/s]
+Round 1 done. Down TMA decisions per BLOCK_SIZE_M: {16: True, 32: True, 64: True}
+Round 2 (up):   0%|          | 0/384 [00:00<?, ?it/s]Round 2 (up):  12%|█▎        | 48/384 [00:30<03:33,  1.57it/s]Round 2 (up):  12%|█▎        | 48/384 [00:44<03:33,  1.57it/s]Round 2 (up):  24%|██▎       | 91/384 [01:00<03:16,  1.49it/s]Round 2 (up):  24%|██▎       | 91/384 [01:14<03:16,  1.49it/s]Round 2 (up):  42%|████▏     | 163/384 [01:30<01:56,  1.90it/s]Round 2 (up):  42%|████▏     | 163/384 [01:44<01:56,  1.90it/s]Round 2 (up):  61%|██████    | 235/384 [02:00<01:11,  2.09it/s]Round 2 (up):  61%|██████    | 235/384 [02:14<01:11,  2.09it/s]Round 2 (up):  83%|████████▎ | 320/384 [02:30<00:27,  2.36it/s]Round 2 (up):  83%|████████▎ | 320/384 [02:44<00:27,  2.36it/s]Round 2 (up): 100%|██████████| 384/384 [02:57<00:00,  2.16it/s]
+Config file not found at /home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_7_1/E=128,N=768,device_name=NVIDIA_H200,dtype=fp8_w8a8,block_shape=[128, 128].json. Fallback to triton version 3.2.0 and use MoE kernel config from /home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_2_0/E=128,N=768,device_name=NVIDIA_H200,dtype=fp8_w8a8,block_shape=[128, 128].json. Performance might be sub-optimal!
+Tue Nov 24 00:17:31 2026] Completed tuning for batch_size=64
+M=64: default {'BLOCK_SIZE_M': 16, 'BLOCK_SIZE_N': 128, 'BLOCK_SIZE_K': 128, 'GROUP_SIZE_M': 16, 'num_warps': 4, 'num_stages': 3} up 59.2 us down 37.1 us
+M=64: up {'BLOCK_SIZE_M': 16, 'BLOCK_SIZE_N': 128, 'BLOCK_SIZE_K': 128, 'GROUP_SIZE_M': 16, 'num_warps': 4, 'num_stages': 3, 'USE_TMA': True} 57.6 us | down {'BLOCK_SIZE_M': 16, 'BLOCK_SIZE_N': 64, 'BLOCK_SIZE_K': 128, 'GROUP_SIZE_M': 16, 'num_warps': 4, 'num_stages': 3, 'USE_TMA': True} 33.5 us | 314 s
+M=128: 384 configs, BLOCK_M [16, 32, 64]
+Round 1 (down):   0%|          | 0/384 [00:00<?, ?it/s]Round 1 (down): 100%|██████████| 384/384 [00:22<00:00, 17.12it/s]
+Round 1 done. Down TMA decisions per BLOCK_SIZE_M: {16: True, 32: True, 64: True}
+Round 2 (up):   0%|          | 0/384 [00:00<?, ?it/s]Round 2 (up):  96%|█████████▌| 367/384 [00:30<00:01, 12.21it/s]Round 2 (up): 100%|██████████| 384/384 [00:31<00:00, 12.22it/s]
+Tue Nov 24 00:18:25 2026] Completed tuning for batch_size=128
+M=128: default {'BLOCK_SIZE_M': 16, 'BLOCK_SIZE_N': 128, 'BLOCK_SIZE_K': 128, 'GROUP_SIZE_M': 1, 'num_warps': 4, 'num_stages': 3} up 70.3 us down 44.5 us
+M=128: up {'BLOCK_SIZE_M': 16, 'BLOCK_SIZE_N': 128, 'BLOCK_SIZE_K': 128, 'GROUP_SIZE_M': 16, 'num_warps': 4, 'num_stages': 3, 'USE_TMA': True} 67.1 us | down {'BLOCK_SIZE_M': 16, 'BLOCK_SIZE_N': 128, 'BLOCK_SIZE_K': 128, 'GROUP_SIZE_M': 16, 'num_warps': 4, 'num_stages': 3, 'USE_TMA': True} 39.3 us | 54 s

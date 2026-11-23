@@ -1,0 +1,18 @@
+== node 25a-hgpn040 2026-11-24T01:29:33+08:00 port 31653 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=a in=2048 out=256 arms=chunk4096 rates=6 9 11 13 15 17 nreq=1000 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 39, 124.63 W, 1980 MHz, 0x0000000000000000
+   cpus: server 24,25,26,27,28,29,30,31 | client 32,33 ; triton 3.7.1
+== arm chunk4096 01:29:33 39, 0x0000000000000000
+   env: X=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 31653 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 128 --disable-radix-cache --chunked-prefill-size 4096   (taskset -c 24,25,26,27,28,29,30,31)
+   healthy=1 after ~87 s
+   chunk4096.warm rc=0 01:31:22 Output token throughput (tok/s)=3630.27 Median TTFT (ms)=963.82 Median TPOT (ms)=13.83 P99 ITL (ms)=13.51 
+   chunk4096.solo rc=0 01:32:43 Output token throughput (tok/s)=265.46 Median TTFT (ms)=42.62 Median TPOT (ms)=3.61 P99 ITL (ms)=3.67 
+   chunk4096.r6 rc=0 01:35:45 Output token throughput (tok/s)=1589.82 Median TTFT (ms)=49.46 Median TPOT (ms)=8.33 P99 ITL (ms)=38.80 
+   chunk4096.r9 rc=0 01:37:55 Output token throughput (tok/s)=2349.24 Median TTFT (ms)=53.79 Median TPOT (ms)=11.48 P99 ITL (ms)=65.12 
+   chunk4096.r11 rc=0 01:39:50 Output token throughput (tok/s)=2704.18 Median TTFT (ms)=56.62 Median TPOT (ms)=13.90 P99 ITL (ms)=73.54 
+   chunk4096.r13 rc=0 01:41:32 Output token throughput (tok/s)=3165.81 Median TTFT (ms)=62.06 Median TPOT (ms)=17.53 P99 ITL (ms)=104.78 
+   chunk4096.r15 rc=0 01:43:02 Output token throughput (tok/s)=3708.45 Median TTFT (ms)=75.03 Median TPOT (ms)=24.95 P99 ITL (ms)=140.95 
+   chunk4096.r17 rc=0 01:44:28 Output token throughput (tok/s)=3909.10 Median TTFT (ms)=108.39 Median TPOT (ms)=29.06 P99 ITL (ms)=185.26 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"c0bd7b5fa7524749
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+/work/<user>/vp/a0srv.job.sh: line 107: syntax error near unexpected token `)'
+/work/<user>/vp/a0srv.job.sh: line 107: `)'

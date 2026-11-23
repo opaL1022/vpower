@@ -1,0 +1,19 @@
+[transformers] `torch_dtype` is deprecated! Use `dtype` instead!
+model config: {'num_experts': 128, 'topk': 8, 'hidden_size': 2048, 'shard_intermediate_size': 1536, 'block_shape': [128, 128], 'architecture': 'Qwen3MoeForCausalLM'}
+search space: 640 configs before BLOCK_M pruning (BLOCK_SIZE_K=[64, 128], stages [2, 3, 4, 5], groups [1, 16]), up TMA search: True
+tuning inside a green context: 48 SMs
+M=64: 384 configs, BLOCK_M [16, 32, 64]
+Round 1 (down):   0%|          | 0/384 [00:00<?, ?it/s]Round 1 (down):  77%|███████▋  | 295/384 [00:30<00:09,  9.81it/s]Round 1 (down): 100%|██████████| 384/384 [00:38<00:00,  9.92it/s]
+Round 1 done. Down TMA decisions per BLOCK_SIZE_M: {16: True, 32: True, 64: True}
+Round 2 (up):   0%|          | 0/384 [00:00<?, ?it/s]Round 2 (up):  55%|█████▌    | 212/384 [00:30<00:24,  7.02it/s]Round 2 (up):  55%|█████▌    | 212/384 [00:41<00:24,  7.02it/s]Round 2 (up): 100%|██████████| 384/384 [00:52<00:00,  7.25it/s]
+Config file not found at /home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_7_1/E=128,N=768,device_name=NVIDIA_H200,dtype=fp8_w8a8,block_shape=[128, 128].json. Fallback to triton version 3.2.0 and use MoE kernel config from /home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_2_0/E=128,N=768,device_name=NVIDIA_H200,dtype=fp8_w8a8,block_shape=[128, 128].json. Performance might be sub-optimal!
+Tue Nov 24 01:13:05 2026] Completed tuning for batch_size=64
+M=64: default {'BLOCK_SIZE_M': 16, 'BLOCK_SIZE_N': 128, 'BLOCK_SIZE_K': 128, 'GROUP_SIZE_M': 16, 'num_warps': 4, 'num_stages': 3} up 82.0 us down 58.6 us
+M=64: up {'BLOCK_SIZE_M': 16, 'BLOCK_SIZE_N': 128, 'BLOCK_SIZE_K': 128, 'GROUP_SIZE_M': 1, 'num_warps': 4, 'num_stages': 3, 'USE_TMA': True} 72.3 us | down {'BLOCK_SIZE_M': 16, 'BLOCK_SIZE_N': 128, 'BLOCK_SIZE_K': 64, 'GROUP_SIZE_M': 1, 'num_warps': 4, 'num_stages': 3, 'USE_TMA': True} 45.4 us | 92 s
+M=128: 384 configs, BLOCK_M [16, 32, 64]
+Round 1 (down):   0%|          | 0/384 [00:00<?, ?it/s]Round 1 (down):  77%|███████▋  | 294/384 [00:30<00:09,  9.78it/s]Round 1 (down): 100%|██████████| 384/384 [00:39<00:00,  9.77it/s]
+Round 1 done. Down TMA decisions per BLOCK_SIZE_M: {16: True, 32: True, 64: True}
+Round 2 (up):   0%|          | 0/384 [00:00<?, ?it/s]Round 2 (up):  49%|████▉     | 190/384 [00:30<00:30,  6.31it/s]Round 2 (up):  49%|████▉     | 190/384 [00:48<00:30,  6.31it/s]Round 2 (up): 100%|██████████| 384/384 [00:58<00:00,  6.51it/s]
+Tue Nov 24 01:14:44 2026] Completed tuning for batch_size=128
+M=128: default {'BLOCK_SIZE_M': 16, 'BLOCK_SIZE_N': 128, 'BLOCK_SIZE_K': 128, 'GROUP_SIZE_M': 1, 'num_warps': 4, 'num_stages': 3} up 108.6 us down 78.3 us
+M=128: up {'BLOCK_SIZE_M': 16, 'BLOCK_SIZE_N': 128, 'BLOCK_SIZE_K': 128, 'GROUP_SIZE_M': 1, 'num_warps': 4, 'num_stages': 3, 'USE_TMA': True} 94.4 us | down {'BLOCK_SIZE_M': 16, 'BLOCK_SIZE_N': 128, 'BLOCK_SIZE_K': 64, 'GROUP_SIZE_M': 1, 'num_warps': 4, 'num_stages': 3, 'USE_TMA': True} 59.2 us | 98 s

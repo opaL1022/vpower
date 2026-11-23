@@ -1,0 +1,23 @@
+== node 25a-hgpn028 2026-11-24T01:35:37+08:00 port 31923 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=b in=512 out=512 arms=pdprio rates=6 10 13 15 17 20 nreq=1000 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 39, 128.58 W, 1980 MHz, 0x0000000000000000
+   cpus: server 63,64,65,66,67,68,75,76 | client 77,78 ; triton 3.7.1
+== arm pdprio 01:35:38 39, 0x0000000000000000
+   env: PYTHONPATH=/work/<user>/vp/pyhook7 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=/work/<user>/vp/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_LOG=/work/<user>/vp/a0tb1_848049_g2/pdprio.ctl.csv  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 31923 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 128 --disable-radix-cache --chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path /work/<user>/vp/a0tb1_848049_g2/pdmux.yaml   (taskset -c 63,64,65,66,67,68,75,76)
+   healthy=1 after ~144 s
+   pdprio.warm rc=0 01:38:27 Output token throughput (tok/s)=5518.88 Median TTFT (ms)=483.18 Median TPOT (ms)=10.32 P99 ITL (ms)=15.26 
+   pdprio.solo rc=0 01:41:24 Output token throughput (tok/s)=210.11 Median TTFT (ms)=101.21 Median TPOT (ms)=4.55 P99 ITL (ms)=5.03 
+   pdprio.r6 rc=0 01:44:31 Output token throughput (tok/s)=3135.25 Median TTFT (ms)=132.94 Median TPOT (ms)=10.33 P99 ITL (ms)=14.31 
+   pdprio.r10 rc=0 01:46:34 Output token throughput (tok/s)=5061.43 Median TTFT (ms)=162.16 Median TPOT (ms)=13.62 P99 ITL (ms)=18.96 
+   pdprio.r13 rc=0 01:48:21 Output token throughput (tok/s)=6099.72 Median TTFT (ms)=181.24 Median TPOT (ms)=16.15 P99 ITL (ms)=22.13 
+   pdprio.r15 rc=0 01:50:01 Output token throughput (tok/s)=6693.05 Median TTFT (ms)=965.55 Median TPOT (ms)=17.20 P99 ITL (ms)=23.09 
+   pdprio.r17 rc=0 01:51:39 Output token throughput (tok/s)=6845.39 Median TTFT (ms)=4783.63 Median TPOT (ms)=17.28 P99 ITL (ms)=24.27 
+   pdprio.r20 rc=0 01:53:16 Output token throughput (tok/s)=6967.94 Median TTFT (ms)=6674.21 Median TPOT (ms)=17.17 P99 ITL (ms)=24.62 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"d54381251f5f4bfe
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled (prefill worker thread) loop
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled (prefill worker thread) loop
+   log: [vp_pdmux] priority sharing: 3 groups, prefill prio 0, decode prio -3, no SM partition
+/work/<user>/vp/a0srv.job.sh: line 107: syntax error near unexpected token `)'
+/work/<user>/vp/a0srv.job.sh: line 107: `)'

@@ -1,0 +1,25 @@
+== node 25a-hgpn002 2026-11-23T22:56:18+08:00 port 31104 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=a in=2048 out=256 arms=mixfix2048 rates=6 9 11 13 15 17 nreq=1000
+NVIDIA H200, 38, 80.10 W, 345 MHz, 0x0000000000000001
+   cpus: server 0,1,4,5,35,58,59,62 | client 63,91 ; triton 3.7.1
+== arm mixfix2048 22:56:18 38, 0x0000000000000001
+   env: PYTHONPATH=/work/<user>/vp/pd/fa3fix VP_FA3_MIXED_SPLITS=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 31104 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 128 --disable-radix-cache --chunked-prefill-size 2048 --enable-mixed-chunk   (taskset -c 0,1,4,5,35,58,59,62)
+   healthy=1 after ~78 s
+   mixfix2048.warm rc=0 22:58:01 Output token throughput (tok/s)=3191.20 Median TTFT (ms)=1250.72 Median TPOT (ms)=14.20 P99 ITL (ms)=39.10 
+   mixfix2048.solo rc=0 22:59:26 Output token throughput (tok/s)=254.48 Median TTFT (ms)=53.75 Median TPOT (ms)=3.75 P99 ITL (ms)=4.00 
+   mixfix2048.r6 rc=0 23:02:29 Output token throughput (tok/s)=1589.04 Median TTFT (ms)=67.88 Median TPOT (ms)=8.45 P99 ITL (ms)=33.77 
+   mixfix2048.r9 rc=0 23:04:40 Output token throughput (tok/s)=2347.32 Median TTFT (ms)=76.21 Median TPOT (ms)=11.60 P99 ITL (ms)=36.25 
+   mixfix2048.r11 rc=0 23:06:36 Output token throughput (tok/s)=2702.42 Median TTFT (ms)=87.09 Median TPOT (ms)=13.71 P99 ITL (ms)=40.12 
+   mixfix2048.r13 rc=0 23:08:19 Output token throughput (tok/s)=3164.54 Median TTFT (ms)=106.85 Median TPOT (ms)=17.37 P99 ITL (ms)=42.67 
+   mixfix2048.r15 rc=0 23:09:50 Output token throughput (tok/s)=3702.43 Median TTFT (ms)=144.93 Median TPOT (ms)=25.82 P99 ITL (ms)=50.23 
+   mixfix2048.r17 rc=0 23:11:19 Output token throughput (tok/s)=3840.54 Median TTFT (ms)=512.52 Median TPOT (ms)=30.87 P99 ITL (ms)=54.30 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"888c7261dffb4572
+   moecfg: Config file not found at ~/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_7_1/E=128
+   moecfg: Down MoE config file not found at ~/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_7_1/E=128
+   moecfg: Fallback to triton version 3.2.0 and use MoE kernel config from ~/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_2_0/E=128
+   log: [vp_fa3] patched FlashAttentionBackend.forward_extend (mixed batches -> num_splits=1)
+   log: [vp_fa3] mixed extend batch #1: 34 reqs, max q 1700, num_splits 0 -> 1
+   log: [vp_fa3] mixed extend batch #10: 42 reqs, max q 1413, num_splits 0 -> 1
+   log: [vp_fa3] mixed extend batch #100: 54 reqs, max q 164, num_splits 0 -> 1
+   log: [vp_fa3] mixed extend batch #1000: 34 reqs, max q 114, num_splits 0 -> 1
+37M	/work/<user>/vp/a0a1_847210
+== done 2026-11-23T23:11:29+08:00

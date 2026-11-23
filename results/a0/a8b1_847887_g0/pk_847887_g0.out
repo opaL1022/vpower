@@ -1,0 +1,22 @@
+== node 25a-hgpn026 2026-11-24T01:11:14+08:00 port 32453 model /work/<user>/models/Qwen3-8B-FP8 wl=b in=512 out=512 arms=mixfix2048 rates=8 12 15 17 19 22 nreq=1000 moecfg=default
+NVIDIA H200, 39, 124.60 W, 1980 MHz, 0x0000000000000000
+   cpus: server 30,31,32,33,34,35,36,37 | client 38,39 ; triton 3.7.1
+== arm mixfix2048 01:11:15 39, 0x0000000000000000
+   env: PYTHONPATH=/work/<user>/vp/pd/fa3fix VP_FA3_MIXED_SPLITS=1  args: --model-path /work/<user>/models/Qwen3-8B-FP8 --host 127.0.0.1 --port 32453 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 128 --disable-radix-cache --chunked-prefill-size 2048 --enable-mixed-chunk   (taskset -c 30,31,32,33,34,35,36,37)
+   healthy=1 after ~174 s
+   mixfix2048.warm rc=0 01:14:32 Output token throughput (tok/s)=8981.45 Median TTFT (ms)=330.57 Median TPOT (ms)=6.38 P99 ITL (ms)=31.83 
+   mixfix2048.solo rc=0 01:17:04 Output token throughput (tok/s)=248.83 Median TTFT (ms)=18.78 Median TPOT (ms)=3.99 P99 ITL (ms)=4.17 
+   mixfix2048.r8 rc=0 01:19:29 Output token throughput (tok/s)=4191.32 Median TTFT (ms)=26.05 Median TPOT (ms)=5.03 P99 ITL (ms)=9.84 
+   mixfix2048.r12 rc=0 01:21:14 Output token throughput (tok/s)=6162.49 Median TTFT (ms)=28.52 Median TPOT (ms)=5.90 P99 ITL (ms)=14.05 
+   mixfix2048.r15 rc=0 01:22:48 Output token throughput (tok/s)=7238.65 Median TTFT (ms)=34.18 Median TPOT (ms)=7.91 P99 ITL (ms)=21.88 
+   mixfix2048.r17 rc=0 01:24:15 Output token throughput (tok/s)=8043.87 Median TTFT (ms)=42.69 Median TPOT (ms)=10.97 P99 ITL (ms)=25.96 
+   mixfix2048.r19 rc=0 01:25:37 Output token throughput (tok/s)=8912.11 Median TTFT (ms)=536.89 Median TPOT (ms)=13.29 P99 ITL (ms)=30.81 
+   mixfix2048.r22 rc=0 01:26:58 Output token throughput (tok/s)=8982.49 Median TTFT (ms)=2000.45 Median TPOT (ms)=13.40 P99 ITL (ms)=32.34 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"039a9d7e634d4dd3
+   log: [vp_fa3] patched FlashAttentionBackend.forward_extend (mixed batches -> num_splits=1)
+   log: [vp_fa3] mixed extend batch #1: 36 reqs, max q 639, num_splits 0 -> 1
+   log: [vp_fa3] mixed extend batch #10: 33 reqs, max q 384, num_splits 0 -> 1
+   log: [vp_fa3] mixed extend batch #100: 37 reqs, max q 525, num_splits 0 -> 1
+   log: [vp_fa3] mixed extend batch #1000: 62 reqs, max q 544, num_splits 0 -> 1
+69M	/work/<user>/vp/a8b1_847887_g0
+== done 2026-11-24T01:27:10+08:00

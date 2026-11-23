@@ -1,0 +1,22 @@
+== node 25a-hgpn001 2026-11-24T01:27:39+08:00 port 32725 model /work/<user>/models/Qwen3-8B-FP8 wl=b in=512 out=512 arms=mixfix2048 rates=8 12 15 17 19 22 nreq=1000 moecfg=default
+NVIDIA H200, 39, 147.29 W, 1980 MHz, 0x0000000000000000
+   cpus: server 6,7,10,11,12,13,14,15 | client 22,23 ; triton 3.7.1
+== arm mixfix2048 01:27:40 39, 0x0000000000000000
+   env: PYTHONPATH=/work/<user>/vp/pd/fa3fix VP_FA3_MIXED_SPLITS=1  args: --model-path /work/<user>/models/Qwen3-8B-FP8 --host 127.0.0.1 --port 32725 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 128 --disable-radix-cache --chunked-prefill-size 2048 --enable-mixed-chunk   (taskset -c 6,7,10,11,12,13,14,15)
+   healthy=1 after ~189 s
+   mixfix2048.warm rc=0 01:31:10 Output token throughput (tok/s)=8975.92 Median TTFT (ms)=315.19 Median TPOT (ms)=6.41 P99 ITL (ms)=32.20 
+   mixfix2048.solo rc=0 01:33:40 Output token throughput (tok/s)=248.94 Median TTFT (ms)=18.01 Median TPOT (ms)=3.99 P99 ITL (ms)=4.04 
+   mixfix2048.r8 rc=0 01:36:02 Output token throughput (tok/s)=4192.36 Median TTFT (ms)=24.76 Median TPOT (ms)=5.04 P99 ITL (ms)=10.04 
+   mixfix2048.r12 rc=0 01:37:46 Output token throughput (tok/s)=6164.43 Median TTFT (ms)=27.29 Median TPOT (ms)=5.91 P99 ITL (ms)=13.68 
+   mixfix2048.r15 rc=0 01:39:17 Output token throughput (tok/s)=7245.51 Median TTFT (ms)=33.17 Median TPOT (ms)=7.97 P99 ITL (ms)=22.57 
+   mixfix2048.r17 rc=0 01:40:41 Output token throughput (tok/s)=8045.01 Median TTFT (ms)=40.67 Median TPOT (ms)=11.11 P99 ITL (ms)=25.82 
+   mixfix2048.r19 rc=0 01:42:00 Output token throughput (tok/s)=8869.41 Median TTFT (ms)=630.76 Median TPOT (ms)=13.39 P99 ITL (ms)=31.53 
+   mixfix2048.r22 rc=0 01:43:18 Output token throughput (tok/s)=8925.92 Median TTFT (ms)=2183.12 Median TPOT (ms)=13.48 P99 ITL (ms)=32.04 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"ded7565fde0949f7
+   log: [vp_fa3] patched FlashAttentionBackend.forward_extend (mixed batches -> num_splits=1)
+   log: [vp_fa3] mixed extend batch #1: 37 reqs, max q 639, num_splits 0 -> 1
+   log: [vp_fa3] mixed extend batch #10: 33 reqs, max q 384, num_splits 0 -> 1
+   log: [vp_fa3] mixed extend batch #100: 38 reqs, max q 540, num_splits 0 -> 1
+   log: [vp_fa3] mixed extend batch #1000: 64 reqs, max q 543, num_splits 0 -> 1
+/work/<user>/vp/a0srv.job.sh: line 107: syntax error near unexpected token `)'
+/work/<user>/vp/a0srv.job.sh: line 107: `)'

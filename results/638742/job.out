@@ -1,0 +1,102 @@
+final COMPLETED
+== node 25a-hgpn025 pci 00000000:9A:00.0 2026-10-29T22:11:17+08:00
+-- idle
+CTL,A,launches=0,probes=0,eff_avg=0
+CTL,B,launches=0,probes=0,eff_avg=0
+-- ovh_noshim
+TENANT,B,gemmL2,48,73877,6.000,0.0729,0.0748,12312.7732
+CTL,A,launches=0,probes=0,eff_avg=0
+CTL,B,launches=0,probes=0,eff_avg=0
+-- ovh_shim
+[vp_shim] tenant=B shm=/dev/shm/vp_B probe=100 ms
+TENANT,B,gemmL2,48,73913,6.000,0.0728,0.0768,12318.6932
+[vp_shim] tenant=B launches=3 kernels=1 probes=0 eff_mhz_avg=0
+CTL,A,launches=0,probes=0,eff_avg=0
+CTL,B,launches=3,probes=0,eff_avg=0;_Z11k_fill_bf16P13__nv_bfloat16mj=3
+-- soloA
+[vp_shim] tenant=A shm=/dev/shm/vp_A probe=100 ms
+TENANT,A,ffma,32,7524,6.000,0.7879,0.7946,1253.9951
+[vp_shim] tenant=A launches=7529 kernels=1 probes=59 eff_mhz_avg=1981
+CTL,A,launches=7529,probes=59,eff_avg=1981;_Z6k_ffmaPfi=7529
+CTL,B,launches=0,probes=0,eff_avg=0
+-- soloB_gemm
+[vp_shim] tenant=B shm=/dev/shm/vp_B probe=100 ms
+TENANT,B,gemm,48,1782,6.003,3.3696,3.4346,296.8440
+[vp_shim] tenant=B launches=3 kernels=1 probes=0 eff_mhz_avg=0
+CTL,A,launches=0,probes=0,eff_avg=0
+CTL,B,launches=3,probes=0,eff_avg=0;_Z11k_fill_bf16P13__nv_bfloat16mj=3
+-- soloB_hmma
+[vp_shim] tenant=B shm=/dev/shm/vp_B probe=100 ms
+TENANT,B,hmma,48,18705,6.000,0.3120,0.3150,3117.3425
+[vp_shim] tenant=B launches=18710 kernels=1 probes=59 eff_mhz_avg=1980
+CTL,A,launches=0,probes=0,eff_avg=0
+CTL,B,launches=18710,probes=59,eff_avg=1980;_Z6k_hmmaPfi=18710
+-- soloB_triad
+[vp_shim] tenant=B shm=/dev/shm/vp_B probe=100 ms
+TENANT,B,triad,48,14386,6.000,0.4081,0.4118,2397.5153
+[vp_shim] tenant=B launches=14391 kernels=1 probes=59 eff_mhz_avg=1981
+CTL,A,launches=0,probes=0,eff_avg=0
+CTL,B,launches=14391,probes=59,eff_avg=1981;_Z7k_triadP6float4PKS_S2_mf=14391
+-- AB_gemm
+[vp_shim] tenant=A shm=/dev/shm/vp_A probe=100 ms
+TENANT,A,ffma,32,7349,6.000,0.8082,0.8265,1224.7721
+[vp_shim] tenant=A launches=7354 kernels=1 probes=59 eff_mhz_avg=1936
+[vp_shim] tenant=B shm=/dev/shm/vp_B probe=100 ms
+TENANT,B,gemm,48,1770,6.002,3.3799,3.4684,294.8981
+[vp_shim] tenant=B launches=3 kernels=1 probes=0 eff_mhz_avg=0
+CTL,A,launches=7354,probes=59,eff_avg=1936;_Z6k_ffmaPfi=7354
+CTL,B,launches=3,probes=0,eff_avg=0;_Z11k_fill_bf16P13__nv_bfloat16mj=3
+-- AB_hmma
+[vp_shim] tenant=A shm=/dev/shm/vp_A probe=100 ms
+TENANT,A,ffma,32,7532,6.000,0.7876,0.7943,1255.2318
+[vp_shim] tenant=A launches=7537 kernels=1 probes=59 eff_mhz_avg=1980
+[vp_shim] tenant=B shm=/dev/shm/vp_B probe=100 ms
+TENANT,B,hmma,48,18811,6.000,0.3098,0.3154,3135.0153
+[vp_shim] tenant=B launches=18816 kernels=1 probes=59 eff_mhz_avg=1980
+CTL,A,launches=7537,probes=59,eff_avg=1980;_Z6k_ffmaPfi=7537
+CTL,B,launches=18816,probes=59,eff_avg=1980;_Z6k_hmmaPfi=18816
+-- AB_triad
+[vp_shim] tenant=A shm=/dev/shm/vp_A probe=100 ms
+TENANT,A,ffma,32,7499,6.001,0.7894,0.7953,1249.7237
+[vp_shim] tenant=A launches=7504 kernels=1 probes=59 eff_mhz_avg=1981
+[vp_shim] tenant=B shm=/dev/shm/vp_B probe=100 ms
+TENANT,B,triad,48,14508,6.000,0.4046,0.4084,2417.9207
+[vp_shim] tenant=B launches=14513 kernels=1 probes=59 eff_mhz_avg=1980
+CTL,A,launches=7504,probes=59,eff_avg=1981;_Z6k_ffmaPfi=7504
+CTL,B,launches=14513,probes=59,eff_avg=1980;_Z7k_triadP6float4PKS_S2_mf=14513
+== done 2026-10-29T22:12:49+08:00
+638742           25a-hgpn025  COMPLETED   00:01:32 
+AB_gemm.A.out
+AB_gemm.B.out
+AB_gemm.csv
+AB_gemm.ctl
+AB_hmma.A.out
+AB_hmma.B.out
+AB_hmma.csv
+AB_hmma.ctl
+AB_triad.A.out
+AB_triad.B.out
+AB_triad.csv
+AB_triad.ctl
+idle.csv
+idle.ctl
+ovh_noshim.B.out
+ovh_noshim.csv
+ovh_noshim.ctl
+ovh_shim.B.out
+ovh_shim.csv
+ovh_shim.ctl
+soloA.A.out
+soloA.csv
+soloA.ctl
+soloB_gemm.B.out
+soloB_gemm.csv
+soloB_gemm.ctl
+soloB_hmma.B.out
+soloB_hmma.csv
+soloB_hmma.ctl
+soloB_triad.B.out
+soloB_triad.csv
+soloB_triad.ctl
+
+[exited with code 0]

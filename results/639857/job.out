@@ -1,0 +1,38 @@
+== node 25a-hgpn001 2026-10-30T02:26:49+08:00 port 31594
+NVIDIA H200, 0 MiB, 143771 MiB
+== graph confinement test
+SMIDS,G,distinct=132,min=0,max=131,list=0;1;2;3;4;5;6;7;8;9;10;11;12;13;14;15;16;17;18;19;20;21;22;23;24;25;26;27;28;29;30;31;32;3...
+[vp_shim] vGPU: groups=1,8,2,9 -> 32 SMs, launches redirected into a green context
+SMIDS,G,distinct=32,min=2,max=109,list=2;3;4;5;18;19;20;21;34;35;36;37;50;51;52;53;64;65;66;67;78;79;80;81;92;93;94;95;106;107;10...
+== arm native_graph
+   healthy=1 after ~66 s
+   Successful requests:                     200       
+   Output token throughput (tok/s):         4902.41   
+   Median E2E Latency (ms):                 3233.14   
+   Median TTFT (ms):                        1637.62   
+   Median ITL (ms):                         9.56      
+   P99 ITL (ms):                            41.98     
+   probe md5: 80c794d92b02
+== arm vgpu_graph
+   healthy=1 after ~57 s
+   probe md5: a7a30433edad
+   log: [vp_shim] vGPU: groups=0,1,2,3,4,5,6,7 -> 64 SMs, launches redirected into a green context
+   log: [2026-10-30 02:34:59] [http_server] Error: Request is disconnected from the client side (type 1). Abort request obj.rid='3c8fd86e43194ffca0948d38a748f1cc'
+   log: [2026-10-30 02:35:29] [http_server] Error: Request is disconnected from the client side (type 1). Abort request obj.rid='6473c5b97ce54dc2af189e24a2057144'
+   [vp_shim] tenant=S shm=/dev/shm/vp_S probe=100 ms
+   [vp_shim] tenant=S shm=/dev/shm/vp_S probe=100 ms
+== arm vgpu_nograph
+   healthy=1 after ~48 s
+   Successful requests:                     200       
+   Output token throughput (tok/s):         2727.40   
+   Median E2E Latency (ms):                 5370.69   
+   Median TTFT (ms):                        2540.38   
+   Median ITL (ms):                         18.35     
+   P99 ITL (ms):                            45.26     
+   probe md5: 6dc55a3089da
+   log: [vp_shim] vGPU: groups=0,1,2,3,4,5,6,7 -> 64 SMs, launches redirected into a green context
+   [vp_shim] tenant=S shm=/dev/shm/vp_S probe=100 ms
+   [vp_shim] tenant=S shm=/dev/shm/vp_S probe=100 ms
+== probe outputs identical? native vs vgpu_graph: NO; native vs vgpu_nograph: NO
+== done 2026-10-30T02:37:36+08:00
+639857           25a-hgpn001  COMPLETED   00:10:47 

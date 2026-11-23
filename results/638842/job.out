@@ -1,0 +1,77 @@
+== node 25a-hgpn023 pci 00000000:CA:00.0 2026-10-29T22:32:50+08:00
+-- idle
+CTL,A,launches=0,probes=0,eff_avg=0,bw_avg=0.0
+-- base_A_sleep
+TENANT,A,sleep,32,2975,6.005,2.0067,2.1486,495.3880
+CTL,A,launches=2980,probes=59,eff_avg=1981,bw_avg=10.4;_Z7k_sleepx=2980
+-- base_B_sleep
+TENANT,B,sleep,48,2975,6.004,2.0056,2.1482,495.5326
+CTL,A,launches=0,probes=0,eff_avg=0,bw_avg=0.0
+-- solo_A_ffma
+TENANT,A,ffma,32,7608,6.008,0.7793,0.7833,1266.3640
+CTL,A,launches=7613,probes=59,eff_avg=1980,bw_avg=10.4;_Z6k_ffmaPfiPy=7613
+-- solo_A_triad
+TENANT,A,triad,32,12331,6.010,0.4773,0.4811,2051.6150
+CTL,A,launches=12336,probes=59,eff_avg=1980,bw_avg=10.2;_Z7k_triadP6float4PKS_S2_mf=12336
+-- solo_B_gemm
+TENANT,B,gemm,48,1787,6.005,3.3454,3.4945,297.5885
+CTL,A,launches=0,probes=0,eff_avg=0,bw_avg=0.0
+-- solo_B_hmma
+TENANT,B,hmma,48,18907,6.015,0.3085,0.3131,3143.2344
+CTL,A,launches=0,probes=0,eff_avg=0,bw_avg=0.0
+-- solo_B_triad
+TENANT,B,triad,48,14378,6.012,0.4081,0.4112,2391.7446
+CTL,A,launches=0,probes=0,eff_avg=0,bw_avg=0.0
+== refs: eff_ref=1980 bw_ref=10.2
+-- AB_ffma_gemm
+TENANT,A,ffma,32,7407,6.009,0.8031,0.8121,1232.5799
+TENANT,B,gemm,48,1760,6.005,3.4008,3.5774,293.0948
+CTL,A,launches=7412,probes=59,eff_avg=1928,bw_avg=9.7;_Z6k_ffmaPfiPy=7412
+-- AB_ffma_hmma
+TENANT,A,ffma,32,7625,6.006,0.7780,0.7838,1269.4892
+TENANT,B,hmma,48,18882,6.015,0.3087,0.3137,3139.3889
+CTL,A,launches=7630,probes=59,eff_avg=1981,bw_avg=10.4;_Z6k_ffmaPfiPy=7630
+-- AB_ffma_triad
+TENANT,A,ffma,32,7572,6.009,0.7805,0.7859,1260.1366
+TENANT,B,triad,48,14495,6.014,0.4048,0.4080,2410.2836
+CTL,A,launches=7577,probes=59,eff_avg=1980,bw_avg=4.8;_Z6k_ffmaPfiPy=7577
+-- p99_s2_400_r1
+TENANT,A,ffma,32,7524,6.007,0.7797,0.9350,1252.4710
+TENANT,B,gemm,48,1556,6.005,3.3186,13.4495,259.1341
+CTLPOL,s2,budget_end=400,budget_mean=400,jbe=1.5550,paused_s=1.08,of=9.00
+CTL,A,launches=7529,probes=59,eff_avg=1970,bw_avg=9.8;_Z6k_ffmaPfiPy=7529
+-- p99_s2_400_r2
+TENANT,A,ffma,32,7524,6.008,0.7843,0.9303,1252.4197
+TENANT,B,gemm,48,1545,6.012,3.3189,13.8124,256.9657
+CTLPOL,s2,budget_end=400,budget_mean=400,jbe=1.5550,paused_s=1.00,of=9.00
+CTL,A,launches=7529,probes=59,eff_avg=1965,bw_avg=9.9;_Z6k_ffmaPfiPy=7529
+-- p99_s2_250
+TENANT,A,ffma,32,7605,6.007,0.7792,0.7842,1265.9905
+TENANT,B,gemm,48,972,6.006,3.3228,28.8214,161.8284
+CTLPOL,s2,budget_end=250,budget_mean=250,jbe=1.5550,paused_s=3.25,of=9.00
+CTL,A,launches=7610,probes=59,eff_avg=1980,bw_avg=10.0;_Z6k_ffmaPfiPy=7610
+-- fb_ffma_gemm
+TENANT,A,ffma,32,7380,6.007,0.8088,0.8170,1228.6425
+TENANT,B,gemm,48,1752,6.003,3.4303,3.5870,291.8377
+CTLPOL,fb,budget_end=600,budget_mean=600,jbe=1.5550,paused_s=0.00,of=9.00
+CTL,A,launches=7385,probes=59,eff_avg=1920,bw_avg=9.7;_Z6k_ffmaPfiPy=7385
+-- triad_none
+TENANT,A,triad,32,10799,6.009,0.5465,0.6026,1797.2208
+TENANT,B,gemm,48,1418,6.005,4.2023,4.5820,236.1463
+CTL,A,launches=10804,probes=59,eff_avg=1890,bw_avg=9.7;_Z7k_triadP6float4PKS_S2_mf=10804
+-- fb_triad_gemm
+TENANT,A,triad,32,11768,6.010,0.4780,0.5590,1958.0589
+TENANT,B,gemm,48,523,6.106,4.1484,80.1634,85.6507
+CTLPOL,fb,budget_end=454,budget_mean=222,jbe=1.5550,paused_s=4.09,of=9.00
+CTL,A,launches=11773,probes=59,eff_avg=1980,bw_avg=10.0;_Z7k_triadP6float4PKS_S2_mf=11773
+-- triad_triad_none
+TENANT,A,triad,32,6265,6.006,0.9587,1.0240,1043.1172
+TENANT,B,triad,48,9085,6.008,0.6407,0.6845,1512.0439
+CTL,A,launches=6270,probes=59,eff_avg=1981,bw_avg=4.8;_Z7k_triadP6float4PKS_S2_mf=6270
+-- fb_triad_triad
+TENANT,A,triad,32,11282,6.010,0.4774,1.0002,1877.1012
+TENANT,B,triad,48,1575,6.002,0.6420,79.9227,262.4080
+CTLPOL,fb,budget_end=600,budget_mean=458,jbe=1.5550,paused_s=5.02,of=9.00
+CTL,A,launches=11287,probes=59,eff_avg=1980,bw_avg=9.3;_Z7k_triadP6float4PKS_S2_mf=11287
+== done 2026-10-29T22:35:44+08:00
+638842           25a-hgpn023  COMPLETED   00:02:54 

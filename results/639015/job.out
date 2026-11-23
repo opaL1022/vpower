@@ -1,0 +1,47 @@
+== node 25a-hgpn025 pci 00000000:9A:00.0 2026-10-29T23:04:04+08:00
+-- smid_noshim
+[tenant] X groups=native sms_seen=132
+SMIDS,X,distinct=132,min=0,max=131,list=0;1;2;3;4;5;6;7;8;9;10;11;12;13;14;15;16;17;18;19;20;21;22;23;24;25;26;27;28;29;30;31;32;33;34;35;36;37;38;39;40;41;42;43;44;45;46;47;48;49;50;51;52;53;54;55;56;57;58;59;60;61;62;63;64;65;66;67;68;69;70;71;72;73;74;75;76;77;78;79;80;81;82;83;84;85;86;87;88;89;90;91;92;93;94;95;96;97;98;99;100;101;102;103;104;105;106;107;108;109;110;111;112;113;114;115;116;11
+TENANT,X,smid,132,23080,5.000,0.2075,0.2085,4615.9580
+-- smid_vgpuA
+[tenant] A groups=native sms_seen=32
+[vp_shim] vGPU: groups=1,8,2,9 -> 32 SMs, launches redirected into a green context
+-- smid_vgpuB
+[tenant] B groups=native sms_seen=48
+[vp_shim] vGPU: groups=3,10,4,11,5,12 -> 48 SMs, launches redirected into a green context
+-- gemm_green
+[tenant] B groups=3,10,4,11,5,12 sms_seen=48
+TENANT,B,gemm,48,1484,5.002,3.3685,3.4335,296.7061
+-- gemm_vgpu
+[tenant] B groups=native sms_seen=48
+[vp_shim] vGPU: groups=3,10,4,11,5,12 -> 48 SMs, launches redirected into a green context
+-- ffma_green
+[tenant] A groups=1,8,2,9 sms_seen=32
+TENANT,A,ffma,32,6350,5.001,0.7788,0.7835,1269.8727
+-- ffma_vgpu
+[tenant] A groups=native sms_seen=32
+[vp_shim] vGPU: groups=1,8,2,9 -> 32 SMs, launches redirected into a green context
+-- L2_green
+[tenant] B groups=3,10,4,11,5,12 sms_seen=48
+TENANT,B,gemmL2,48,62270,5.000,0.0726,0.0753,12453.9752
+-- L2_vgpu
+[tenant] B groups=native sms_seen=48
+[vp_shim] vGPU: groups=3,10,4,11,5,12 -> 48 SMs, launches redirected into a green context
+-- soloA_vgpu
+[tenant] A groups=native sms_seen=32
+[vp_shim] vGPU: groups=1,8,2,9 -> 32 SMs, launches redirected into a green context
+-- aligned_hmma
+[tenant] A groups=native sms_seen=32
+[vp_shim] vGPU: groups=1,8,2,9 -> 32 SMs, launches redirected into a green context
+[tenant] B groups=native sms_seen=48
+[vp_shim] vGPU: groups=3,10,4,11,5,12 -> 48 SMs, launches redirected into a green context
+-- interleaved_solo
+[tenant] A groups=native sms_seen=32
+[vp_shim] vGPU: groups=1,2,3,4 -> 32 SMs, launches redirected into a green context
+-- interleaved_hmma
+[tenant] A groups=native sms_seen=32
+[vp_shim] vGPU: groups=1,2,3,4 -> 32 SMs, launches redirected into a green context
+[tenant] B groups=native sms_seen=48
+[vp_shim] vGPU: groups=8,9,10,11,12,13 -> 48 SMs, launches redirected into a green context
+== done 2026-10-29T23:04:43+08:00
+639015           25a-hgpn025  COMPLETED   00:00:39 

@@ -1,0 +1,499 @@
+# 同卡 PD 量測閘門 M1～M4（H200，2026-11-23）
+
+判準來源：`pd/ARCH_PLAN.md`「動手前的量測閘門」。只量測，沒有實作新架構。計分規則 `pd/SCOREBOARD.md` 未動（這裡都是 microbench，不產生 SCOREBOARD 的計分數字）。
+
+## 結論（對照 ARCH_PLAN 判準）
+
+| 閘門 | 判準 | 量到的 | 判定 |
+|---|---|---|---|
+| M1 轉折點 | 每步時間比 n=0 增加 <5% 的最大 n | bs=16／64／128 都是 **n<16**（n=16 已 +10.4%／+8.0%／+7.4%） | 免費 prefill token ≈ 0；只算線性層增量則 bs=16 <16、bs=64 16、bs=128 32 |
+| M3 層同步等待 | Σmax(P−D,0) 佔 decode 一步 ≥5% 才有 A2 空間 | 短 context（c=0、n≤1024）：0～0.27 ms，**0～4%**；c=0、n=2048（bs≤64）或 c≥4k、n≥1024：7.6%～580% | 只在長 context／大 chunk 才有空間，但被干擾吃掉（見下） |
+| M4 prefill HBM | GEMM 實際讀幾倍權重 | qkv 1.02×、o 1.16×、MoE w13 1.06×、w2 1.08×（以啟用的 expert 計） | A5(a) 的 HBM 省量上限 ≤2%～16% |
+
+1. **A2（decode 主導錯層混合）的前提不成立。**
+   - 照任務定義，轉折點是 n<16：整步時間在 n=16 已超過 +5%。
+   - 但整步增量裡有一塊是 fused extend kernel 讓 decode row 的 attention 變慢（M1 觀察 2），A1／A2 把 attention 拆開，不付這筆。所以 A2 能免費帶多少 token，要用「線性層增量 ÷ step(0)」來算。
+   - 用這個算法：bs=16 仍 <16（n=16 已 +8.7%）；bs=64 是 16（n=16 +4.7%、n=32 +6.2%）；bs=128 是 32（n=32 +4.1%、n=64 +5.3%）。
+   - 換算 prefill 吞吐：bs=64 約 16 token ÷ 13.4 ms ≈ 1.2k tok/s，bs=128 約 32 token ÷ 17.7 ms ≈ 1.8k tok/s。
+   - S12 的負載（20 req/s × 2048）需要約 41k tok/s，差 20 倍以上 ⇒ A2 只在「幾乎沒有 prefill」的負載有意義，就算在那裡每步也只能多帶十幾到三十個 token。
+2. **M3 有兩面。**
+   - 短 context 時，solo 的 Σmax(P−D,0) 幾乎是 0（P 比 D 短），層同步沒有等待可省 ⇒ 依判準 A2 沒有空間，停在 A1。
+   - 長 context（c=4k、16k）時等待很大，但兩條 stream 並行時 decode attention 被拖慢（長 context 時 +59%～+1000%）。推測原因：prefill 的 FA3 kernel 是 persistent（grid=132＝全部 SM），stream priority 不能搶占。逐層看是雙峰：decode 要嘛接近單跑，要嘛等到 prefill 結束；priority 只讓部分層落在快的一邊，而且不穩定。
+   - 結果：並行的 span ≈ D 單跑＋P 單跑，attention 層級幾乎沒有重疊收益。A2「decode 不等 prefill」省下的量＝span − D(並行)，遠小於 solo 預估的 Σmax(P−D,0)。
+   - 要真的拿到這塊，必須限制 prefill attention 的 SM（green context／非 persistent kernel），而 S11 已量到 decode 被釘在 64 SM 會慢 +29%。
+3. **A1 的 attention 並行，在「一般 stream＋priority、attention-only 重放」下幾乎沒有收益**（M3 觀察 1）。ARCH_PLAN 的 A1 是用 green context 切 SM，那個變體沒有量。剩下的收益只來自線性層混批次，也就是 Sarathi／chunked prefill 本來就有的部分。
+4. **A4 的上限要從 MoE 權重共用看，不是從 dense GEMM。**
+   - 混批次每層實際讀的 expert 權重，比「decode、prefill 分開跑」少 19%～45%（表 M1-c）。這就是「權重讀一次」的位元組上限，chunked prefill 已拿到。
+   - A4 的價值只在於不要層同步也拿到這塊。換成時間：MoE 佔 mixed step 的 41%～63%。
+5. **A5(a)（prefill GEMM 用 TMA multicast 降 HBM 流量）幾乎沒有空間。**
+   - 2048-token prefill 的 GEMM 已經接近每個權重讀一次（1.02～1.16×）。
+   - 用 ncu 的位元組配 M1 的 boost-clock 時間：MoE 約 1.6 TB/s（峰值約 4.8 TB/s 的 1/3），不是頻寬綁。
+   - prefill 整體平均約 1.4 TB/s（約峰值 30%）⇒ 降低它對 decode 的頻寬干擾，能省的流量上限是 MoE 的 6%～8%＋o_proj 的 16%，合計每層約 35 MB／870 MB ≈ 4%。
+   - A5(b)（A4 的 tile 載入用 TMA）不受此影響。
+
+## 共同方法
+
+- **平台與組態。** nano4 H200 單卡。SGLang 0.5.19（`$HOME/q?ub/root/venv/sglang`）。Qwen3-30B-A3B-Instruct-2507-FP8（48 層，128 experts top-8，hidden 2048，32 q／4 kv heads，head_dim 128）。attention backend＝fa3，page_size=1，`--mem-fraction-static 0.85`。
+- **Qwen3-4B 沒有做。** `$HOME/hfh/hub/models--Qwen--Qwen3-4B` 只有 `refs`、沒有 snapshot，依指示只做 30B，沒有 dense 對照。
+- **程式碼。** `src/pd/pdm.py`（microbench）、`src/pd/pdm_an.py`（M1～M3 表格）、`src/pd/pdm_m4.py`（M4 表格）、`jobs/pq0.job.sh`（所有 job 共用，以環境變數切模式）。
+- **不起 server。** 以 `sglang.benchmark.one_batch` 為底：`pdm.py` 把 `one_batch.latency_test` 換成自己的 work function，沿用 `load_model`、`ScheduleBatch`、`ForwardBatch`。
+- **混批次路徑。** 一個 EXTEND `ScheduleBatch`，reqs＝[prefill chunk req]＋bs 個 decode req。
+  - 每個 decode req 是對已算 context 的 1-token extend：`prefix_indices`＝它的 KV slot，`extend_range=(L, L+1)`。
+  - prefill req：prefix＝已算 context c 的 slot，`extend_range=(c, c+n)`。
+  - 這就是 `ScheduleBatch.mix_with_running` 產生的形狀（MIXED）。`eager_runner.execute` 在非 NPU 會把 MIXED 改寫成 EXTEND（`model_executor/runner/eager_runner.py:216`），所以 kernel 與 `--enable-mixed-chunk` 相同：attention 是每層一個 FA3 extend kernel，同時處理 decode 與 prefill 的 query。
+  - 沒有直接呼叫 `mix_with_running`，因為它靠 scheduler 的 future_map 補 decode token。
+- **路徑驗證。** 同一批 16 個 decode req，用 1-token extend（eager）與 DECODE batch（decode CUDA graph）算出的 argmax 一致：每個 job 都是 16/16。
+- **context 與 token。**
+  - decode context L=1536：128 個 req，每組 16 個做真實 prefill 建 KV。
+  - prefill 已算 context：一個 16384-token req 做真實 prefill；c=4096 取它的前 4096 個 slot。
+  - token 是真實文字：venv site-packages 與 `/usr/share/doc` 的 md／rst／txt 經 tokenizer，技術文件為主。expert 覆蓋另有 random-ids 對照列。
+- **計時：CUDA event＋分段 queue-ahead。**
+  - forward pre／post hook 掛在 decoder layer、`qkv_proj`、`attn`（RadixAttention）、`o_proj`、`mlp`、`mlp.gate`、`mlp.experts`，記 `torch.cuda.Event`。
+  - eager 一次 forward 要約 73 ms CPU 送 kernel（表中「eager wall」），event 區間會混入 launch 空檔。所以 forward 前先放 `torch.cuda._sleep`，讓 CPU 先把 kernel 排進 queue，event 區間就等於 GPU 執行時間。
+  - 第一版（job 846451）只在 forward 前放一次 sleep，結果失效：每次 forward 的 CPU 時間都等於 sleep 長度，量到的是約 37 ms 的 launch 下限，已作廢。
+  - 846469 用 `torch.cuda.set_sync_debug_mode` 在 torch 層找不到任何同步 op。一次 forward 約 1,100 kernel＋670 event，現象與 CUDA launch queue 背壓（queue 滿了 CPU 就被擋）一致。queue 的實際深度沒有量。
+  - 現行版每 6 層插一段 sleep。前後各記一個 pause event，總時間扣掉 pause；pause 放在 layer 的 begin event 之前，不落在任何區段內。
+  - 每段都檢查「GPU 到達該段前，CPU 已排完」（該段起點 event 在 CPU 排完時仍未完成）；不符者標 `qa_ok=0` 並丟棄。最終資料（m1m2 217 筆＋m3 435 筆）沒有任何 `qa_ok=0`。
+- **production 基準。** 同一批 decode req 改 DECODE 模式，走 SGLang 的 decode CUDA graph，不掛 hook、不 queue-ahead，event 包住 `model_runner.forward`（含 CPU 端 replay 準備）。
+- **cuda graph 設定。** `--disable-prefill-cuda-graph`：mixed／extend 走 eager 才能掛 hook。production 的 prefill 是 breakable graph，GPU kernel 相同，差在 launch 空檔，而 queue-ahead 已排除空檔。
+- **重複與暖機。** 每個點 5 次，每輪打亂順序（`random.Random(100+rep)`），取中位數並列 min–max。每個 config 先暖機 2 次（JIT／autotune）。
+- **時脈與功耗。** 每筆記 pynvml 的 SM clock，量測期間全是 1,980 MHz。1 Hz nvidia-smi 採樣：功耗最高 686 W、中位數 142 W；522 個樣本中 8 個是 0x4（SW power cap）。
+- **指令。**
+  1. M1～M3（job 846488）：在 `/work/$USER/vp` 執行
+     `TAG=pq5 DO_NCU_PERM=0 DO_M4=0 CTXLEN=32768 GBS=128 PDM_TO=1560 PDM_ARGS="--vp-bs 16,64,128 --vp-n 0,16,32,64,128,256,512,1024,2048 --vp-ctx 1536 --vp-reps 5 --vp-m2 64,4096,256;64,4096,512;64,4096,1024;64,4096,2048;64,16384,256;64,16384,512;64,16384,1024;64,16384,2048 --vp-cmax 16384 --vp-p 0,256;0,512;0,1024;0,2048;4096,256;4096,512;4096,1024;4096,2048;16384,256;16384,512;16384,1024;16384,2048" sbatch -J mb5 --export=ALL pq0.job.sh`。
+     實際執行的是 `pdm.py <server args> --vp-mode smoke ...`，smoke 模式＝M1＋M2＋M3 全做。
+  2. M4（job 846452、846524、846525）：`TAG=pq2 DO_NCU_PERM=0 DO_PDM=0 DO_M4=1 M4N=2048 M4_TO=1300 NCU_EXTRA="-c 3000" sbatch -J mb2 --export=ALL pq0.job.sh`。job 內實際執行：
+     `ncu --nvtx --nvtx-include "vpm4/" --metrics dram__bytes_read.sum,dram__bytes_write.sum,gpu__time_duration.sum -c 3000 --csv --page raw --print-nvtx-rename none --log-file $OUT/ncu.log $PY $VP_DIR/pd/pdm.py --model-path $M --mem-fraction-static 0.85 --context-length 8192 --max-running-requests 512 --disable-prefill-cuda-graph --batch-size 64 --log-level warning --disable-cuda-graph --vp-mode m4 --vp-out $OUT/m4 --vp-bs 1 --vp-ctx 64 --vp-m4n 2048`
+  3. M1～M3 的 server args 同上，`--context-length 32768 --batch-size 128`，不加 `--disable-cuda-graph`。
+  4. 分析：`python3 src/pd/pdm_an.py results/846488`、`python3 src/pd/pdm_m4.py results/846452`。
+
+### job 一覽（全部單卡、billing=4、`--no-requeue`、`-J` 中性名）
+
+| job | 節點 | 內容 | 狀態 |
+|---|---|---|---|
+| 846431 | — | 第一次 smoke（partition dev） | 取消：dev 的 QOS `p_dev` 現在 MinTRES gres/gpu=16，單卡 job 一律 `QOSMinGRES` 卡住（11-17 起其他人的單卡 dev job 也全卡）。改用 `8gpus` 分割區：p_8gpus 收 1～8 GPU，節點相同，billing＝CPU 數 |
+| 846437 | hgpn004 | smoke：ncu 權限（計算節點 `RmProfilingAdminOnly: 0`，可讀計數器）、M4 ncu 試跑 | pdm 部分因 req slot 不足失敗，已修 |
+| 846450 | hgpn013 | — | 7 秒後取消（`--export` 把含逗號的參數切壞） |
+| 846451 | hgpn013 | 第一次完整 M1～M3 | 5 分鐘取消：queue-ahead 失效（上述），資料作廢 |
+| **846452** | hgpn013 | **M4** ncu | 有效；與 846451 同節點不同 GPU，ncu 位元組不受影響 |
+| 846469 | hgpn001 | `set_sync_debug_mode` 找 sync | torch 層沒有同步 op；與 launch queue 背壓一致（推論） |
+| 846479 | hgpn001 | 分段 queue-ahead smoke | 有效，全部 qa_ok=1 |
+| **846488** | hgpn001 | **M1～M3 完整量測** | 有效；無 qa_ok=0；SM 1,980 MHz |
+| 846524、846525 | hgpn022 | M4 重複 2、3 | 有效 |
+
+結果檔：`results/846488/`（`m1m2.jsonl`、`experts.jsonl`、`m3.jsonl`、`gpu.csv`、`summary.md`）、`results/846452/`（`ncu.log`＝ncu CSV、`m4/`、`summary.md`）、`results/846479/`（smoke）。
+
+---
+
+## M1 轉折點（job 846488，hgpn001）
+
+設定：decode bs ∈ {16, 64, 128}，每個 decode req 的 context 為 1536。同一個 forward 加入一個 n token 的 prefill chunk（c=0）。step＝queue-ahead 下的 GPU 時間（ms），中位數 [min–max]，n=5。linear＝qkv_proj＋o_proj＋MoE block（gate＋topk＋experts）。other＝layer 內其餘（norm、rope、KV store、residual）。
+
+### M1-a 每步時間
+
+**bs=16**（production graph DECODE 7.24 [7.16–7.44]）
+
+| n | step | 範圍 | Δ vs n=0 | linear | Δlinear | MoE | attn | other | eager wall |
+|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| 0 | 9.36 | 9.35–9.36 | — | 6.26 | — | 5.11 | 1.51 | 1.22 | 75.1 |
+| 16 | 10.33 | 10.31–10.34 | +10.4% | 7.07 | +13.1% | 5.90 | 1.65 | 1.24 | 74.4 |
+| 32 | 10.67 | 10.66–10.69 | +14.0% | 7.36 | +17.7% | 6.22 | 1.67 | 1.26 | 72.6 |
+| 64 | 11.42 | 11.40–11.44 | +22.0% | 7.93 | +26.8% | 6.65 | 1.83 | 1.29 | 72.5 |
+| 128 | 12.83 | 12.82–12.86 | +37.1% | 9.04 | +44.5% | 7.70 | 2.06 | 1.35 | 72.3 |
+| 256 | 15.03 | 15.01–15.05 | +60.6% | 10.64 | +70.1% | 8.83 | 2.55 | 1.46 | 72.7 |
+| 512 | 16.42 | 16.40–16.47 | +75.5% | 12.32 | +96.9% | 10.06 | 2.15 | 1.58 | 72.1 |
+| 1024 | 21.97 | 21.94–22.02 | +134.8% | 17.06 | +172.7% | 13.86 | 2.70 | 1.83 | 72.2 |
+| 2048 | 33.47 | 33.45–33.50 | +257.6% | 25.24 | +303.6% | 20.59 | 5.35 | 2.48 | 72.3 |
+
+**bs=64**（production graph DECODE 10.56 [10.55–10.66]）
+
+| n | step | 範圍 | Δ vs n=0 | linear | Δlinear | MoE | attn | other |
+|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| 0 | 12.84 | 12.82–12.85 | — | 7.83 | — | 6.68 | 3.34 | 1.28 |
+| 16 | 13.86 | 13.85–13.87 | +8.0% | 8.43 | +7.6% | 7.13 | 3.75 | 1.29 |
+| 32 | 14.23 | 14.19–14.25 | +10.9% | 8.62 | +10.1% | 7.35 | 3.91 | 1.30 |
+| 64 | 14.83 | 14.81–14.83 | +15.5% | 8.85 | +12.9% | 7.59 | 4.24 | 1.34 |
+| 128 | 16.44 | 16.43–16.46 | +28.1% | 9.79 | +25.0% | 8.47 | 4.86 | 1.39 |
+| 256 | 18.86 | 18.86–18.91 | +47.0% | 10.89 | +39.0% | 9.07 | 6.10 | 1.49 |
+| 512 | 19.26 | 19.21–19.30 | +50.1% | 13.14 | +67.7% | 10.81 | 4.09 | 1.63 |
+| 1024 | 24.39 | 24.36–24.45 | +90.0% | 17.12 | +118.6% | 13.97 | 5.00 | 1.86 |
+| 2048 | 36.05 | 36.02–36.06 | +180.8% | 25.51 | +225.6% | 20.83 | 7.62 | 2.51 |
+
+**bs=128**（production graph DECODE 14.66 [14.54–14.81]）
+
+| n | step | 範圍 | Δ vs n=0 | linear | Δlinear | MoE | attn | other |
+|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| 0 | 17.02 | 17.00–17.04 | — | 9.39 | — | 8.13 | 5.86 | 1.34 |
+| 16 | 18.28 | 18.28–18.30 | +7.4% | 9.82 | +4.7% | 8.45 | 6.67 | 1.35 |
+| 32 | 18.86 | 18.81–18.86 | +10.8% | 10.08 | +7.3% | 8.70 | 6.98 | 1.36 |
+| 64 | 19.66 | 19.63–19.68 | +15.5% | 10.29 | +9.7% | 8.95 | 7.55 | 1.39 |
+| 128 | 21.33 | 21.32–21.35 | +25.3% | 10.78 | +14.9% | 9.44 | 8.67 | 1.44 |
+| 256 | 24.63 | 24.62–24.67 | +44.7% | 11.76 | +25.3% | 10.13 | 10.90 | 1.52 |
+| 512 | 22.68 | 22.63–22.80 | +33.2% | 13.84 | +47.4% | 11.55 | 6.75 | 1.66 |
+| 1024 | 28.23 | 28.22–28.29 | +65.9% | 18.28 | +94.7% | 15.08 | 7.61 | 1.91 |
+| 2048 | 39.64 | 39.61–39.67 | +132.9% | 26.29 | +180.1% | 21.58 | 10.25 | 2.65 |
+
+各 bs 的 outside-layer（embedding、final norm、logits）都是 0.37～0.45 ms，未列。
+
+### M1-b 每個 prefill token 的邊際成本、相對 production
+
+| bs | n=0 eager／graph | 16 | 32 | 64 | 128 | 256 | 512 | 1024 | 2048 |
+|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| 16 | 1.29× | 61 µs/tok（+43%） | 41（+47%） | 32（+58%） | 27（+77%） | 22（+108%） | 13.8（+127%） | 12.3（+204%） | 11.8（+363%） |
+| 64 | 1.22× | 64（+31%） | 44（+35%） | 31（+40%） | 28（+56%） | 24（+79%） | 12.6（+82%） | 11.3（+131%） | 11.3（+241%） |
+| 128 | 1.16× | 79（+25%） | 57（+29%） | 41（+34%） | 34（+46%） | 30（+68%） | 11.1（+55%） | 11.0（+93%） | 11.0（+170%） |
+
+µs/tok＝(step(n) − step(0))／n；括號＝step(n) 相對 production graph DECODE。
+
+### M1-c MoE expert 覆蓋（每層 unique expert 數，48 層平均，共 128 個；text corpus）
+
+| bs | n | decode rows | prefill rows | 聯集 | 新增 expert | 分開跑要讀的 expert 權重 (d+p)×4.72 MB | 混批次 聯集×4.72 MB | 混批次省下 |
+|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| 16 | 16 | 50.0 | 30.4 | 65.5 | +15.5（+31%） | 379 | 309 | 19% |
+| 16 | 64 | 50.0 | 40.4 | 71.5 | +21.5（+43%） | 426 | 338 | 21% |
+| 16 | 512 | 49.9 | 88.0 | 90.6 | +40.7（+82%） | 651 | 427 | 34% |
+| 16 | 2048 | 49.9 | 111.8 | 112.0 | +62.1（+124%） | 763 | 528 | 31% |
+| 64 | 16 | 76.5 | 45.1 | 82.2 | +5.8（+8%） | 574 | 388 | 32% |
+| 64 | 64 | 76.5 | 62.3 | 85.3 | +8.8（+11%） | 655 | 402 | 39% |
+| 64 | 512 | 76.5 | 96.7 | 100.6 | +24.1（+31%） | 817 | 475 | 42% |
+| 64 | 2048 | 76.5 | 104.6 | 106.9 | +30.5（+40%） | 855 | 505 | 41% |
+| 128 | 16 | 98.2 | 34.1 | 100.9 | +2.7（+3%） | 624 | 476 | 24% |
+| 128 | 64 | 98.2 | 59.1 | 100.9 | +2.7（+3%） | 742 | 476 | 36% |
+| 128 | 512 | 98.2 | 96.5 | 108.0 | +9.8（+10%） | 919 | 510 | 45% |
+| 128 | 2048 | 98.2 | 108.2 | 113.2 | +15.0（+15%） | 974 | 534 | 45% |
+
+- 每個 expert 4.72 MB（w13 1536×2048＋w2 2048×768，FP8）。
+- 全部 n 點見 `results/846488/summary.md`。
+- random-ids 的 prefill（對照）在小 n 啟用更多 expert：n=64 是 63 個，文字是 40～62 個。聯集也較大，例如 bs=64、n=64：94.2 vs 85.3。
+
+### 觀察（只陳述量到的）
+
+1. 三個 bs 在 n=16 都已超過 +5%：+10.4%、+8.0%、+7.4% ⇒ 依判準，轉折點 <16。只看線性層，bs=128、n=16 是 +4.7%，bs=64、n=16 是 +7.6%。
+2. 小 n 的增量有兩個來源。
+   - MoE：新增 expert 的比例與 MoE 時間增量同向。bs=16、n=16：expert +31%、MoE +15%；bs=128、n=16：expert +3%、MoE +4%。
+   - 混批次 attention：bs=128 在 n=16 時 attn +0.81 ms（+14%），而 prefill 16 token 本身的 attention 很小（M3：c=0、n=256 單跑也只有 0.90 ms／48 層）。
+3. attn 不隨 n 單調：n=256 比 n=512 高。bs=128：10.90 vs 6.75 ms；bs=64：6.10 vs 4.09 ms。5 次重複範圍都很窄。
+4. eager 1-token extend 的 n=0，比 production graph DECODE 慢 1.16～1.29×（2.1～2.4 ms）。其中 attention 只差 0.15～0.26 ms：M3 的 DECODE 模式 attention 是 1.37／3.16／5.60 ms，extend-1 是 1.51／3.34／5.86 ms。
+5. n≥512 時邊際成本穩定在約 11～14 µs／token；n≤64 時是 31～79 µs／token。
+
+### 推論（未直接驗證）
+
+- 觀察 2：混入 prefill 後，fused extend kernel 對 decode row 的處理變慢，推測是 FA3 依 `max_seqlen_q` 選了不同的 tile／split 設定。觀察 3 的非單調也可能是同一原因。兩者都沒有用 kernel 參數驗證。
+- 觀察 4 剩下約 2 ms 的差，可能來自 decode graph 路徑的 MoE／norm kernel 設定不同、hook event 本身，或 graph 計時含 CPU 端 replay。沒有拆。因為有這個差，「免費 token」若以 production decode 當分母只會更差：n=16 就 +25%～+43%。
+- 吞吐換算：5% 預算下每步 0 token。10% 預算下 bs=64／128 每步 16 token，即 prefill 約 1.15k／0.9k tok/s。混批次大 chunk（n≥512）的邊際 prefill 速率約 70～90k tok/s，但每步是 +33%～+257%，不是「免費」。
+
+---
+
+## M2 prefill attention 佔比（job 846488）
+
+c＝prefill chunk 的已算 context。「prefill attn 增量」＝mixed 的 attn − 同 bs n=0 的 attn（3.34 ms）。mixed step 裡 attention 是一個 fused kernel，只能用增量估 prefill 那份。「P 單跑」是 M3 的 prefill-only attention，48 層合計。bs=64。
+
+| c | n | step | 範圍 | attn | prefill attn 增量 | 佔 step | P 單跑（M3） | linear |
+|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| 0 | 256 | 18.86 | 18.86–18.91 | 6.10 | 2.76 | 14.6% | 0.90 | 10.89 |
+| 0 | 512 | 19.26 | 19.21–19.30 | 4.09 | 0.75 | 3.9% | 1.07 | 13.14 |
+| 0 | 1024 | 24.39 | 24.36–24.45 | 5.00 | 1.66 | 6.8% | 1.64 | 17.12 |
+| 0 | 2048 | 36.05 | 36.02–36.06 | 7.62 | 4.28 | 11.9% | 4.02 | 25.51 |
+| 4096 | 256 | 19.85 | 19.84–19.87 | 7.26 | 3.92 | 19.8% | 2.44 | 10.71 |
+| 4096 | 512 | 21.55 | 21.48–21.61 | 6.74 | 3.40 | 15.8% | 3.57 | 12.78 |
+| 4096 | 1024 | 29.27 | 29.21–29.30 | 9.88 | 6.55 | 22.4% | 6.70 | 17.12 |
+| 4096 | 2048 | 45.68 | 45.67–45.70 | 17.25 | 13.91 | 30.5% | 13.83 | 25.51 |
+| 16384 | 256 | 24.09 | 24.00–24.10 | 11.33 | 7.99 | 33.2% | 6.28 | 10.87 |
+| 16384 | 512 | 28.63 | 28.62–28.67 | 13.72 | 10.38 | 36.3% | 11.07 | 12.87 |
+| 16384 | 1024 | 43.51 | 43.49–43.52 | 24.12 | 20.78 | 47.8% | 21.58 | 17.12 |
+| 16384 | 2048 | 74.15 | 74.11–74.15 | 45.49 | 42.15 | 56.8% | 43.37 | 25.73 |
+
+觀察：
+- prefill attention 佔 mixed step 的比例，隨已算 context 大幅上升：c=0 時 4%～15%，c=4k 時 16%～31%，c=16k 時 33%～57%。
+- c≥4k、n≥512 時，fused 增量與 P 單跑相差 <7%。
+- c=0、n=256 的增量（2.76 ms）遠大於 P 單跑（0.90 ms），與 M1 觀察 3 是同一現象：混入後 decode row 變慢，被算進「增量」。小 chunk 的佔比因此是上限，不是 prefill 本身的成本。
+- 線性層時間與 c 無關（同 n 時 10.7～25.7 ms，與 c=0 相同）。
+
+---
+
+## M3 層同步等待量（job 846488）
+
+- **方法：attention-only 重放。**
+  - 用真實的 decode batch（DECODE 模式，bs 個 req，context 1536）與 prefill batch（c, n）各自建 ForwardBatch，`attn_backend.init_forward_metadata` 後存下 metadata 物件。
+  - 每層呼叫 `attn_backend.forward(q,k,v, layer_i, fb, save_kv_cache=True)`。q／k／v 是隨機 bf16，attention 時間與數值無關。
+  - 每次呼叫前把 `backend.forward_metadata` 換成該 batch 的。48 層用各自的 layer（各自的 KV）。
+- **stream。** 一般 CUDA stream，不是 green context：decode 用 `torch.cuda.Stream(priority=-1)`（prio），對照組 decode 用 priority 0（same）；prefill 一律 priority 0。
+- **每層的層同步順序。**
+  1. main stream 記 start。
+  2. D、P stream 都 wait start；先 launch D 再 launch P（單一 CPU thread、非同步 launch 即可重疊）。
+  3. 各自記結束 event。
+  4. main wait 兩者後記 join，再進下一層。
+- **計時。** 同樣用分段 queue-ahead（每 8 層一段，sleep 在 layer span 外）。
+- **量的東西。**
+  - D／P 單跑（逐層）。
+  - solo wait＝Σ_layer max(P_i − D_i, 0)，即 ARCH_PLAN 的 M3 定義，用單跑時間。
+  - 並行 span＝Σ(join − start)；D(並行)＝Σ(D_end − start)。
+  - wait＝span − D(並行)：A2「decode 不等 prefill attention」實際能省的量。
+  - span − D 單跑：A1 層同步相對 decode 單跑的代價。
+- **規模。** 5 次中位數，435 筆全部 qa_ok=1。
+
+### attention 單跑（48 層合計，ms，中位數 [範圍]）
+
+- decode（DECODE 模式）：bs=16 1.369 [1.364–1.381]、bs=64 3.160 [3.148–3.165]、bs=128 5.596 [5.582–5.607]
+- prefill：
+
+| c＼n | 256 | 512 | 1024 | 2048 |
+|--:|--:|--:|--:|--:|
+| 0 | 0.898 | 1.067 | 1.641 | 4.020 |
+| 4096 | 2.435 | 3.568 | 6.696 | 13.835 |
+| 16384 | 6.279 | 11.068 | 21.580 | 43.373 |
+
+（範圍都在中位數 ±0.4% 內）
+
+### 並行（decode 高優先權，prio）
+
+分母：graph DECODE 一步（7.24／10.56／14.66 ms）。
+
+| bs | c | n | D 單跑 | P 單跑 | **solo wait Σmax(P−D,0)** | **solo wait／decode 步** | 並行 span | D(並行) | D 變慢 | wait＝span−D(並行) | wait 範圍 | wait／decode 步 | span − D 單跑 |
+|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| 16 | 0 | 256 | 1.37 | 0.90 | 0.00 | 0% | 2.27 | 2.10 | +53% | 0.18 | 0.16–0.39 | 2.4% | 0.90 |
+| 16 | 0 | 512 | 1.37 | 1.07 | 0.00 | 0% | 2.46 | 2.11 | +54% | 0.34 | 0.16–0.41 | 4.7% | 1.09 |
+| 16 | 0 | 1024 | 1.37 | 1.64 | 0.27 | 3.7% | 3.16 | 2.73 | +99% | 0.43 | 0.18–0.54 | 6.0% | 1.79 |
+| 16 | 0 | 2048 | 1.37 | 4.02 | 2.65 | 36.6% | 5.42 | 3.43 | +151% | 1.98 | 0.79–2.32 | 27.4% | 4.05 |
+| 16 | 4096 | 512 | 1.37 | 3.57 | 2.20 | 30.4% | 4.92 | 4.71 | +244% | 0.21 | 0.21–1.96 | 3.0% | 3.55 |
+| 16 | 4096 | 2048 | 1.37 | 13.83 | 12.46 | 172% | 16.53 | 9.97 | +628% | 6.57 | 4.85–10.31 | 90.7% | 15.16 |
+| 16 | 16384 | 2048 | 1.37 | 43.37 | 42.00 | 580% | 45.63 | 14.70 | +974% | 30.93 | 26.91–35.45 | 427% | 44.26 |
+| 64 | 0 | 256 | 3.16 | 0.90 | 0.00 | 0% | 4.00 | 3.66 | +16% | 0.35 | 0.32–0.45 | 3.3% | 0.84 |
+| 64 | 0 | 512 | 3.16 | 1.07 | 0.00 | 0% | 4.22 | 3.85 | +22% | 0.36 | 0.16–0.51 | 3.4% | 1.06 |
+| 64 | 0 | 1024 | 3.16 | 1.64 | 0.00 | 0% | 4.97 | 4.58 | +45% | 0.38 | 0.15–0.65 | 3.6% | 1.81 |
+| 64 | 0 | 2048 | 3.16 | 4.02 | 0.86 | 8.1% | 7.25 | 5.24 | +66% | 2.01 | 1.41–2.05 | 19.0% | 4.09 |
+| 64 | 4096 | 256 | 3.16 | 2.44 | 0.00 | 0% | 5.68 | 5.04 | +59% | 0.64 | 0.47–1.26 | 6.0% | 2.52 |
+| 64 | 4096 | 512 | 3.16 | 3.57 | 0.41 | 3.9% | 6.63 | 5.13 | +63% | 1.49 | 0.21–2.35 | 14.1% | 3.47 |
+| 64 | 4096 | 1024 | 3.16 | 6.70 | 3.54 | 33.5% | 11.71 | 9.24 | +193% | 2.47 | 2.18–4.73 | 23.4% | 8.55 |
+| 64 | 4096 | 2048 | 3.16 | 13.83 | 10.68 | 101% | 17.97 | 12.36 | +291% | 5.45 | 4.74–10.01 | 51.6% | 14.81 |
+| 64 | 16384 | 512 | 3.16 | 11.07 | 7.91 | 74.9% | 13.90 | 12.86 | +307% | 1.00 | 0.37–7.53 | 9.5% | 10.74 |
+| 64 | 16384 | 2048 | 3.16 | 43.37 | 40.21 | 381% | 49.50 | 25.03 | +692% | 25.55 | 18.35–32.42 | 242% | 46.34 |
+| 128 | 0 | 512 | 5.60 | 1.07 | 0.00 | 0% | 6.58 | 6.41 | +15% | 0.17 | 0.16–0.47 | 1.1% | 0.98 |
+| 128 | 0 | 2048 | 5.60 | 4.02 | 0.00 | 0% | 9.76 | 8.63 | +54% | 1.12 | 0.81–1.35 | 7.7% | 4.16 |
+| 128 | 4096 | 512 | 5.60 | 3.57 | 0.00 | 0% | 8.98 | 8.14 | +45% | 0.85 | 0.16–1.86 | 5.8% | 3.39 |
+| 128 | 4096 | 1024 | 5.60 | 6.70 | 1.11 | 7.6% | 13.19 | 10.15 | +81% | 3.04 | 2.08–4.14 | 20.8% | 7.60 |
+| 128 | 4096 | 2048 | 5.60 | 13.83 | 8.24 | 56.2% | 19.72 | 11.11 | +99% | 8.61 | 5.78–9.49 | 58.7% | 14.12 |
+| 128 | 16384 | 2048 | 5.60 | 43.37 | 37.77 | 258% | 52.05 | 28.31 | +406% | 23.69 | 21.91–25.98 | 162% | 46.46 |
+
+- 完整 36×2 列（含 same-priority 與全部格點）在 `results/846488/summary.md`。
+- same-priority 時 D(並行) 更大（decode 被延後到 prefill 之後），wait 相對較小。例如 bs=64、c=4096、n=2048：D(並行) 15.14、wait 1.59。
+
+### 觀察
+
+1. **並行 span ≈ D 單跑＋P 單跑**。例如 bs=64、c=0、n=512：span 4.22，D＋P＝4.23；bs=128、c=16k、n=2048：span 52.05，D＋P＝48.97。兩條 stream 並行在 attention 層級幾乎沒有重疊收益，長 context 時甚至更慢。
+2. **並行時 decode attention 變慢 +15%～+1000%**，prefill 越長越嚴重。
+   - priority 的效果不穩定：多數長 prefill 組 prio 比 same 輕（bs=64、c=4k、n=2048：+291% vs +379%），但有 4 組 prio 反而更慢。例如 bs=16、c=4096、n=512：4.71 vs 3.96；bs=64、c=16384、n=512：12.86 vs 9.59；bs=128、c=16384、n=512：15.88 vs 12.73。
+   - 逐層是雙峰（`summary.md` 末表）：每層的並行 decode 要嘛接近單跑，要嘛接近 P_i（等 prefill 跑完）。n≥1024 時，same 的快層比例是 0%；prio 是 4%～50%，但 5 次重複間範圍很大（例如 0–77%）。
+   - 所以並行 wait／D(並行) 的中位數不適合拿來排序 prio 與 same。判準用的 solo wait 很穩（±0.4%），不受影響。
+3. **prefill FA3 kernel 是 `VarlenDynamicPersistentTileScheduler` 的 persistent kernel，grid＝(132,1,1)**（M4 的 ncu 記錄），即一個 CTA 佔一個 SM，佔滿全卡。
+4. **短 context（c=0、n≤1024）時 solo wait 是 0～0.27 ms**，佔 decode 步 0%～3.7%。並行 wait 是 0.17～0.43 ms，佔 1%～6%。
+5. **wait 的散布在 prio 下很大**（例如 0.21–1.96），same priority 窄得多，與觀察 2 的雙峰一致。
+
+### 推論
+
+- 觀察 2 的成因（推測）：觀察 3 指出 prefill CTA 不會讓出 SM，stream priority 只決定「待發 block 誰先」（S13 已看過跨程序版本）。decode 能不能在某一層拿到 SM，取決於它的 block 在 prefill CTA 佔滿全卡之前還是之後送達，這和雙峰一致。沒有拿 non-persistent prefill kernel 或 green context 做對照驗證。
+- ARCH_PLAN 的 M3 判準（solo Σmax(P−D,0) ≥5%）在短 context 不成立，在長 context 成立。但長 context 下 A2 實際能省的是「wait」，不是 solo 值，而且 decode 本身被拖慢的量（D(並行) − D 單跑）比 wait 更大。
+- 要讓 A2 有正收益，必須同時讓 prefill attention 讓出 SM（限 SM 或非 persistent）。這會把 S11 的「SM 變少」代價帶回來，所以沒有實作與量測就不能說有空間。
+
+---
+
+## M4 prefill kernel 的 HBM 流量（job 846452 hgpn013、846524／846525 hgpn022，n=3）
+
+**重複。** 三次的 DRAM read 42.34～42.35 GB、write 5.59 GB、kernel 時間 40.10～40.34 ms（散布 0.6%）；四個讀入倍數三次完全相同（qkv 1.02、o 1.16、w13 1.06、w2 1.08）；三次的 expert 啟用相同（輸入相同、決定性）。下表取 846452。
+
+- **權限。** 計算節點 `RmProfilingAdminOnly: 0`（登入節點是 1），ncu 可讀計數器（846437 先驗過）。
+- **方法。**
+  - 一次 2048-token prefill，c=0，只有一個 req，eager，`--disable-cuda-graph`。
+  - 暖機 2 次後，第 3 次包在 NVTX range `vpm4` 內；每個模組另包 NVTX `L<i>:<module>`，ncu CSV 的 thread push/pop 欄位直接給出每個 kernel 屬於哪一層、哪個模組。
+  - 量 `dram__bytes_read.sum`、`dram__bytes_write.sum`、`gpu__time_duration.sum`，48 層共 1,072 個 kernel。
+- **ncu 預設。** `--cache-control all`：每個 kernel 前 flush L2，位元組是單一 kernel 的上限。`--clock-control base`：時間是 base clock 下的，只拿來看佔比，不和 M1 的毫秒比。
+- **權重大小（layer 0，含 scale）。** qkv 10.49 MB、o 8.39 MB、gate 0.52 MB、experts 604.1 MB（128 個，每個 4.72 MB）。這次 prefill 每層平均啟用 106.7 個 expert（82～128）。
+
+### 依模組（每層平均）
+
+| 模組 | kernels | DRAM read MB | DRAM write MB | 時間 µs（base clk） | 時間佔比 | read BW GB/s |
+|--|--:|--:|--:|--:|--:|--:|
+| MoE experts | 8 | 688.9 | 110.3 | 476.9 | 57.1% | 1,445 |
+| attention | 3 | 37.9 | 0.3 | 121.8 | 14.6% | 311 |
+| o_proj | 2 | 34.9 | 5.2 | 104.0 | 12.5% | 336 |
+| qkv_proj | 2 | 23.3 | 0.6 | 63.1 | 7.6% | 369 |
+| 其他（norm、qk-norm、rope／KV store） | 4 | 74.4 | 0.1 | 47.6 | 5.7% | 1,562 |
+| router gate | 1 | 8.9 | 0.0 | 9.6 | 1.1% | 934 |
+| 合計 48 層 | 1,072 | 42.35 GB | 5.59 GB | 40.10 ms | | 平均約 1.06 TB/s |
+
+### 前幾大 kernel（每層）
+
+| 模組 | kernel | read MB | write MB | µs | 佔比 |
+|--|--|--:|--:|--:|--:|
+| experts | `fused_moe_kernel`（w13＋w2 各一） | 537.7 | 99.9 | 403.2 | 48.3% |
+| o | `deep_gemm::sm90_fp8_gemm_1d2d_impl` | 18.1 | 5.2 | 95.0 | 11.4% |
+| attn | FA3 `FlashAttnFwdSm90`（persistent，grid 132） | 21.1 | 0.2 | 94.1 | 11.3% |
+| qkv | `deep_gemm::sm90_fp8_gemm_1d2d_impl` | 14.9 | 0.6 | 57.1 | 6.8% |
+| attn | `at::elementwise_kernel`（KV copy） | 16.8 | 0.2 | 23.4 | 2.8% |
+| 其他 | `fused_add_rmsnorm` ×2 | 33.2 | 0.0 | 19.8 | 2.4% |
+| experts | `moe_sum_reduce` | 67.1 | 1.4 | 19.5 | 2.3% |
+| experts | `act_and_mul` | 50.3 | 8.9 | 19.0 | 2.3% |
+
+### GEMM 實際讀了幾倍權重
+
+| GEMM | DRAM read | 權重（以啟用的 expert 計） | 讀入倍數 |
+|--|--:|--:|--:|
+| qkv（扣 FP8 activation 4.19 MB） | 14.88 MB | 10.49 MB | **1.02×** |
+| o（扣 FP8 activation 8.39 MB） | 18.12 MB | 8.39 MB | **1.16×** |
+| MoE w13（含 gather 的 activation） | 中位數 1.06 × 啟用 expert 的 w13 | 106.7 × 3.15 MB | **1.06×**（1.05～1.08） |
+| MoE w2 | | 106.7 × 1.57 MB | **1.08×**（1.07～1.11） |
+
+### 觀察與推論
+
+- **觀察。** 2048-token prefill 的 GEMM 幾乎每個權重只讀一次。
+- **頻寬。** 上表「read BW」用的是 ncu base clock 下的時間，只看相對大小。改用 boost clock 下的 M1 時間：bs=16、n=2048 的 MoE 是 20.59 ms，即 429 µs／層，配 ncu 每層 689 MB 讀，約 1.6 TB/s。整步 33.47 ms 配全部 47.9 GB 讀寫，約 1.4 TB/s。兩者都約為 H200 峰值 4.8 TB/s 的 1/3；decode 只有 16 個 req，可忽略。位元組是 L2 flush 後的上限。
+- **推論（A5(a)）。** 以 multicast／cluster 減少 prefill GEMM 的 HBM 讀取，最多只省 MoE 的 6%～8% 與 o_proj 的 16%，即每層約 35 MB／870 MB ≈ 4%。prefill 不是頻寬綁，平均約用峰值 30% 的 HBM 頻寬。依這兩點，A5(a) 對「降低 prefill 對 decode 的干擾」空間很小。這是推論，干擾本身沒有用頻寬控制實驗驗證；S11 的 +4.4 ms 干擾在這次量測中沒有拆到頻寬層級。
+- **推論（A4）。** A4 的位元組空間在 MoE：M1-c 的「混批次省下」19%～45% 的 expert 權重讀取，是「分開跑」與「混批次」的差。chunked prefill 已拿到這塊，A4 的增量價值只在於不做層同步也拿到它。dense GEMM（qkv／o）每層只有 19 MB，可忽略。
+
+---
+
+## 限制
+
+- **只代表低 duty cycle。** microbench 全程 SM 1,980 MHz、功耗中位數 142 W。S9 的持續負載會撞 690 W 而降頻，屆時 GEMM 與 attention 的比例可能不同。
+
+- **dense 對照用 Qwen3-8B-FP8**（Qwen3-4B 不在 cache）。只做了 M1 與 attention 拆解，沒做 M2～M4。
+- **production 基準。** graph DECODE 的計時含 CPU 端 replay 準備，eager extend-1 與它的 2 ms 差沒有拆（M1 觀察 4）。
+- **M3 不是完整 A1 實作。** M3 是 attention-only 重放：沒有線性層，層與層之間沒有其他工作。用一般 stream，不是 green context。
+- **expert 覆蓋。** 用的是技術文件文字，與 ShareGPT 類對話的路由分布可能不同；random-ids 對照的覆蓋較高。
+- **M4 只量一個工作點**（2048-token、c=0 的 prefill），重複 3 次。
+- **node。** 846452（M4）與作廢的 846451 同時在 hgpn013 的不同 GPU 上；846488 在 hgpn001 單獨跑。
+
+## SU
+
+15 個 job（含取消），全部 billing=4。用 sacct 的 billing × elapsed × 5 計算，合計 **約 19.7 SU**：
+- 第一批 10.9：846437 1.33、846451 1.70、846452 1.10、846469 0.33、846479 1.24、846488 2.91、846524 1.14、846525 1.13，其餘 <0.05。
+- 續作 8.8：846587 0.63、846588 0.82、846598 2.77、846599 2.03、846615 2.51。
+
+---
+
+## 續作：dense 對照與 M1 人為因素拆解（2026-11-23 晚）
+
+- **環境。** /work 在下載 Qwen3-8B-FP8（8.9 GB，`/work/<user>/models/Qwen3-8B-FP8`，36 層，hidden 4096，32 q／8 kv heads，block FP8）後是 9.4G，coordinator 准許照投；每個 job 寫入 <3 MB，量測期間維持 9.4G。
+- **新模式。** `pdm.py --vp-mode art／m1art／moecfg`；分析 `src/pd/pdm_art.py`。
+- **smoke。** 846587（30B art）、846588（8B m1art）兩個都通過。
+
+| job | 節點 | 內容 |
+|---|---|---|
+| 846598 | hgpn007 | 30B `art`：attention fused vs split；MoE 重放（作廢，見 C） |
+| 846599 | hgpn007 | 8B `m1art`：M1＋graph DECODE 基準＋attention fused vs split |
+| 846615 | hgpn001 | 30B `moecfg`：完整 forward 內強制 MoE config（未另跑 smoke，與 M1 共用已驗證的計時路徑） |
+
+- hgpn007 在 10-30 曾有 HW power brake，這兩趟閒置 reasons=0x1，量測期間 SM 全為 1,980 MHz、reasons=0，判定健康。
+- 30B 的 D 單跑（bs=128 5.58 ms）與 hgpn001 上的 M3（5.60）一致。
+- 各點 5 次中位數，範圍都 <1%（下列例外會標出）。
+
+### A. dense Qwen3-8B-FP8 的 M1（846599）
+
+| bs | graph DECODE（production） | eager n=0 | +5%（整步） | +10%（整步） | +5%（只算線性） | +10%（只算線性） | 換算免費 prefill（只算線性，5%／10%） |
+|--:|--:|--:|--:|--:|--:|--:|--:|
+| 16 | 5.06 | 6.17 | 32 | 32 | 32 | 32 | 5.2k／5.2k tok/s |
+| 64 | 7.74 | 9.02 | <16 | <16 | <16 | <16 | 0 |
+| 128 | 13.81 | 15.05 | 64 | 64 | 128 | 256 | 9.0k／15.9k tok/s |
+
+FFN（gate_up＋down，36 層）依總 token 數 M＝bs＋n 的時間（ms）：
+
+| M | 16–64 | 80 | 96 | 128 | 144 | 160 | 192 | 256 | 272 | 320 | 384 | 528 | 1040 | 2064 |
+|--|--|--|--|--|--|--|--|--|--|--|--|--|--|--|
+| FFN | 2.02–2.03 | 4.33 | 4.22 | 4.20 | 2.96 | 2.93 | 2.91 | 3.20 | 5.22 | 4.98 | 4.45 | 7.20 | 11.65 | 20.17 |
+
+**觀察。**
+- dense 的 FFN 時間不隨 M 單調：M=65～128 比 M=144～256 慢約 40%。dense 的「轉折點」幾乎完全由這個跳階決定。
+  - bs=64（M=64）只要加 16 token，就跨進慢區：+28.7%。
+  - bs=128（M=128）加 16 token 反而離開慢區，整步 −4.3%。
+- 每 token 邊際成本：n≥512 約 11～15 µs，與 30B 相同量級。
+
+**推論（未驗證）。** 這是 DeepGEMM 依 M 選 block／SM 切法的人為因素，不是物理：同一個權重讀量下，M=144 比 M=128 快 30%。若照下限包絡（約 2.0→3.2 ms，M 16→256），dense 每步可多帶約 200 個 token 而 FFN 只 +1.2 ms。這要用 GEMM config 掃描確認，沒有做。
+
+### B. 混批次 attention：fused vs 拆開算（30B 846598、8B 846599）
+
+- **fused。** 混批次的一個 FA3 extend 呼叫：`max_seqlen_q`＝n，沒有 scheduler_metadata，`num_splits=0` 交給 runtime。
+- **split。** decode 列走 DECODE 路徑（`max_seqlen_q=1`，帶 scheduler_metadata）＋prefill 列走 prefill-only extend，同一 stream 先後執行。
+- **D。** decode 單跑。
+
+30B（48 層，ms）：
+
+| bs | n | D | fused | fused−D | split | **split−D（拆開後的混批次 attention 增量）** | fused−split |
+|--:|--:|--:|--:|--:|--:|--:|--:|
+| 16 | 16 | 1.36 | 1.59 | +0.22 | 2.04 | **+0.68** | −0.46 |
+| 16 | 256 | 1.37 | 2.39 | +1.02 | 2.18 | **+0.82** | +0.20 |
+| 16 | 512 | 1.36 | 1.96 | +0.60 | 2.41 | **+1.05** | −0.45 |
+| 16 | 2048 | 1.38 | 4.74 | +3.36 | 5.34 | **+3.96** | −0.60 |
+| 64 | 16 | 3.14 | 3.69 | +0.55 | 3.85 | **+0.71** | −0.16 |
+| 64 | 128 | 3.14 | 4.79 | +1.65 | 3.92 | **+0.78** | +0.87 |
+| 64 | 256 | 3.15 | 5.97 | +2.83 | 4.02 | **+0.87** | +1.95 |
+| 64 | 512 | 3.16 | 3.86 | +0.71 | 4.26 | **+1.10** | −0.40 |
+| 64 | 2048 | 3.15 | 6.92 | +3.77 | 7.20 | **+4.05** | −0.28 |
+| 128 | 16 | 5.58 | 6.60 | +1.02 | 6.29 | **+0.72** | +0.31 |
+| 128 | 64 | 5.57 | 7.50 | +1.93 | 6.32 | **+0.75** | +1.17 |
+| 128 | 128 | 5.58 | 8.62 | +3.03 | 6.35 | **+0.77** | +2.26 |
+| 128 | 256 | 5.59 | 10.80 | +5.21 | 6.47 | **+0.88** | +4.33 |
+| 128 | 512 | 5.58 | 6.50 | +0.92 | 6.68 | **+1.10** | −0.18 |
+| 128 | 2048 | 5.58 | 9.49 | +3.91 | 9.63 | **+4.05** | −0.14 |
+
+8B（36 層）同型。split−D：n≤128 時 +0.46～0.59，n=2048 時 +3.13。fused−split 最大 +3.60（bs=128、n=256），n≥512 時在 ±0.35 以內。全表見 `results/846599/summary.md`、`results/846598/summary.md`。
+
+**觀察。**
+- 混批次確實把 decode 列當 extend 算，但 kernel 是同一支 `FlashAttnFwdSm90`。差別在 split-KV 的 combine。
+  - fused 在 n=16～256 時多出很大的 `FlashAttnFwdCombine`。30B 第 0 層：bs=128、n=256 是 117 µs（D 是 1.7 µs），bs=64、n=256 是 63 µs。
+  - n≥512 時 fused 完全沒有 combine kernel，時間回到 ≤ split。
+  - 這解釋了 M1 的「n=16 就 +0.81 ms」（bs=128 fused−D 為 +1.02）與「n=256 比 n=512 慢」。
+- 拆開算時，n≤128 的 attention 增量是固定約 0.7 ms／48 層（約 15 µs／層）。這是 prefill-only 呼叫本身的 store＋prepare＋kernel，不是 decode 列變慢；n=2048 時是 4 ms。
+- bs=16 且 n 小時，fused 反而比 split 便宜（−0.46）：少一次呼叫的固定成本。
+
+**推論。**
+- M1 小 n 的 attention 增量大多是可調的實作人為因素：mixed 路徑沒有帶 scheduler_metadata，num_splits 依 `max_seqlen_q` 決定。拆開算或把 num_splits 修正後即可消除。
+- 原始碼層面是哪個 heuristic 造成，沒有追。
+
+### C. MoE 增量：config／padding vs expert 覆蓋（30B 846615）
+
+- **846598 的 MoE 重放作廢。** decode-only bs=128 重放只量到 3.82 ms，但 48 層要讀約 22 GB 的 expert 權重，換算 >5.8 TB/s，超過 HBM 峰值。M1 同段是 8.13 ms。重放的 event 漏掉了部分工作，原因未查。
+- **改用 846615。** 在完整 forward 內量 MoE 段（M1 的路徑），同一批 token 跑兩次：預設 config（依 M＝bs＋n 選），以及用 `override_config` 強制成 decode-only（M＝bs）時選的 config。三個 bs 的 decode-only 都是 BLOCK_SIZE_M=16。
+
+| bs | n | BLOCK_M（預設） | MoE 預設 | MoE 強制 decode config | MoE n=0 | 覆蓋＋token 增量（強制 − n=0） | config 增量（預設 − 強制） |
+|--:|--:|--:|--:|--:|--:|--:|--:|
+| 16 | 16 | 16 | 5.93 | 5.95 | 5.13 | +0.82 | −0.03 |
+| 16 | 128 | 16 | 7.41 | 7.39 | 5.13 | +2.26 | +0.03 |
+| 16 | 256 | 64 | 8.80 | 9.38 | 5.13 | +4.25 | −0.57 |
+| 16 | 2048 | 64 | 20.45 | 34.14 | 5.13 | +29.01 | −13.68 |
+| 64 | 16 | 16 | 7.28 | 7.28 | 6.72 | +0.56 | +0.00 |
+| 64 | 128 | 16 | 8.53 | 8.47 | 6.72 | +1.76 | +0.06 |
+| 64 | 256 | 64 | 9.25 | 10.01 | 6.72 | +3.29 | −0.76 |
+| 64 | 2048 | 64 | 20.75 | 35.18 | 6.72 | +28.47 | −14.43 |
+| 128 | 16 | 16 | 8.49 | 8.50 | 8.17 | +0.33 | −0.01 |
+| 128 | 64 | 16 | 9.03 | 9.01 | 8.17 | +0.84 | +0.02 |
+| 128 | 128 | 64 | 9.54 | 9.81 | 8.17 | +1.64 | −0.27 |
+| 128 | 512 | 64 | 11.50 | 14.77 | 8.17 | +6.60 | −3.27 |
+| 128 | 2048 | 64 | 21.56 | 37.79 | 8.17 | +29.62 | −16.23 |
+
+完整 21 點見 `results/846615/moecfg.jsonl`，5 次範圍 <0.3%。
+
+**觀察。**
+- **config 不變的區間**（bs=128 n≤64，bs=16／64 n≤128）：config／padding 佔 MoE 增量的 **0%**（±0.06 ms）。增量全部來自 expert 覆蓋與多出的 token，即物理成本。
+  - bs=128、n=16：新增 expert +3%、token +12.5%，MoE +0.33 ms（+4%）。
+- **BLOCK_SIZE_M 跳到 64 的區間**：預設 config 比強制用 decode config 快 0.27～16 ms。換 config 是在幫忙，不是人為加成本。
+  - 雖然 BLOCK_M=64 的 padding 列數多 2～4 倍（例如 bs=128、n=128：7,313 vs 3,057 列，實際 2,048），還是比較快。
+
+**推論。** MoE 的增量是物理的，不是可調的 config 人為因素。仍有一個未測的可能：用的是 triton 3.2.0 的 fallback 表，沒有 3.7.1 的 tuned 檔、down 也沒有專用檔，重新 tune 可能再降一些。
+
+### D. 修正人為因素後的轉折點估計
+
+估計式：A1／A2 型的一步 ≈ step(0)＋線性層增量（M1）＋拆開算的 attention 增量（split−D）。
+
+| 模型 | bs | n=16 | 32 | 64 | 128 | 256 | +5% 轉折 | +10% 轉折 | 換算免費 prefill（10%） |
+|--|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| 30B | 16 | +16.0% | +19.1% | +25.4% | +37.4% | +55.6% | <16 | <16 | 0 |
+| 30B | 64 | +10.2% | +11.7% | +13.7% | +21.3% | +30.6% | <16 | <16 | 0 |
+| 30B | 128 | +6.8% | +8.2% | +9.8% | +12.7% | +19.1% | <16 | 64 | 約 3.4k tok/s |
+| 8B | 16 | +7.9% | +8.4% | +48.7% | +31.8% | +79.9% | <16 | 32 | 約 4.7k tok/s |
+| 8B | 64 | +32.5% | +31.7% | +31.8% | +21.6% | +52.0% | <16 | <16 | 0（FFN 跳階） |
+| 8B | 128 | −3.0% | −2.8% | −2.4% | −1.2% | +11.4% | 128 | 128 | 約 7.7k tok/s |
+
+**結論。**
+- **30B：** 去掉 attention 人為因素後，免費 token 仍然 <16，10% 預算下最多 64（bs=128）。拆開算時 prefill attention 每層約 15 µs 的固定成本，在小 n 時就佔掉 4%（bs=128）到 8%（bs=16）。原結論「A2 前提不成立」不變。
+- **8B：** 轉折點被 DeepGEMM 的 M 跳階主導。bs=128 的 128 token（7.7～8.1k tok/s）是跳階「幫忙」的結果，不能當物理上限。
+- **兩者都差 S12 負載需求的 41k tok/s 5 倍以上。**

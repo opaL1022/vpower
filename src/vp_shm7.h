@@ -1,0 +1,30 @@
+// vp_shm.h — shared page between a tenant's shim (writer of stats, reader of gate) and the controller.
+#pragma once
+#include <cstdint>
+
+#define VP_MAGIC 0x56504f57u  // "VPOW"
+#define VP_MAXK 64
+#define VP_NAME 96
+
+struct VpKernel {
+  char name[VP_NAME];
+  volatile uint64_t count;
+};
+
+struct VpShm {
+  uint32_t magic;
+  int32_t pid;
+  volatile uint64_t launches;        // all metered launches
+  volatile uint32_t nk;              // kernels seen
+  VpKernel k[VP_MAXK];
+  volatile double eff_mhz_last;      // canary: real SM clock of this tenant's SMs
+  volatile double eff_mhz_sum;
+  volatile uint64_t probe_count;
+  volatile double bw_gbs_last;       // bandwidth canary: GB/s per probe block on this tenant's SMs
+  volatile double bw_gbs_sum;
+  volatile uint64_t bw_count;
+  // ---- written by the controller (S2/S3 gate) ----
+  volatile uint32_t pace_us;         // sleep before every launch
+  volatile uint32_t pause;           // block launches while non-zero
+  volatile uint32_t pace_cls[4];     // per kernel class pace (S6 channel-aware); 0 = use pace_us
+};

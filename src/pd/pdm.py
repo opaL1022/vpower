@@ -1,0 +1,906 @@
+# pdm.py -- same-GPU PD measurement gates M1-M4 (Qwen3-30B-A3B FP8, SGLang 0.5.19, single H200).
+# Measurement only. Builds on sglang.benchmark.one_batch (load_model / ScheduleBatch / ForwardBatch, no server).
+#
+# Mixed batch path: one EXTEND ScheduleBatch whose reqs are [prefill chunk req] + bs decode reqs, each decode req
+# being a 1-token extend over its cached context (prefix_indices = its KV slots, extend_range = (L, L+1)).
+# This is the shape ScheduleBatch.mix_with_running builds (MIXED), and eager_runner.execute rewrites MIXED -> EXTEND
+# on non-NPU, so the kernels are the same as SGLang's --enable-mixed-chunk path.
+#
+# Timing: torch.cuda.Event in forward pre/post hooks (decoder layer, qkv_proj, attn, o_proj, mlp, mlp.gate,
+# mlp.experts). Each timed forward is preceded by torch.cuda._sleep() long enough that the CPU enqueues the whole
+# forward before the GPU starts it ("queue-ahead"), so event intervals are GPU execution time without CPU launch
+# gaps. Validity: the start event must still be pending when the CPU finishes enqueuing (else flagged qa_ok=0).
+# Production reference: same decode reqs as a DECODE batch replayed through SGLang's decode CUDA graph.
+#
+# usage: python pdm.py <sglang server args> --vp-mode smoke|m1m2|m3|m4 --vp-out DIR [--vp-reps 5]
+import os, sys, json, time, random, argparse, glob, statistics, traceback
+from array import array
+import numpy as np
+import torch
+
+import sglang.benchmark.one_batch as ob
+from sglang.srt.managers.schedule_batch import Req, ScheduleBatch
+from sglang.srt.model_executor.forward_batch_info import ForwardBatch, ForwardMode
+from sglang.srt.sampling.sampling_params import SamplingParams
+from sglang.srt.speculative.spec_info import SpeculativeAlgorithm
+from sglang.srt.runtime_context import get_schedule
+
+VP = None  # parsed vp args
+OUT = None
+LOG = None
+
+
+def log(*a):
+    s = " ".join(str(x) for x in a)
+    print(s, flush=True)
+    if LOG:
+        LOG.write(s + "\n"); LOG.flush()
+
+
+def dump(name, obj):
+    with open(os.path.join(OUT, name), "a") as f:
+        f.write(json.dumps(obj) + "\n")
+
+
+# ---------------------------------------------------------------- corpus
+def build_corpus(tok, need):
+    files = []
+    roots = [os.path.dirname(os.path.dirname(ob.__file__)), "/usr/share/doc"]
+    for r in roots:
+        for ext in ("md", "rst", "txt"):
+            files += glob.glob(os.path.join(r, "**", "*." + ext), recursive=True)
+    files = sorted(set(files))
+    random.Random(0).shuffle(files)
+    ids, nbytes = [], 0
+    for f in files:
+        try:
+            t = open(f, errors="ignore").read()
+        except Exception:
+            continue
+        if len(t) < 2000:
+            continue
+        ids += tok.encode(t)
+        nbytes += len(t)
+        if len(ids) >= need:
+            break
+    log(f"corpus: {len(ids)} tokens from {nbytes} bytes of md/rst/txt (need {need})")
+    while len(ids) < need:
+        ids = ids + ids
+    return np.array(ids, dtype=np.int64)
+
+
+# ---------------------------------------------------------------- batch construction
+class Ctx:
+    """A request whose KV for its first L tokens has been computed (real prefill)."""
+    def __init__(self, ids, L, req):
+        self.ids, self.L, self.req = ids, L, req
+
+    def slots(self, mr, c):
+        return mr.req_to_token_pool.req_to_token[self.req.kv.req_pool_idx, :c].to(torch.int64).clone()
+
+
+_rid = [0]
+
+
+def mkreq(ids):
+    _rid[0] += 1
+    sp = SamplingParams(temperature=0, max_new_tokens=1)
+    r = Req(rid=f"r{_rid[0]}", origin_input_text="", origin_input_ids=array("q", [int(x) for x in ids]),
+            sampling_params=sp)
+    r.full_untruncated_fill_ids = r.origin_input_ids
+    r.logprob_start_len = -1
+    return r
+
+
+def tree(mr):
+    return ob.TreeCacheNamespace(page_size=get_schedule().page_size, device=mr.device,
+                                 token_to_kv_pool_allocator=mr.token_to_kv_pool_allocator)
+
+
+def sched_batch(mr, reqs):
+    b = ScheduleBatch.init_new(reqs=reqs, req_to_token_pool=mr.req_to_token_pool,
+                               token_to_kv_pool_allocator=mr.token_to_kv_pool_allocator, tree_cache=tree(mr),
+                               model_config=mr.model_config, enable_overlap=False,
+                               spec_algorithm=SpeculativeAlgorithm.NONE)
+    b.prepare_for_extend()
+    ob._maybe_prepare_mlp_sync_batch(b, mr)
+    if b.input_ids is None and getattr(b, "prefill_input_ids_cpu", None) is not None:
+        b.input_ids = b.prefill_input_ids_cpu.to(b.device, non_blocking=True)
+        b.prefill_input_ids_cpu = None
+    return b
+
+
+@torch.no_grad()
+def build_ctx(mr, corpus, off, L, n_req, group):
+    """Real prefill of n_req contexts of L tokens each (group reqs per extend). Returns list of Ctx."""
+    out = []
+    for g in range(0, n_req, group):
+        reqs, idss = [], []
+        for i in range(g, min(n_req, g + group)):
+            ids = corpus[off: off + L + 1]; off += L + 7
+            r = mkreq(ids); r.set_extend_range(0, L)
+            reqs.append(r); idss.append(ids)
+        b = sched_batch(mr, reqs)
+        fb = ForwardBatch.init_new(b, mr, return_hidden_states_before_norm=False)
+        mr.forward(fb)
+        for r, ids in zip(reqs, idss):
+            out.append(Ctx(ids, L, r))
+    torch.cuda.synchronize()
+    return out, off
+
+
+class Step:
+    """A constructed batch: optional prefill chunk (n new tokens over c cached) + decode reqs (1-token extends)."""
+    def __init__(self, mr, dec, pctx, c, n, corpus_off, corpus, mode="extend"):
+        self.mr, self.bs, self.c, self.n = mr, len(dec), c, n
+        reqs = []
+        if n > 0:
+            new = corpus[corpus_off: corpus_off + n]
+            pre = pctx.ids[:c] if c > 0 else np.zeros(0, dtype=np.int64)
+            r = mkreq(np.concatenate([pre, new]))
+            if c > 0:
+                r.prefix_indices = pctx.slots(mr, c)
+            r.set_extend_range(c, c + n)
+            reqs.append(r)
+        for d in dec:
+            r = mkreq(d.ids[: d.L + 1])
+            r.prefix_indices = d.slots(mr, d.L)
+            r.set_extend_range(d.L, d.L + 1)
+            reqs.append(r)
+        self.reqs = reqs
+        self.b = sched_batch(mr, reqs)
+        if mode == "decode":
+            self.b.forward_mode = ForwardMode.DECODE
+        self.fb = ForwardBatch.init_new(self.b, mr, return_hidden_states_before_norm=False)
+        self.mode = mode
+
+    def free(self):
+        mr = self.mr
+        try:
+            mr.token_to_kv_pool_allocator.free(self.b.out_cache_loc)
+        except Exception as e:
+            log("free kv failed", e)
+        for r in self.reqs:
+            try:
+                mr.req_to_token_pool.free(r)
+            except Exception:
+                try:
+                    mr.req_to_token_pool.free_rows([r.kv.req_pool_idx])
+                except Exception as e:
+                    log("free row failed", e)
+
+
+# ---------------------------------------------------------------- hooks / timing
+class Timer:
+    KEYS = ("layer", "qkv", "attn", "o", "mlp", "gate", "experts")
+
+    def __init__(self, model):
+        self.on = False
+        self.recs = []  # (key, layer, 'b'/'e', event)
+        self.topk = None  # list of topk_ids per layer when capturing
+        self.nvtx = False
+        self.seg = 6
+        self.pauses = []; self.seg_start = None; self.qa_bad = 0
+        layers = model.model.layers
+        self.nl = len(layers)
+        for i, L in enumerate(layers):
+            mods = {"layer": L, "qkv": L.self_attn.qkv_proj, "attn": L.self_attn.attn, "o": L.self_attn.o_proj,
+                    "mlp": L.mlp}
+            if hasattr(L.mlp, "gate"):
+                mods["gate"] = L.mlp.gate
+            if hasattr(L.mlp, "experts"):
+                mods["experts"] = L.mlp.experts
+            for k, m in mods.items():
+                m.register_forward_pre_hook(self._pre(k, i))
+                m.register_forward_hook(self._post(k, i))
+            if hasattr(L.mlp, "topk"):
+                L.mlp.topk.register_forward_hook(self._topk(i))
+
+    def _pause(self):
+        """Segmented queue-ahead: CUDA's launch queue holds only ~1k entries, so a whole 48-layer forward cannot be
+        queued behind one sleep. Every SEG layers: check the previous segment was fully enqueued before the GPU
+        reached it (its start marker still pending), then enqueue another sleep bracketed by pause events that are
+        subtracted from the step total."""
+        if self.seg_start is not None and self.seg_start.query():
+            self.qa_bad += 1
+        pb = torch.cuda.Event(enable_timing=True); pb.record()
+        sleep_ms(SEG_MS[0])
+        pe = torch.cuda.Event(enable_timing=True); pe.record()
+        self.pauses.append((pb, pe)); self.seg_start = pe
+
+    def _ev(self, k, i, be):
+        if self.on and self.seg and k == "layer" and be == "b" and i > 0 and i % self.seg == 0:
+            self._pause()
+        if self.on:
+            e = torch.cuda.Event(enable_timing=True); e.record(); self.recs.append((k, i, be, e))
+        if self.nvtx:
+            if be == "b":
+                torch.cuda.nvtx.range_push(f"L{i}:{k}")
+            else:
+                torch.cuda.nvtx.range_pop()
+
+    def _pre(self, k, i):
+        def f(m, a):
+            self._ev(k, i, "b")
+        return f
+
+    def _post(self, k, i):
+        def f(m, a, o):
+            self._ev(k, i, "e")
+        return f
+
+    def _topk(self, i):
+        def f(m, a, o):
+            if self.topk is not None:
+                ids = getattr(o, "topk_ids", None)
+                if ids is None and isinstance(o, (tuple, list)):
+                    ids = o[1]
+                self.topk.append(ids.detach().clone())
+        return f
+
+    def summarize(self, t0):
+        """per-key totals (ms) summed over layers + per-layer lists, relative to start event t0."""
+        torch.cuda.synchronize()
+        beg = {}
+        tot = {k: 0.0 for k in self.KEYS}
+        per = {k: [0.0] * self.nl for k in self.KEYS}
+        for k, i, be, e in self.recs:
+            if be == "b":
+                beg[(k, i)] = e
+            else:
+                b = beg.pop((k, i), None)
+                if b is not None:
+                    dt = b.elapsed_time(e)
+                    tot[k] += dt; per[k][i] += dt
+        self.recs = []
+        return tot, per
+
+
+def sleep_ms(ms):
+    torch.cuda._sleep(int(ms * 1.98e6))
+
+
+QA_MS = [80.0]
+SEG_MS = [40.0]
+
+
+@torch.no_grad()
+def timed_forward(mr, T, fb, hooks=True):
+    """One forward with segmented queue-ahead (see Timer._pause). total = GPU time from start to end minus pauses."""
+    torch.cuda.synchronize()
+    sleep_ms(QA_MS[0])
+    s = torch.cuda.Event(enable_timing=True); e = torch.cuda.Event(enable_timing=True)
+    s.record()
+    T.pauses = []; T.seg_start = s; T.qa_bad = 0
+    T.on = hooks
+    c0 = time.perf_counter()
+    mr.forward(fb)
+    cpu = (time.perf_counter() - c0) * 1e3
+    T.on = False
+    if T.seg_start.query():
+        T.qa_bad += 1
+    e.record()
+    torch.cuda.synchronize()
+    paused = sum(pb.elapsed_time(pe) for pb, pe in T.pauses)
+    tot = s.elapsed_time(e) - paused
+    keys, per = T.summarize(s)
+    qa_ok = T.qa_bad == 0
+    if not qa_ok:
+        QA_MS[0] = min(1000.0, QA_MS[0] * 1.5)
+        SEG_MS[0] = min(500.0, SEG_MS[0] * 1.5)
+    return dict(total=tot, cpu=cpu, qa_ok=int(qa_ok), keys=keys, per=per, npause=len(T.pauses), paused=paused)
+
+
+@torch.no_grad()
+def plain_forward(mr, fb):
+    """Production-style timing: no hooks, no queue-ahead (CPU launch included). Used for graph DECODE."""
+    torch.cuda.synchronize()
+    s = torch.cuda.Event(enable_timing=True); e = torch.cuda.Event(enable_timing=True)
+    s.record(); out = mr.forward(fb); e.record()
+    torch.cuda.synchronize()
+    return s.elapsed_time(e), out
+
+
+def gpu_state():
+    try:
+        import pynvml
+        pynvml.nvmlInit(); h = pynvml.nvmlDeviceGetHandleByIndex(0)
+        return dict(sm=pynvml.nvmlDeviceGetClockInfo(h, pynvml.NVML_CLOCK_SM),
+                    pw=pynvml.nvmlDeviceGetPowerUsage(h) / 1000.0,
+                    tc=pynvml.nvmlDeviceGetTemperature(h, pynvml.NVML_TEMPERATURE_GPU),
+                    rs=int(pynvml.nvmlDeviceGetCurrentClocksEventReasons(h)))
+    except Exception:
+        return {}
+
+
+def med(xs):
+    return statistics.median(xs) if xs else float("nan")
+
+
+# ---------------------------------------------------------------- experiments
+def argmax_logits(out):
+    lo = out.logits_output.next_token_logits
+    return lo.argmax(-1).tolist()
+
+
+@torch.no_grad()
+def check_correctness(mr, T, dec):
+    """1-token-extend construction (eager) vs DECODE batch (decode CUDA graph) on the same reqs: argmax must match."""
+    st_e = Step(mr, dec, None, 0, 0, 0, None, mode="extend")
+    out_e = mr.forward(st_e.fb); a_e = argmax_logits(out_e)
+    st_d = Step(mr, dec, None, 0, 0, 0, None, mode="decode")
+    out_d = mr.forward(st_d.fb); a_d = argmax_logits(out_d)
+    torch.cuda.synchronize()
+    agree = sum(int(x == y) for x, y in zip(a_e, a_d))
+    # real next token in corpus (ids[L]) vs model argmax at position L-1 is not checked here; this is path parity.
+    log(f"correctness: extend-1 vs DECODE argmax agree {agree}/{len(a_e)}  (sample {a_e[:4]} vs {a_d[:4]})")
+    st_e.free(); st_d.free()
+    return agree, len(a_e)
+
+
+@torch.no_grad()
+def expert_counts(mr, T, step):
+    """unique experts per layer: decode rows, prefill rows, union (decode rows are the last bs rows)."""
+    T.topk = []
+    mr.forward(step.fb)
+    torch.cuda.synchronize()
+    res = []
+    for ids in T.topk:
+        d = ids[ids.shape[0] - step.bs:]
+        p = ids[: ids.shape[0] - step.bs]
+        nd = int(torch.unique(d).numel()) if d.numel() else 0
+        np_ = int(torch.unique(p).numel()) if p.numel() else 0
+        nu = int(torch.unique(ids).numel())
+        res.append((nd, np_, nu))
+    T.topk = None
+    return res
+
+
+def m1m2(mr, T, corpus, dec_all, pctx, off, reps, bss, ns, m2cfg, L):
+    configs = []
+    for bs in bss:
+        for n in ns:
+            configs.append(("m1", bs, 0, n))
+    for (bs, c, n) in m2cfg:
+        configs.append(("m2", bs, c, n))
+    # Steps are built on demand and freed right after use (req_to_token rows are limited); each config keeps a
+    # fixed corpus offset so the prefill tokens are identical across rounds.
+    coff = {}
+    for cfg in configs:
+        coff[cfg] = off; off += cfg[3] + 3
+
+    def mk(cfg):
+        if cfg[0] == "dec":
+            return Step(mr, dec_all[:cfg[1]], None, 0, 0, 0, None, mode="decode")
+        _, bs, c, n = cfg
+        return Step(mr, dec_all[:bs], pctx, c, n, coff[cfg], corpus)
+
+    dcfgs = [("dec", bs, 0, 0) for bs in bss]
+    # warmup (shapes, JIT, autotune) x2 for every config
+    for w in range(2):
+        for cfg in configs + dcfgs:
+            st = mk(cfg)
+            if cfg[0] == "dec":
+                plain_forward(mr, st.fb)
+            else:
+                timed_forward(mr, T, st.fb)
+            st.free()
+    QA_MS[0], SEG_MS[0] = 100.0, 40.0  # warmup JIT inflated the adaptive sleeps; restart from modest values
+    log(f"warmup done; queue-ahead sleep reset to {QA_MS[0]:.0f}/{SEG_MS[0]:.0f} ms")
+    # expert coverage (untimed)
+    for cfg in configs:
+        if cfg[0] != "m1":
+            continue
+        st = mk(cfg)
+        ec = expert_counts(mr, T, st)
+        st.free()
+        dump("experts.jsonl", dict(bs=cfg[1], c=cfg[2], n=cfg[3], corpus="text", per_layer=ec,
+                                   mean_dec=float(np.mean([x[0] for x in ec])),
+                                   mean_pre=float(np.mean([x[1] for x in ec])),
+                                   mean_union=float(np.mean([x[2] for x in ec]))))
+    # random-ids control for expert coverage (prefill tokens random, decode reqs unchanged)
+    rnd = np.random.RandomState(1).randint(0, 10000, size=len(corpus)).astype(np.int64)
+    for bs in bss:
+        for n in (64, 512, 2048):
+            if n not in ns:
+                continue
+            st = Step(mr, dec_all[:bs], pctx, 0, n, 0, rnd)
+            ec = expert_counts(mr, T, st)
+            dump("experts.jsonl", dict(bs=bs, c=0, n=n, corpus="random_prefill_only", per_layer=ec,
+                                       mean_dec=float(np.mean([x[0] for x in ec])),
+                                       mean_pre=float(np.mean([x[1] for x in ec])),
+                                       mean_union=float(np.mean([x[2] for x in ec]))))
+            st.free()
+    # timed rounds, shuffled order each round
+    for rep in range(reps):
+        order = list(configs) + dcfgs
+        random.Random(100 + rep).shuffle(order)
+        for cfg in order:
+            g = gpu_state()
+            st = mk(cfg)
+            if cfg[0] == "dec":
+                ms, _ = plain_forward(mr, st.fb)
+                dump("m1m2.jsonl", dict(kind="graph_decode", bs=cfg[1], c=0, n=0, rep=rep, total=ms, gpu=g,
+                                        t=time.time()))
+            else:
+                r = timed_forward(mr, T, st.fb)
+                dump("m1m2.jsonl", dict(kind=cfg[0], bs=cfg[1], c=cfg[2], n=cfg[3], rep=rep, total=r["total"],
+                                        cpu=r["cpu"], qa_ok=r["qa_ok"], keys=r["keys"], npause=r["npause"],
+                                        paused=r["paused"], qa_ms=QA_MS[0], seg_ms=SEG_MS[0], gpu=g, t=time.time()))
+            st.free()
+        log(f"round {rep} done")
+    # eager reference without queue-ahead (CPU launch included) per m1 config
+    for cfg in configs:
+        if cfg[0] != "m1":
+            continue
+        st = mk(cfg)
+        ms, _ = plain_forward(mr, st.fb)
+        st.free()
+        dump("m1m2.jsonl", dict(kind="eager_wall", bs=cfg[1], c=cfg[2], n=cfg[3], rep=0, total=ms))
+    return off
+
+
+# ---- M3: attention-only replay on two streams
+@torch.no_grad()
+def m3(mr, T, corpus, dec_all, pctx, off, reps, bss, pcfg, L):
+    from sglang.srt.model_executor.forward_context import forward_context, ForwardContext
+    be = mr.attn_backend
+    layers = [l.self_attn.attn for l in mr.model.model.layers]
+    nl = len(layers)
+    hq, hk, hd = layers[0].tp_q_head_num, layers[0].tp_k_head_num, layers[0].qk_head_dim
+    dev = torch.device("cuda")
+    sD = torch.cuda.Stream(priority=-1)   # high priority (decode)
+    sD0 = torch.cuda.Stream(priority=0)   # same priority variant
+    sP = torch.cuda.Stream(priority=0)
+    main = torch.cuda.current_stream()
+
+    def mk(st):
+        T_ = st.fb.input_ids.shape[0]
+        q = torch.randn(T_, hq * hd, device=dev, dtype=torch.bfloat16)
+        k = torch.randn(T_, hk * hd, device=dev, dtype=torch.bfloat16)
+        v = torch.randn(T_, hk * hd, device=dev, dtype=torch.bfloat16)
+        be.init_forward_metadata(st.fb)
+        return dict(st=st, q=q, k=k, v=v, md=be.forward_metadata)
+
+    def call(x, li):
+        be.forward_metadata = x["md"]
+        return be.forward(x["q"], x["k"], x["v"], layers[li], x["st"].fb, save_kv_cache=True)
+
+    D = {}
+    for bs in bss:
+        mode = "decode"
+        try:
+            D[bs] = mk(Step(mr, dec_all[:bs], None, 0, 0, 0, None, mode="decode"))
+            with forward_context(ForwardContext(attn_backend=be)):
+                call(D[bs], 0)
+        except Exception as e:
+            log(f"m3: DECODE-mode decode attention failed ({e}); falling back to 1-token extend")
+            mode = "extend"
+            D[bs] = mk(Step(mr, dec_all[:bs], None, 0, 0, 0, None, mode="extend"))
+        D[bs]["mode"] = mode
+    P = {}
+    for (c, n) in pcfg:
+        P[(c, n)] = mk(Step(mr, [], pctx, c, n, off, corpus)); off += n + 3
+    torch.cuda.synchronize()
+
+    def run(kind, d, p, sDx):
+        """kind: D (decode alone), P (prefill alone), C (concurrent; layer-synchronous)."""
+        torch.cuda.synchronize()
+        sleep_ms(QA_MS[0])
+        evs = []
+        t0 = torch.cuda.Event(enable_timing=True); t0.record(main)
+        c0 = time.perf_counter()
+        seg_start, bad = t0, 0
+        with forward_context(ForwardContext(attn_backend=be)):
+            for li in range(nl):
+                if li > 0 and li % 8 == 0:  # segmented queue-ahead (launch queue depth), sleeps outside layer spans
+                    if seg_start.query():
+                        bad += 1
+                    sleep_ms(SEG_MS[0])
+                    seg_start = torch.cuda.Event(enable_timing=True); seg_start.record(main)
+                st = torch.cuda.Event(enable_timing=True); st.record(main)
+                de = pe = None
+                if kind in ("D", "C"):
+                    sDx.wait_event(st)
+                    with torch.cuda.stream(sDx):
+                        call(d, li)
+                        de = torch.cuda.Event(enable_timing=True); de.record(sDx)
+                    main.wait_event(de)
+                if kind in ("P", "C"):
+                    sP.wait_event(st)
+                    with torch.cuda.stream(sP):
+                        call(p, li)
+                        pe = torch.cuda.Event(enable_timing=True); pe.record(sP)
+                    main.wait_event(pe)
+                jn = torch.cuda.Event(enable_timing=True); jn.record(main)
+                evs.append((st, de, pe, jn))
+        cpu = (time.perf_counter() - c0) * 1e3
+        if seg_start.query():
+            bad += 1
+        qa_ok = bad == 0
+        torch.cuda.synchronize()
+        if not qa_ok:
+            QA_MS[0] = min(1000.0, QA_MS[0] * 1.5); SEG_MS[0] = min(500.0, SEG_MS[0] * 1.5)
+        lay = []
+        for st, de, pe, jn in evs:
+            lay.append(dict(span=st.elapsed_time(jn), d=st.elapsed_time(de) if de else None,
+                            p=st.elapsed_time(pe) if pe else None))
+        return dict(lay=lay, qa_ok=int(qa_ok), cpu=cpu, total=t0.elapsed_time(evs[-1][3]))
+
+    # warmup
+    for w in range(2):
+        for bs in bss:
+            run("D", D[bs], None, sD)
+        for k in P:
+            run("P", None, P[k], sD)
+        run("C", D[bss[0]], P[pcfg[0]], sD)
+    QA_MS[0], SEG_MS[0] = 100.0, 40.0
+    log(f"m3 warmup done; decode attention mode: {[D[b]['mode'] for b in bss]}")
+    for rep in range(reps):
+        jobs = []
+        for bs in bss:
+            jobs.append(("D", bs, None, "prio"))
+        for k in P:
+            jobs.append(("P", None, k, "prio"))
+        for bs in bss:
+            for k in P:
+                jobs.append(("C", bs, k, "prio"))
+                jobs.append(("C", bs, k, "same"))
+        random.Random(200 + rep).shuffle(jobs)
+        for kind, bs, k, pr in jobs:
+            r = run(kind, D[bs] if bs else None, P[k] if k else None, sD if pr == "prio" else sD0)
+            sm = lambda key: sum(x[key] for x in r["lay"] if x[key] is not None)
+            dump("m3.jsonl", dict(kind=kind, bs=bs, c=k[0] if k else None, n=k[1] if k else None, prio=pr,
+                                  rep=rep, qa_ok=r["qa_ok"], cpu=r["cpu"], total=r["total"],
+                                  span=sm("span"), d=sm("d"), p=sm("p"),
+                                  lay=r["lay"], gpu=gpu_state()))
+        log(f"m3 round {rep} done")
+    for x in list(D.values()) + list(P.values()):
+        x["st"].free()
+    return off
+
+
+
+# ---- ART: split M1 artifacts. (a) mixed-batch attention: fused FA3 extend over decode+prefill rows vs split
+# (decode rows via DECODE-mode decode path + prefill rows via prefill-only extend), same stream, per layer.
+# (b) MoE: replay each layer's real mlp input (captured from the mixed forward) with (i) default config for M=bs+n,
+# (ii) config forced to the one chosen for M=bs, (iii) decode rows only; plus logged fused_moe configs and padding.
+@torch.no_grad()
+def art(mr, T, corpus, dec_all, off, reps, bss, ns):
+    from sglang.srt.model_executor.forward_context import forward_context, ForwardContext
+    import sglang.srt.layers.attention.flashattention_backend as fab
+    be = mr.attn_backend
+    layers = mr.model.model.layers
+    attn = [l.self_attn.attn for l in layers]
+    nl = len(layers)
+    hq, hk, hd = attn[0].tp_q_head_num, attn[0].tp_k_head_num, attn[0].qk_head_dim
+    dev = torch.device("cuda")
+    # FA3 call logging
+    falog = []
+    orig_fa = fab.flash_attn_with_kvcache
+    def fa_wrap(*a, **k):
+        if FALOG[0]:
+            q = k.get("q", a[0] if a else None)
+            falog.append(dict(q=list(q.shape), max_seqlen_q=k.get("max_seqlen_q"), num_splits=k.get("num_splits"),
+                              pack_gqa=k.get("pack_gqa"), sched=k.get("scheduler_metadata") is not None,
+                              varlen=k.get("cu_seqlens_q") is not None))
+        return orig_fa(*a, **k)
+    fab.flash_attn_with_kvcache = fa_wrap
+    is_moe = hasattr(layers[0].mlp, "experts")
+    cfglog = []
+    if is_moe:
+        import sglang.srt.layers.moe.moe_runner.triton_utils.fused_moe as fm
+        from sglang.srt.layers.moe.moe_runner.triton_utils import override_config
+        orig_cfg = fm.try_get_optimal_moe_config
+        def cfg_wrap(*a, **k):
+            r = orig_cfg(*a, **k)
+            if FALOG[0]:
+                M = a[4] if len(a) > 4 else k.get("M")
+                c = r[0] if isinstance(r, tuple) else r
+                cfglog.append(dict(M=M, cfg=dict(c)))
+            return r
+        fm.try_get_optimal_moe_config = cfg_wrap
+
+    def mkqkv(fb):
+        T_ = fb.input_ids.shape[0]
+        return (torch.randn(T_, hq * hd, device=dev, dtype=torch.bfloat16),
+                torch.randn(T_, hk * hd, device=dev, dtype=torch.bfloat16),
+                torch.randn(T_, hk * hd, device=dev, dtype=torch.bfloat16))
+
+    def seg_run(calls):
+        """calls(li) enqueues work for layer li; returns per-layer GPU ms (segmented queue-ahead, 8 layers/segment)."""
+        torch.cuda.synchronize(); sleep_ms(QA_MS[0])
+        t0 = torch.cuda.Event(enable_timing=True); t0.record()
+        seg, bad, evs = t0, 0, []
+        for li in range(nl):
+            if li > 0 and li % 8 == 0:
+                if seg.query(): bad += 1
+                sleep_ms(SEG_MS[0]); seg = torch.cuda.Event(enable_timing=True); seg.record()
+            a = torch.cuda.Event(enable_timing=True); a.record()
+            calls(li)
+            b = torch.cuda.Event(enable_timing=True); b.record(); evs.append((a, b))
+        if seg.query(): bad += 1
+        torch.cuda.synchronize()
+        if bad:
+            QA_MS[0] = min(1000.0, QA_MS[0] * 1.5); SEG_MS[0] = min(500.0, SEG_MS[0] * 1.5)
+        return [a.elapsed_time(b) for a, b in evs], int(bad == 0)
+
+    for bs in bss:
+        for n in ns:
+            coff = off; off += n + 3
+            mix = Step(mr, dec_all[:bs], None, 0, n, coff, corpus)
+            dD = Step(mr, dec_all[:bs], None, 0, 0, 0, None, mode="decode")
+            pP = Step(mr, [], None, 0, n, coff, corpus) if n > 0 else None
+            X = {}
+            for nm, st in (("mix", mix), ("D", dD), ("P", pP)):
+                if st is None: continue
+                be.init_forward_metadata(st.fb)
+                X[nm] = (st, be.forward_metadata) + mkqkv(st.fb)
+            def call(nm, li):
+                st, md, q, k, v = X[nm]
+                be.forward_metadata = md
+                be.forward(q, k, v, attn[li], st.fb, save_kv_cache=True)
+            # log FA3 args once per variant
+            with forward_context(ForwardContext(attn_backend=be)):
+                for nm in X:
+                    FALOG[0] = True; falog.clear(); call(nm, 0); FALOG[0] = False
+                    torch.cuda.synchronize()
+                    dump("art_fa.jsonl", dict(bs=bs, n=n, variant=nm, calls=list(falog)))
+                # kernel names + grids via profiler, layer 0
+                try:
+                    from torch.profiler import profile, ProfilerActivity
+                    for nm in X:
+                        with profile(activities=[ProfilerActivity.CUDA]) as prof:
+                            call(nm, 0); torch.cuda.synchronize()
+                        ks = [dict(name=e.name[:160], us=e.device_time) for e in prof.events() if e.device_type.name == "CUDA"]
+                        dump("art_kern.jsonl", dict(bs=bs, n=n, variant=nm, kernels=ks))
+                except Exception as e:
+                    log("profiler failed", e)
+                variants = {"fused": lambda li: call("mix", li),
+                            "D": lambda li: call("D", li)}
+                if "P" in X:
+                    variants["P"] = lambda li: call("P", li)
+                    variants["split"] = lambda li: (call("D", li), call("P", li))
+                for w in range(3):
+                    for f in variants.values(): seg_run(f)
+                for rep in range(reps):
+                    for vn, f in variants.items():
+                        lay, ok = seg_run(f)
+                        dump("art_attn.jsonl", dict(bs=bs, n=n, variant=vn, rep=rep, qa_ok=ok, total=sum(lay), lay=lay, gpu=gpu_state()))
+            # (b) MoE replay
+            if is_moe:
+                caps = [None] * nl
+                hooks = [layers[i].mlp.register_forward_pre_hook(
+                    (lambda i: (lambda m, a: caps.__setitem__(i, a[0].detach().clone())))(i)) for i in range(nl)]
+                T.topk = []
+                mr.forward(mix.fb); torch.cuda.synchronize()
+                for h in hooks: h.remove()
+                topk = T.topk; T.topk = None
+                M = caps[0].shape[0]
+                FALOG[0] = True; cfglog.clear()
+                layers[0].mlp(caps[0]); torch.cuda.synchronize()
+                cfg_mix = dict(cfglog[-1]["cfg"]) if cfglog else None
+                cfglog.clear(); layers[0].mlp(caps[0][M - bs:]); torch.cuda.synchronize()
+                cfg_dec = dict(cfglog[-1]["cfg"]) if cfglog else None
+                FALOG[0] = False
+                # padding: tokens after per-expert padding to BLOCK_SIZE_M
+                def padded(ids, bm):
+                    cnt = torch.bincount(ids.flatten(), minlength=128).tolist()
+                    return sum(((c + bm - 1) // bm) * bm for c in cnt if c > 0), sum(cnt)
+                pad = []
+                for i in range(nl):
+                    ids = topk[i]
+                    pm = padded(ids, cfg_mix["BLOCK_SIZE_M"]) if cfg_mix else None
+                    pmd = padded(ids, cfg_dec["BLOCK_SIZE_M"]) if cfg_dec else None
+                    pd_ = padded(ids[ids.shape[0] - bs:], cfg_dec["BLOCK_SIZE_M"]) if cfg_dec else None
+                    pad.append((pm, pmd, pd_))
+                dump("art_moecfg.jsonl", dict(bs=bs, n=n, M=M, cfg_mix=cfg_mix, cfg_dec=cfg_dec,
+                                              pad_mix_default=[p[0] for p in pad], pad_mix_deccfg=[p[1] for p in pad],
+                                              pad_dec=[p[2] for p in pad]))
+                mv = {"mix_default": lambda li: layers[li].mlp(caps[li]),
+                      "dec_only": lambda li: layers[li].mlp(caps[li][M - bs:])}
+                if cfg_dec and cfg_mix and cfg_dec != cfg_mix:
+                    def forced(li, c=cfg_dec):
+                        with override_config(c):
+                            layers[li].mlp(caps[li])
+                    mv["mix_deccfg"] = forced
+                for w in range(3):
+                    for f in mv.values(): seg_run(f)
+                for rep in range(reps):
+                    for vn, f in mv.items():
+                        lay, ok = seg_run(f)
+                        dump("art_moe.jsonl", dict(bs=bs, n=n, variant=vn, rep=rep, qa_ok=ok, total=sum(lay), lay=lay, gpu=gpu_state()))
+                del caps
+            for st in (mix, dD, pP):
+                if st is not None: st.free()
+            QA_MS[0], SEG_MS[0] = 100.0, 40.0
+            log(f"art bs={bs} n={n} done")
+    fab.flash_attn_with_kvcache = orig_fa
+    return off
+
+
+FALOG = [False]
+
+
+# ---- MOECFG: MoE config/padding vs coverage inside the full mixed forward (validated M1 timing path).
+# For each (bs, n): mixed step with default fused_moe config (chosen for M=bs+n) vs the same step with the config forced
+# (override_config) to the one SGLang picks for the decode-only batch (M=bs). Same tokens, same routing.
+@torch.no_grad()
+def moecfg(mr, T, corpus, dec_all, off, reps, bss, ns):
+    import sglang.srt.layers.moe.moe_runner.triton_utils.fused_moe as fm
+    from sglang.srt.layers.moe.moe_runner.triton_utils import override_config
+    orig = fm.try_get_optimal_moe_config
+    seen = []
+    def wrap(*a, **k):
+        r = orig(*a, **k)
+        c = r[0] if isinstance(r, tuple) else r
+        seen.append(dict(c)); return r
+    fm.try_get_optimal_moe_config = wrap
+    cfgs = {}
+    for bs in bss:
+        st = Step(mr, dec_all[:bs], None, 0, 0, 0, None); seen.clear(); mr.forward(st.fb); torch.cuda.synchronize()
+        cfgs[bs] = dict(seen[0]); st.free()
+    log("decode-only configs", json.dumps({b: c["BLOCK_SIZE_M"] for b, c in cfgs.items()}))
+    coff = {}
+    for bs in bss:
+        for n in ns:
+            coff[(bs, n)] = off; off += n + 3
+    jobs = [(bs, n, v) for bs in bss for n in ns for v in ("default", "deccfg")]
+    def one(bs, n, v):
+        st = Step(mr, dec_all[:bs], None, 0, n, coff[(bs, n)], corpus)
+        seen.clear()
+        if v == "deccfg":
+            with override_config(cfgs[bs]):
+                r = timed_forward(mr, T, st.fb)
+        else:
+            r = timed_forward(mr, T, st.fb)
+        used = dict(seen[0]) if seen else None
+        st.free()
+        return r, used
+    for w in range(2):
+        for j in jobs: one(*j)
+    QA_MS[0], SEG_MS[0] = 100.0, 40.0
+    for rep in range(reps):
+        order = list(jobs); random.Random(300 + rep).shuffle(order)
+        for bs, n, v in order:
+            r, used = one(bs, n, v)
+            dump("moecfg.jsonl", dict(bs=bs, n=n, variant=v, rep=rep, qa_ok=r["qa_ok"], total=r["total"], keys=r["keys"],
+                                      block_m=used["BLOCK_SIZE_M"] if used else None, gpu=gpu_state()))
+        log(f"moecfg round {rep} done")
+    fm.try_get_optimal_moe_config = orig
+    return off
+
+# ---- M4: one prefill under ncu (NVTX range "vpm4")
+@torch.no_grad()
+def m4(mr, T, corpus, off, n):
+    st = Step(mr, [], None, 0, n, off, corpus)
+    for w in range(2):
+        mr.forward(st.fb)
+    torch.cuda.synchronize()
+    ec = expert_counts(mr, T, st)
+    dump("m4_experts.jsonl", dict(n=n, per_layer=ec))
+    # weight sizes of layer 0 modules
+    L0 = mr.model.model.layers[0]
+    def nbytes(m):
+        return sum(p.numel() * p.element_size() for p in m.parameters())
+    w = dict(qkv=nbytes(L0.self_attn.qkv_proj), o=nbytes(L0.self_attn.o_proj), gate=nbytes(L0.mlp.gate),
+             experts=nbytes(L0.mlp.experts), n_experts=int(getattr(L0.mlp.experts, "num_local_experts", 128)),
+             params={nm: [list(p.shape), str(p.dtype)] for nm, p in L0.mlp.experts.named_parameters()})
+    dump("m4_weights.jsonl", w)
+    log("m4 weights", json.dumps({k: v for k, v in w.items() if k != "params"}))
+    torch.cuda.synchronize()
+    T.nvtx = True
+    torch.cuda.nvtx.range_push("vpm4")
+    mr.forward(st.fb)
+    torch.cuda.nvtx.range_pop()
+    T.nvtx = False
+    torch.cuda.synchronize()
+    # also a hooked timing of the same prefill for reference (outside the ncu range)
+    for rep in range(5):
+        r = timed_forward(mr, T, st.fb)
+        dump("m4_timing.jsonl", dict(n=n, rep=rep, total=r["total"], keys=r["keys"], qa_ok=r["qa_ok"]))
+    st.free()
+
+
+# ---------------------------------------------------------------- work function (replaces latency_test)
+def work(server_args, port_args, bench_args, gpu_id, tp_rank):
+    from sglang.srt.runtime_context import publish
+    from sglang.srt.layers.moe import initialize_moe_config
+    from sglang.srt.layers.quantization.fp8_utils import initialize_fp8_gemm_config
+    from sglang.srt.layers.quantization.fp4_utils import initialize_fp4_gemm_config
+    publish(server_args, role="scheduler")
+    initialize_moe_config(); initialize_fp8_gemm_config(); initialize_fp4_gemm_config()
+    t0 = time.time()
+    mr_w, tok = ob.load_model(server_args, port_args, gpu_id, tp_rank)
+    mr = mr_w.torch_runner
+    log(f"model loaded in {time.time()-t0:.0f} s; max_total_num_tokens={mr.max_total_num_tokens}; "
+        f"attn_backend={type(mr.attn_backend).__name__}; gpu={gpu_state()}")
+    T = Timer(mr.model)
+    mode = VP.vp_mode
+    L = VP.vp_ctx
+    bss = [int(x) for x in VP.vp_bs.split(",")]
+    ns = [int(x) for x in VP.vp_n.split(",")]
+    bsmax = max(bss)
+    cmax = VP.vp_cmax
+    need = bsmax * (L + 8) + cmax + 200000
+    corpus = build_corpus(tok, need)
+    off = 0
+    t1 = time.time()
+    dec_all, off = build_ctx(mr, corpus, off, L, bsmax, VP.vp_group)
+    pctx = None
+    if cmax > 0:
+        pc, off = build_ctx(mr, corpus, off, cmax, 1, 1)
+        pctx = pc[0]
+    log(f"contexts built in {time.time()-t1:.1f} s: {bsmax} x {L} decode ctx, prefill ctx {cmax}")
+    try:
+        check_correctness(mr, T, dec_all[:min(16, bsmax)])
+    except Exception:
+        log("correctness check failed:\n" + traceback.format_exc())
+    reps = VP.vp_reps
+    if mode in ("smoke", "m1m2", "m1art"):
+        m2cfg = []
+        if VP.vp_m2:
+            for tok_ in VP.vp_m2.split(";"):
+                bs, c, n = [int(x) for x in tok_.split(",")]
+                m2cfg.append((bs, c, n))
+        off = m1m2(mr, T, corpus, dec_all, pctx, off, reps, bss, ns, m2cfg, L)
+    if mode in ("smoke", "m3"):
+        pcfg = []
+        for tok_ in VP.vp_p.split(";"):
+            c, n = [int(x) for x in tok_.split(",")]
+            pcfg.append((c, n))
+        off = m3(mr, T, corpus, dec_all, pctx, off, reps, bss, pcfg, L)
+    if mode == "dbg":
+        import warnings, traceback as tb
+        st = Step(mr, dec_all[:16], pctx, 0, 64, off, corpus)
+        mr.forward(st.fb); mr.forward(st.fb); torch.cuda.synchronize()
+        seen = []
+        def show(message, category, filename, lineno, file=None, line=None):
+            stack = "".join(tb.format_stack(limit=14)[:-2])
+            seen.append(stack)
+            log(f"SYNC #{len(seen)}: {message}\n{stack}")
+        warnings.showwarning = show
+        warnings.simplefilter("always")
+        torch.cuda.set_sync_debug_mode(1)
+        mr.forward(st.fb)
+        torch.cuda.set_sync_debug_mode(0)
+        log(f"dbg: {len(seen)} synchronizing torch ops in one mixed EXTEND forward")
+        st.free()
+    if mode == "moecfg":
+        off = moecfg(mr, T, corpus, dec_all, off, reps, bss, ns)
+    if mode in ("art", "m1art"):
+        off = art(mr, T, corpus, dec_all, off, reps, bss, ns)
+    if mode in ("m4", "smoke4"):
+        m4(mr, T, corpus, off, VP.vp_m4n)
+    log(f"done; total {time.time()-t0:.0f} s")
+
+
+def cli():
+    global VP, OUT, LOG
+    p = argparse.ArgumentParser()
+    ob.ServerArgs.add_cli_args(p)
+    ob.BenchArgs.add_cli_args(p)
+    p.add_argument("--vp-mode", default="smoke")
+    p.add_argument("--vp-out", required=True)
+    p.add_argument("--vp-reps", type=int, default=5)
+    p.add_argument("--vp-ctx", type=int, default=1536)
+    p.add_argument("--vp-bs", default="16,64,128")
+    p.add_argument("--vp-n", default="0,16,32,64,128,256,512,1024,2048")
+    p.add_argument("--vp-m2", default="")       # "bs,c,n;bs,c,n"
+    p.add_argument("--vp-p", default="0,512")   # m3 prefill configs "c,n;c,n"
+    p.add_argument("--vp-cmax", type=int, default=0)
+    p.add_argument("--vp-group", type=int, default=16)
+    p.add_argument("--vp-m4n", type=int, default=2048)
+    args = p.parse_args()
+    VP = args
+    OUT = args.vp_out
+    os.makedirs(OUT, exist_ok=True)
+    LOG = open(os.path.join(OUT, "pdm.log"), "a")
+    sa = ob.ServerArgs.from_cli_args(args)
+    ba = ob.BenchArgs.from_cli_args(args)
+    ob.latency_test = work
+    ob.main(sa, ba)
+
+
+if __name__ == "__main__":
+    cli()

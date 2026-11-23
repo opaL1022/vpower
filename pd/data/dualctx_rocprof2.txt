@@ -1,0 +1,6 @@
+model=/home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf B=8 L0=512 LP=2048 T=4.0 s  stream prio range least=1 greatest=-1
+=== variant: default priority
+decode alone / prefill alone       decode step ms p50/p90/p99= 22.64/ 22.72/  22.79 (n=177)  prefill ms mean/p50/max= 1327.1/ 1327.1/ 1329.4 (n=4)
+concurrent (2 threads, 2 ctx)      decode step ms p50/p90/p99= 65.16/ 68.69/  83.59 (n=58)  prefill ms mean/p50/max= 1621.0/ 1651.8/ 1723.0 (n=3)
+overlap gain G = Dalone/Dconc + Palone/Pconc = 1.166  (decode slowdown x2.88, prefill slowdown x1.22)
+lock-step 1 thread (P then 20 D)   decode step ms p50/p90/p99= 22.64/ 22.74/  22.81 (n=60)  prefill ms mean/p50/max= 1331.8/ 1331.0/ 1334.2 (n=3)

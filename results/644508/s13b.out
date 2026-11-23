@@ -1,0 +1,59 @@
+######## 644508
+-- Bsolo_gemm full
+   TENANT,B,gemm,132,12009,20.001,1.6613,1.7358,600.4292
+-- Bsolo_gemm 50%
+   TENANT,B,gemm,66,8036,20.000,2.4835,2.5466,401.7955
+-- Bsolo_triad full
+   TENANT,B,triad,132,49397,20.000,0.3969,0.4003,2469.8036
+-- Bsolo_triad 50%
+   TENANT,B,triad,66,50482,20.000,0.3882,0.3936,2524.0828
+== server none healthy=1 after ~66 s ()
+-- A_solo (B=none )  rejected_in_log=0
+   Median TTFT (ms):                        30.89     
+   P99 TTFT (ms):                           71.21     
+   Median ITL (ms):                         4.48      
+   P99 ITL (ms):                            18.62     
+-- none_gemm (B=gemm )  rejected_in_log=0
+   Median TTFT (ms):                        3257.83   
+   P99 TTFT (ms):                           22513.06  
+   Median ITL (ms):                         10.51     
+   P99 ITL (ms):                            137.25    
+   TENANT,B,gemm,132,34242,60.001,1.6905,2.4973,570.6901
+-- none_triad (B=triad )  rejected_in_log=0
+   Median TTFT (ms):                        163.45    
+   P99 TTFT (ms):                           2409.64   
+   Median ITL (ms):                         29.03     
+   P99 ITL (ms):                            270.91    
+   TENANT,B,triad,132,128382,60.000,0.4325,0.6767,2139.6959
+== server part healthy=1 after ~57 s (CUDA_MPS_ACTIVE_THREAD_PERCENTAGE=50)
+-- part_solo (B=none )  rejected_in_log=0
+   Median TTFT (ms):                        42.83     
+   P99 TTFT (ms):                           120.94    
+   Median ITL (ms):                         4.88      
+   P99 ITL (ms):                            31.38     
+-- part_gemm (B=gemm CUDA_MPS_ACTIVE_THREAD_PERCENTAGE=50)  rejected_in_log=0
+   Median TTFT (ms):                        63.91     
+   P99 TTFT (ms):                           175.50    
+   Median ITL (ms):                         7.85      
+   P99 ITL (ms):                            70.11     
+   TENANT,B,gemm,66,20849,60.001,3.0386,3.4472,347.4753
+-- part_triad (B=triad CUDA_MPS_ACTIVE_THREAD_PERCENTAGE=50)  rejected_in_log=0
+   Median TTFT (ms):                        82.97     
+   P99 TTFT (ms):                           237.59    
+   Median ITL (ms):                         16.65     
+   P99 ITL (ms):                            114.98    
+   TENANT,B,triad,66,127885,60.000,0.4713,0.7372,2131.4163
+== server prio healthy=1 after ~57 s ()
+-- prio_gemm (B=gemm CUDA_MPS_CLIENT_PRIORITY=1)  rejected_in_log=0
+   Median TTFT (ms):                        3205.56   
+   P99 TTFT (ms):                           22348.53  
+   Median ITL (ms):                         10.49     
+   P99 ITL (ms):                            141.96    
+   TENANT,B,gemm,132,34232,60.001,1.6920,2.5487,570.5199
+-- prio_triad (B=triad CUDA_MPS_CLIENT_PRIORITY=1)  rejected_in_log=0
+   Median TTFT (ms):                        168.45    
+   P99 TTFT (ms):                           2846.97   
+   Median ITL (ms):                         36.67     
+   P99 ITL (ms):                            287.27    
+   TENANT,B,triad,132,128482,60.000,0.4332,0.6771,2141.3529
+######## 644509

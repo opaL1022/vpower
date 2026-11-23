@@ -1,0 +1,70 @@
+final COMPLETED
+== node 25a-hgpn001 2026-10-30T14:55:06+08:00 port 32260
+-- Bsolo_gemm full
+   TENANT,B,gemm,132,11965,20.001,1.6490,1.7562,598.2236
+-- Bsolo_gemm 50%
+   TENANT,B,gemm,66,7689,20.002,2.5961,2.6186,384.4071
+-- Bsolo_triad full
+   TENANT,B,triad,132,49299,20.000,0.3973,0.4011,2464.9010
+-- Bsolo_triad 50%
+   TENANT,B,triad,66,49516,20.000,0.3950,0.4141,2475.7926
+== server none healthy=1 after ~57 s ()
+-- A_solo (B=none )
+   Output token throughput (tok/s):         1855.08   
+   Median TTFT (ms):                        30.03     
+   P99 TTFT (ms):                           65.71     
+   Median ITL (ms):                         4.58      
+   P99 ITL (ms):                            19.00     
+-- none_gemm (B=gemm )
+   Output token throughput (tok/s):         1822.81   
+   Median TTFT (ms):                        3341.49   
+   P99 TTFT (ms):                           23228.94  
+   Median ITL (ms):                         10.63     
+   P99 ITL (ms):                            226.13    
+   TENANT,B,gemm,132,33969,60.002,1.7177,2.5524,566.1342
+-- none_triad (B=triad )
+   Output token throughput (tok/s):         1854.27   
+   Median TTFT (ms):                        174.70    
+   P99 TTFT (ms):                           2829.59   
+   Median ITL (ms):                         43.13     
+   P99 ITL (ms):                            224.41    
+   TENANT,B,triad,132,129840,60.000,0.4231,0.6828,2163.9975
+== server part healthy=1 after ~57 s (CUDA_MPS_ACTIVE_THREAD_PERCENTAGE=50)
+-- part_solo (B=none )
+   Output token throughput (tok/s):         1849.35   
+   Median TTFT (ms):                        42.27     
+   P99 TTFT (ms):                           116.48    
+   Median ITL (ms):                         5.06      
+   P99 ITL (ms):                            31.94     
+-- part_gemm (B=gemm CUDA_MPS_ACTIVE_THREAD_PERCENTAGE=50)
+   Output token throughput (tok/s):         1849.04   
+   Median TTFT (ms):                        65.24     
+   P99 TTFT (ms):                           184.88    
+   Median ITL (ms):                         8.02      
+   P99 ITL (ms):                            75.25     
+   TENANT,B,gemm,66,20210,60.002,3.1000,3.5881,336.8210
+-- part_triad (B=triad CUDA_MPS_ACTIVE_THREAD_PERCENTAGE=50)
+   Output token throughput (tok/s):         1848.13   
+   Median TTFT (ms):                        82.11     
+   P99 TTFT (ms):                           238.61    
+   Median ITL (ms):                         16.21     
+   P99 ITL (ms):                            112.68    
+   TENANT,B,triad,66,126067,60.000,0.4781,0.7447,2101.1134
+== server prio healthy=1 after ~54 s ()
+-- prio_gemm (B=gemm CUDA_MPS_CLIENT_PRIORITY=1)
+   Output token throughput (tok/s):         1779.66   
+   Median TTFT (ms):                        4208.15   
+   P99 TTFT (ms):                           23235.48  
+   Median ITL (ms):                         10.51     
+   P99 ITL (ms):                            141.37    
+   TENANT,B,gemm,132,34025,60.000,1.7176,2.3752,567.0789
+-- prio_triad (B=triad CUDA_MPS_CLIENT_PRIORITY=1)
+   Output token throughput (tok/s):         1853.99   
+   Median TTFT (ms):                        162.31    
+   P99 TTFT (ms):                           2369.48   
+   Median ITL (ms):                         36.11     
+   P99 ITL (ms):                            236.09    
+   TENANT,B,triad,132,128956,60.000,0.4279,0.6831,2149.2620
+== done 2026-10-30T15:09:46+08:00
+
+[exited with code 0]

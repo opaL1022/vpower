@@ -1,0 +1,16 @@
+model=/home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf B=8 L0=512 LP=2048 T=6.0 s  stream prio range least=1 greatest=-1
+=== variant: default priority
+decode alone / prefill alone       decode step ms p50/p90/p99= 20.89/ 20.98/  21.07 (n=288)  prefill ms mean/p50/max= 1316.6/ 1316.8/ 1317.8 (n=5)
+concurrent (2 threads, 2 ctx)      decode step ms p50/p90/p99= 27.65/ 28.61/  38.58 (n=194)  prefill ms mean/p50/max= 2178.1/ 2227.9/ 2253.0 (n=3)
+overlap gain G = Dalone/Dconc + Palone/Pconc = 1.360  (decode slowdown x1.32, prefill slowdown x1.65)
+lock-step 1 thread (P then 20 D)   decode step ms p50/p90/p99= 20.69/ 20.79/  20.95 (n=80)  prefill ms mean/p50/max= 1316.4/ 1316.6/ 1317.4 (n=4)
+=== variant: decode HIGH / prefill LOW
+decode alone / prefill alone       decode step ms p50/p90/p99= 20.89/ 20.99/  21.09 (n=288)  prefill ms mean/p50/max= 1311.9/ 1311.6/ 1313.3 (n=5)
+concurrent (2 threads, 2 ctx)      decode step ms p50/p90/p99= 27.73/ 28.73/  38.21 (n=194)  prefill ms mean/p50/max= 2189.9/ 2244.8/ 2277.1 (n=3)
+overlap gain G = Dalone/Dconc + Palone/Pconc = 1.352  (decode slowdown x1.33, prefill slowdown x1.67)
+lock-step 1 thread (P then 20 D)   decode step ms p50/p90/p99= 20.71/ 20.83/  20.90 (n=80)  prefill ms mean/p50/max= 1313.1/ 1313.5/ 1314.3 (n=4)
+=== variant: decode HIGH / prefill normal
+decode alone / prefill alone       decode step ms p50/p90/p99= 20.89/ 21.00/  21.08 (n=288)  prefill ms mean/p50/max= 1310.1/ 1310.5/ 1311.7 (n=5)
+concurrent (2 threads, 2 ctx)      decode step ms p50/p90/p99= 27.77/ 29.21/  31.19 (n=204)  prefill ms mean/p50/max= 2233.1/ 2277.4/ 2523.2 (n=3)
+overlap gain G = Dalone/Dconc + Palone/Pconc = 1.339  (decode slowdown x1.33, prefill slowdown x1.70)
+lock-step 1 thread (P then 20 D)   decode step ms p50/p90/p99= 20.68/ 20.80/  20.92 (n=80)  prefill ms mean/p50/max= 1312.5/ 1312.8/ 1313.4 (n=4)

@@ -1,0 +1,30 @@
+model=/home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf B=8 L0=512 LP=2048 T=6.0 s  stream prio range least=1 greatest=-1
+=== variant: default priority
+decode alone / prefill alone       decode step ms p50/p90/p99= 20.55/ 20.64/  20.78 (n=292)  prefill ms mean/p50/max= 1312.4/ 1312.3/ 1313.2 (n=5)
+concurrent (2 threads, 2 ctx)      decode step ms p50/p90/p99= 27.82/ 31.68/  31.76 (n=212)  prefill ms mean/p50/max= 2259.2/ 2474.5/ 2484.5 (n=3)
+overlap gain G = Dalone/Dconc + Palone/Pconc = 1.319  (decode slowdown x1.35, prefill slowdown x1.72)
+lock-step 1 thread (P then 20 D)   decode step ms p50/p90/p99= 20.61/ 20.69/  20.87 (n=80)  prefill ms mean/p50/max= 1315.0/ 1315.0/ 1316.9 (n=4)
+=== variant: decode HIGH / prefill LOW
+decode alone / prefill alone       decode step ms p50/p90/p99= 20.82/ 20.91/  21.02 (n=289)  prefill ms mean/p50/max= 1316.1/ 1315.4/ 1319.7 (n=5)
+concurrent (2 threads, 2 ctx)      decode step ms p50/p90/p99= 27.78/ 31.68/  31.76 (n=213)  prefill ms mean/p50/max= 2269.7/ 2481.1/ 2496.9 (n=3)
+overlap gain G = Dalone/Dconc + Palone/Pconc = 1.329  (decode slowdown x1.33, prefill slowdown x1.72)
+lock-step 1 thread (P then 20 D)   decode step ms p50/p90/p99= 20.62/ 20.70/  20.87 (n=80)  prefill ms mean/p50/max= 1318.5/ 1317.8/ 1320.4 (n=4)
+=== variant: decode HIGH / prefill normal
+decode alone / prefill alone       decode step ms p50/p90/p99= 20.83/ 20.91/  21.02 (n=289)  prefill ms mean/p50/max= 1310.7/ 1310.2/ 1312.8 (n=5)
+concurrent (2 threads, 2 ctx)      decode step ms p50/p90/p99=211.01/340.94/ 343.66 (n=31)  prefill ms mean/p50/max= 1411.4/ 1440.8/ 1441.6 (n=5)
+overlap gain G = Dalone/Dconc + Palone/Pconc = 1.027  (decode slowdown x10.13, prefill slowdown x1.08)
+lock-step 1 thread (P then 20 D)   decode step ms p50/p90/p99= 20.63/ 20.79/  20.88 (n=80)  prefill ms mean/p50/max= 1313.8/ 1314.4/ 1315.3 (n=4)
+=== KV transfer ctxP -> ctxD, 2048 tokens
+rep 0 host      prefill 1314.4 ms | size 72.0 MiB (get_size 0.04 ms) get 7.17 ms set 0.13 ms (set returned 0) | next-token logits max|diff| nan argmax -1 vs -2 (decode rc 0)
+[New LWP 1383111]
+[New LWP 1383110]
+[Thread debugging using libthread_db enabled]
+Using host libthread_db library "/lib/x86_64-linux-gnu/libthread_db.so.1".
+0x00007b985bb108d3 in __GI___wait4 (pid=1383206, stat_loc=0x0, options=0, usage=0x0) at ../sysdeps/unix/sysv/linux/wait4.c:30
+#0  0x00007b985bb108d3 in __GI___wait4 (pid=1383206, stat_loc=0x0, options=0, usage=0x0) at ../sysdeps/unix/sysv/linux/wait4.c:30
+30	in ../sysdeps/unix/sysv/linux/wait4.c
+#1  0x00007b985dd4e663 in ggml_print_backtrace () from /home/<user>/llama.cpp/build-rocm/bin/libggml-base.so.0
+#2  0x00007b985dd4e80b in ggml_abort () from /home/<user>/llama.cpp/build-rocm/bin/libggml-base.so.0
+#3  0x00007b985dee2a6a in llama_context::state_seq_set_data(int, unsigned char const*, unsigned long, unsigned int) () from /home/<user>/llama.cpp/build-rocm/bin/libllama.so.0
+#4  0x00005e18e199041d in main ()
+[Inferior 1 (process 1383106) detached]

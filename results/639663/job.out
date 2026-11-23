@@ -1,0 +1,47 @@
+== node 25a-hgpn119 2026-10-30T01:23:43+08:00 port 31245
+NVIDIA H200, 0 MiB, 143771 MiB
+== graph confinement test
+SMIDS,G,distinct=132,min=0,max=131,list=0;1;2;3;4;5;6;7;8;9;10;11;12;13;14;15;16;17;18;19;20;21;22;2...
+TENANT,G,graphsmid,132,2392,1.000,0.4088,0.4108,2391.0228
+[vp_shim] vGPU: groups=1,8,2,9 -> 32 SMs, launches redirected into a green context
+CUDA error operation failed due to a previous error during capture at vp_tenant5.cu:221: cudaStreamEndCapture(st, &g)
+== arm native_graph
+   healthy=1 after ~63 s
+   Successful requests:                     200       
+   Output token throughput (tok/s):         4853.28   
+   Median E2E Latency (ms):                 3255.61   
+   Median TTFT (ms):                        1651.90   
+   Median ITL (ms):                         9.67      
+   P99 ITL (ms):                            66.80     
+== arm native_nograph
+   healthy=1 after ~45 s
+   Successful requests:                     200       
+   Output token throughput (tok/s):         3372.35   
+   Median E2E Latency (ms):                 4187.65   
+   Median TTFT (ms):                        1673.85   
+   Median ITL (ms):                         17.15     
+   P99 ITL (ms):                            60.68     
+== arm vgpu_graph
+   healthy=1 after ~57 s
+   Successful requests:                     200       
+   Output token throughput (tok/s):         3493.87   
+   Median E2E Latency (ms):                 4547.08   
+   Median TTFT (ms):                        2514.38   
+   Median ITL (ms):                         11.88     
+   P99 ITL (ms):                            65.72     
+   log: [vp_shim] vGPU: groups=0,1,2,3,4,5,6,7 -> 64 SMs, launches redirected into a green context
+   [vp_shim] tenant=S shm=/dev/shm/vp_S probe=100 ms
+   [vp_shim] tenant=S shm=/dev/shm/vp_S probe=100 ms
+== arm vgpu_nograph
+   healthy=1 after ~45 s
+   Successful requests:                     200       
+   Output token throughput (tok/s):         2694.16   
+   Median E2E Latency (ms):                 5413.46   
+   Median TTFT (ms):                        2527.75   
+   Median ITL (ms):                         18.78     
+   P99 ITL (ms):                            45.32     
+   log: [vp_shim] vGPU: groups=0,1,2,3,4,5,6,7 -> 64 SMs, launches redirected into a green context
+   [vp_shim] tenant=S shm=/dev/shm/vp_S probe=100 ms
+   [vp_shim] tenant=S shm=/dev/shm/vp_S probe=100 ms
+== done 2026-10-30T01:29:35+08:00
+639663           25a-hgpn119  COMPLETED   00:05:52 

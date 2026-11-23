@@ -1,0 +1,51 @@
+final COMPLETED
+== node 25a-hgpn040 2026-10-30T22:39:29+08:00 port 31969
+== idle clock event reasons: 0x0000000000000001
+== servers up 22:40:53
+-- aloneA6 (A@6 B@0, none)
+   A: #Output tokens:=1920  Output token=47.88  Median E2E=199.01  Median TTFT=93.35  P99 TTFT=340.06  
+   GPU 307 W, 1980 MHz, limited 0%
+-- aloneB3 (A@0 B@3, none)
+   B: #Output tokens:=960  Output token=22.24  Median E2E=120.16  Median TTFT=87.87  P99 TTFT=157.55  
+   GPU 218 W, 1980 MHz, limited 0%
+-- aloneB8 (A@0 B@8, none)
+   B: #Output tokens:=2560  Output token=58.98  Median E2E=265.78  Median TTFT=118.66  P99 TTFT=396.74  
+   GPU 348 W, 1980 MHz, limited 0%
+   SLO_A=121 ms (1.3 x A alone @6)  SLO_B=114 ms (1.3 x B alone @3)
+#### scenario 1: A self-overloaded (11/s), B light (3/s)
+-- aloneA11 (A@11 B@0, none)
+   A: #Output tokens:=3520  Output token=87.05  Median E2E=689.09  Median TTFT=208.48  P99 TTFT=779.49  
+   GPU 432 W, 1980 MHz, limited 0%
+-- s1_none (A@11 B@3, none)
+   A: #Output tokens:=3520  Output token=86.85  Median E2E=1293.10  Median TTFT=334.53  P99 TTFT=1300.89  
+   B: #Output tokens:=960  Output token=22.24  Median E2E=161.61  Median TTFT=111.06  P99 TTFT=214.28  
+   GPU 466 W, 1901 MHz, limited 45%
+-- s1_tgs2 (A@11 B@3, tgs2)
+   A: #Output tokens:=3520  Output token=86.20  Median E2E=1623.04  Median TTFT=438.35  P99 TTFT=1371.60  
+   B: #Output tokens:=960  Output token=22.24  Median E2E=462.20  Median TTFT=215.79  P99 TTFT=833.89  
+   GPU 471 W, 1932 MHz, limited 47%
+   mean vf A=946 B=664
+-- s1_shares (A@11 B@3, shares)
+   A: #Output tokens:=3520  Output token=70.88  Median E2E=12603.77  Median TTFT=7782.00  P99 TTFT=14306.95  
+   B: #Output tokens:=960  Output token=22.24  Median E2E=156.27  Median TTFT=105.22  P99 TTFT=256.16  
+   GPU 437 W, 1941 MHz, limited 41%
+   dyn_A=183  dyn_B=84  vf_A=670  vf_B=986
+#### scenario 2: symmetric (8/s each)
+   SLO_B=155 ms (1.3 x B alone @8)
+-- s2_none (A@8 B@8, none)
+   A: #Output tokens:=2560  Output token=58.59  Median E2E=849.50  Median TTFT=276.42  P99 TTFT=915.47  
+   B: #Output tokens:=2560  Output token=58.62  Median E2E=803.98  Median TTFT=272.68  P99 TTFT=916.70  
+   GPU 450 W, 1762 MHz, limited 66%
+-- s2_tgs2 (A@8 B@8, tgs2)
+   A: #Output tokens:=2560  Output token=58.60  Median E2E=866.37  Median TTFT=307.21  P99 TTFT=908.05  
+   B: #Output tokens:=2560  Output token=58.58  Median E2E=880.08  Median TTFT=296.76  P99 TTFT=900.05  
+   GPU 447 W, 1782 MHz, limited 65%
+   mean vf A=964 B=961
+-- s2_shares (A@8 B@8, shares)
+   A: #Output tokens:=2560  Output token=56.51  Median E2E=9609.28  Median TTFT=4233.08  P99 TTFT=10530.74  
+   B: #Output tokens:=2560  Output token=57.19  Median E2E=6139.64  Median TTFT=2991.01  P99 TTFT=9301.33  
+   GPU 469 W, 1928 MHz, limited 23%
+   dyn_A=184  dyn_B=181  vf_A=688  vf_B=706
+== done 2026-10-30T22:53:03+08:00
+
+[exited with code 0]

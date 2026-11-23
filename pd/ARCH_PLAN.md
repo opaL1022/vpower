@@ -1,0 +1,40 @@
+# 同卡 PD 架構嘗試計畫（2026-11-23）
+
+依據：逐字讀過 ConfluxServe（2610.37810）、MuxWise（2504.14489v3）、DuetServe（2511.04791v2）、Nexus（2507.06608v5）、ExpertPlex（2607.18002）、ClusterFusion（2508.18850）的設計與評估章節；部分附錄只讀到摘要（見各報告）。計分：`SCOREBOARD.md` v1。
+
+## 既有架構在兩個軸上的位置
+| | 線性層 | attention | decode 等不等 prefill |
+|---|---|---|---|
+| Sarathi（chunked） | 混在一起（權重讀一次） | 混在一起 | 等整塊 chunk |
+| DuetServe | 平常混；預測違反 TBT 才整個分開 | 同左 | 每輪 max(k·t_d, t_p) |
+| ConfluxServe | 混在一起 | 兩條 stream 並行，green context 切 SM | 每層 max(β·T_P, α·T_D)，層同步；需要多卡 SP，未評估單卡 |
+| MuxWise | 分開 | 分開 | prefill 逐層插入，只在合併時同步；權重各讀一次（「每個 prefill 只多讀一次，攤在數十個 decode 迭代」） |
+| Nexus | 分開 | 分開 | 未述；只建模 attention 頻寬競爭 |
+| ExpertPlex | MoE 專家在常駐 kernel 內以 cluster 為單位空間＋時間多工，tile 邊界搶佔 ≤25 µs | attention 在另外的 GPU | — ；不跨 phase 共用權重 tile |
+| ClusterFusion | 只做 decode 的 DSM 融合 | — | — |
+
+ConfluxServe 消融（8K／32K prefill，4×H100）：去掉 attention 並行 1.07／1.11×；再去掉分階段平行 1.13／1.16×；再去掉混批次 1.23／1.34× ⇒ 混批次（權重讀一次）單獨約 +9～16%。
+
+## 沒有人做的
+1. decode 完全不等 prefill attention，同時保留線性層混批次：prefill 跨層錯開（skew），每層只帶轉折點以下的 prefill token，prefill attention 非同步。
+2. 單卡的 ConfluxServe 型架構（它只評估多卡 SP）。
+3. 依負載在「decode 主導混合」與「完全分開（MuxWise／pd_prio 型）」之間切換。
+4. 跨 phase 共用權重 tile（DSM／TMA multicast）。
+
+## 要做的架構（依序）
+- **A0 baseline**：chunked prefill（chunk 512～8k 掃描，overlap 開）、pd_prio（我們的：分開＋decode 高優先權＋解耦迴圈，≈MuxWise 型）。
+- **A1 單卡 ConfluxServe 型**：線性層混批次＋prefill／decode attention 兩條 stream 並行（層同步）。當作最接近的既有做法的重現。
+- **A2 我們的：decode 主導錯層混合**：A1 再加 prefill 跨層錯開，decode 不等 prefill attention；prefill 需求超過空閒算力時，多出來的改走 pd_prio 路徑（A3 切換）。
+- **A4（排在 A2 之後，只在 H200）DSM 共用權重 tile**：使用者 11-23 決定要做。常駐 kernel，P／D 在不同 CTA、不同 SM，decode 讀的權重 tile 用 multicast／DSM 順便分給同 cluster 有同層工作的 prefill CTA，不等待（try-wait）。預期收益上限約 +9～16%（ConfluxServe 消融），M4 用來估實際空間。
+- **A5（只在 H200）TMA 嘗試**：(a) prefill GEMM 用 TMA multicast／cluster 降低 HBM 流量，減少對 decode 的頻寬干擾（用 M4 的 kernel 清單挑目標）；(b) A4 的 tile 載入路徑用 TMA。使用者 11-23 要求一定要試。
+
+## 動手前的量測閘門（H200 單卡 microbench）
+- M1 轉折點：decode 一步時間對「額外塞入的 prefill token 數」曲線（Qwen3-30B-A3B FP8；MoE 注意 expert 覆蓋率）。
+- M2 混批次一步裡 prefill attention 佔多少，對 prompt 長度／已算 context 的關係。
+- M3 層同步的等待量：Σ_layers [max(prefill attn, decode attn) − decode attn]，即 A2 相對 A1 理論上能省下的 decode 時間。
+- M4 prefill 各 kernel 的實際 HBM 讀寫量（ncu）。
+- 判準：M3 佔 decode 一步 <5% ⇒ A2 沒有空間，停在 A1；M1 的免費 token 數太少（prefill 吞吐低於負載需求）⇒ A2 只在 decode 重的負載有用。
+
+## 平台
+- 主平台 H200（SGLang 0.5.19，pdmux 已有逐層 prefill 的程式碼可改）。
+- mini：llama.cpp baseline 與 M1 的 AMD 對照；不在 mini 實作 A1／A2（llama.cpp 每個 ubatch 建整個模型的圖，改逐層組批工程量大）。

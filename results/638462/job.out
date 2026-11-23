@@ -1,0 +1,94 @@
+20:59:02 RUNNING
+20:59:32 RUNNING
+21:00:02 RUNNING
+21:00:32 RUNNING
+21:01:02 RUNNING
+21:01:32 RUNNING
+21:02:03 RUNNING
+21:02:33 RUNNING
+21:03:03 RUNNING
+21:03:33 RUNNING
+21:04:03 RUNNING
+21:04:33 RUNNING
+21:05:04 RUNNING
+21:05:34 RUNNING
+finished
+== node 25a-hgpn022  gpu 0  2026-10-29T20:58:56+08:00
+name, driver_version, power.limit [W], compute_mode, temperature.gpu
+NVIDIA H200, 580.65.06, 700.00 W, Default, 37
+== M0a split 64 / rest
+[info] device=NVIDIA H200 driver_api=13000 mode=split
+[split] total=132 requested=64 -> part0=64 part1=68 (minPartition=8 coschedAlign=8)
+[split] distinct SMs used: part0=64 part1=68 overlap=0 -> PASS
+[split] repartition (create+destroy 2 green ctx + streams): median 2.238 ms, p90 2.989 ms
+== M0a split 16 / rest
+[info] device=NVIDIA H200 driver_api=13000 mode=split
+[split] total=132 requested=16 -> part0=16 part1=116 (minPartition=8 coschedAlign=8)
+[split] distinct SMs used: part0=16 part1=116 overlap=0 -> PASS
+[split] repartition (create+destroy 2 green ctx + streams): median 2.232 ms, p90 3.040 ms
+== M0b no-MPS: two processes, disjoint partitions, 4 s kernel each
+[info] device=NVIDIA H200 driver_api=13000 mode=mpscheck
+[mpscheck] part=0 sms=64 kernel=4.00s wall=4.000s start=7457426.973 end=7457430.973
+[info] device=NVIDIA H200 driver_api=13000 mode=mpscheck
+[mpscheck] part=1 sms=68 kernel=4.00s wall=4.002s start=7457426.976 end=7457430.979
+== M0c MPS: same, under a private MPS daemon
+[info] device=NVIDIA H200 driver_api=13000 mode=mpscheck
+[mpscheck] part=0 sms=64 kernel=4.00s wall=4.000s start=7457433.778 end=7457437.778
+[info] device=NVIDIA H200 driver_api=13000 mode=mpscheck
+[mpscheck] part=1 sms=68 kernel=4.00s wall=4.000s start=7457433.778 end=7457437.778
+-- MPS control log tail
+[2026-10-29 20:59:08.461 Control 3595345] NEW UI
+[2026-10-29 20:59:08.461 Control 3595345] Cmd:quit
+[2026-10-29 20:59:08.461 Control 3595345] Try shutting down server 3595357, backoff is disabled
+[2026-10-29 20:59:08.511 Control 3595345] Server 3595357 exited with status 0
+[2026-10-29 20:59:08.512 Control 3595345] Exit with status 0
+== M1 matrix: victim part0=64 SMs, aggressor = rest; 2 rounds x 19 cells x (2 s warm + 8 s)
+[info] device=NVIDIA H200 driver_api=13000 mode=matrix
+[info] pci=0000:18:00.0 enforced_power_limit=700.0 W
+[split] total=132 requested=64 -> part0=64 part1=68 (minPartition=8 coschedAlign=8)
+CSV,round,victim,aggr,v_iters,v_med_ms,v_p10_ms,v_p90_ms,a_iters_per_s,W_mean,MHz_mean,capfrac,J_window
+CSV,0,ffma,triad,9971,0.7909,0.7888,0.7948,2498.44,571.9,1980,0.000,4587.7
+CSV,0,ffma,none,10048,0.7869,0.7868,0.7871,0.00,238.6,1980,0.000,1906.7
+CSV,0,ffma,ffma,10020,0.7887,0.7879,0.7900,635.58,357.6,1980,0.000,2865.9
+CSV,0,gemm,triad,12299,0.6412,0.5990,0.6711,2006.86,695.5,1858,1.000,5559.7
+CSV,0,ffma,sleep,10010,0.7897,0.7889,0.7909,497.60,236.0,1980,0.000,1894.5
+CSV,0,gemm,ffma,21060,0.3708,0.3662,0.3752,559.36,692.7,1916,1.000,5526.3
+CSV,0,gemm,none,21925,0.3567,0.3559,0.3574,0.00,641.7,1980,0.000,5130.6
+CSV,0,none,gemm,0,0.0000,0.0000,0.0000,397.64,691.8,1874,1.000,5538.2
+CSV,0,none,triad,0,0.0000,0.0000,0.0000,2508.93,464.4,1980,0.000,3726.8
+CSV,0,triad,triad,9961,0.7892,0.7710,0.8109,1347.91,484.7,1980,0.000,3876.8
+CSV,0,triad,sleep,20270,0.3852,0.3830,0.3890,496.99,466.1,1980,0.000,3724.9
+CSV,0,ffma,gemm,8126,0.9734,0.9579,0.9888,376.87,693.4,1769,1.000,5541.1
+CSV,0,gemm,sleep,21805,0.3580,0.3571,0.3588,497.73,638.3,1980,0.000,5111.5
+CSV,0,gemm,gemm,16134,0.4848,0.4821,0.4946,308.11,691.1,1450,1.000,5540.5
+CSV,0,none,sleep,0,0.0000,0.0000,0.0000,497.95,133.5,1980,0.000,1081.2
+CSV,0,triad,gemm,15035,0.5291,0.4914,0.5389,196.37,695.4,1843,1.000,5563.9
+CSV,0,none,ffma,0,0.0000,0.0000,0.0000,636.65,248.7,1980,0.000,1989.1
+CSV,0,triad,none,20318,0.3848,0.3827,0.3886,0.00,465.4,1980,0.000,3719.2
+CSV,0,triad,ffma,20259,0.3853,0.3831,0.3892,634.00,590.6,1980,0.000,4720.1
+CSV,1,none,gemm,0,0.0000,0.0000,0.0000,397.85,693.8,1873,1.000,5539.6
+CSV,1,gemm,sleep,21794,0.3582,0.3573,0.3590,497.74,639.5,1980,0.000,5115.5
+CSV,1,none,sleep,0,0.0000,0.0000,0.0000,497.95,132.0,1980,0.000,1055.6
+CSV,1,ffma,none,10050,0.7880,0.7878,0.7883,0.00,234.2,1980,0.000,1873.6
+CSV,1,gemm,triad,12301,0.6410,0.5988,0.6709,2007.86,695.4,1859,1.000,5558.7
+CSV,1,ffma,sleep,10032,0.7881,0.7875,0.7891,497.73,239.2,1980,0.000,1914.1
+CSV,1,gemm,none,21933,0.3566,0.3558,0.3574,0.00,637.3,1980,0.000,5110.2
+CSV,1,none,ffma,0,0.0000,0.0000,0.0000,636.24,248.5,1980,0.000,1987.3
+CSV,1,gemm,gemm,16070,0.4886,0.4823,0.4963,307.00,693.0,1435,1.000,5541.4
+CSV,1,ffma,gemm,8133,0.9735,0.9633,0.9829,376.84,692.0,1769,1.000,5541.9
+CSV,1,triad,triad,9954,0.7890,0.7708,0.8100,1350.81,484.8,1980,0.000,3878.2
+CSV,1,triad,ffma,20244,0.3855,0.3832,0.3894,633.97,590.4,1980,0.000,4720.5
+CSV,1,triad,none,20324,0.3847,0.3826,0.3886,0.00,466.3,1980,0.000,3726.8
+CSV,1,triad,sleep,20241,0.3855,0.3832,0.3894,496.87,463.9,1980,0.000,3713.9
+CSV,1,gemm,ffma,21027,0.3714,0.3663,0.3756,558.74,691.6,1915,1.000,5531.9
+CSV,1,ffma,triad,9954,0.7917,0.7895,0.7970,2497.17,580.7,1980,0.000,4619.3
+CSV,1,none,triad,0,0.0000,0.0000,0.0000,2504.99,464.8,1980,0.000,3722.0
+CSV,1,triad,gemm,15049,0.5293,0.4907,0.5391,195.87,695.2,1840,1.000,5565.0
+CSV,1,ffma,ffma,9998,0.7898,0.7886,0.7910,635.19,360.1,1980,0.000,2889.8
+[matrix] victim part sms=64 aggressor part sms=68
+== done 2026-10-29T21:05:31+08:00
+temperature.gpu, power.draw [W]
+46, 339.24 W
+638462        COMPLETED   00:06:39     billing=2,cpu=2,gres/gpu=1,mem=1900000M,node=1 
+
+[exited with code 0]

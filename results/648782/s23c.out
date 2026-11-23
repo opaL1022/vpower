@@ -1,0 +1,51 @@
+final COMPLETED
+== node 25a-hgpn016 2026-10-30T23:43:05+08:00 port 31849
+== idle clock event reasons: 0x0000000000000001
+== servers up 23:44:32
+-- aloneA6 (A@6 B@0, none)
+   A: Median E2E=199.56  Median TTFT=95.41  P99 TTFT=339.59  
+   GPU 306 W, 1980 MHz, limited 0%
+-- aloneB3 (A@0 B@3, none)
+   B: Median E2E=123.02  Median TTFT=90.61  P99 TTFT=159.73  
+   GPU 220 W, 1980 MHz, limited 0%
+-- aloneB8 (A@0 B@8, none)
+   B: Median E2E=270.67  Median TTFT=122.71  P99 TTFT=402.48  
+   GPU 349 W, 1980 MHz, limited 0%
+   SLO_A=124 ms (1.3 x A alone @6)  SLO_B=118 ms (1.3 x B alone @3)
+#### scenario 1: A self-overloaded (11/s), B light (3/s)
+-- aloneA11 (A@11 B@0, none)
+   A: Median E2E=697.16  Median TTFT=209.13  P99 TTFT=762.06  
+   GPU 429 W, 1980 MHz, limited 0%
+-- s1_none (A@11 B@3, none)
+   A: Median E2E=1332.13  Median TTFT=332.07  P99 TTFT=1302.78  
+   B: Median E2E=161.97  Median TTFT=114.80  P99 TTFT=237.88  
+   GPU 463 W, 1893 MHz, limited 43%
+-- s1_tgs2 (A@11 B@3, tgs2)
+   A: Median E2E=2465.01  Median TTFT=480.72  P99 TTFT=1469.93  
+   B: Median E2E=469.00  Median TTFT=235.12  P99 TTFT=844.12  
+   GPU 469 W, 1936 MHz, limited 43%
+   mean vf A=900 B=663
+-- s1_shares (A@11 B@3, shares)
+   A: Median E2E=1925.41  Median TTFT=408.27  P99 TTFT=1383.42  
+   B: Median E2E=166.26  Median TTFT=114.32  P99 TTFT=238.19  
+   GPU 463 W, 1910 MHz, limited 46%
+   dyn_A=246  dyn_B=83  vf_A=951  vf_B=1000
+#### scenario 2: symmetric (8/s each)
+   SLO_B=160 ms (1.3 x B alone @8)
+-- s2_none (A@8 B@8, none)
+   A: Median E2E=825.84  Median TTFT=281.85  P99 TTFT=913.28  
+   B: Median E2E=798.03  Median TTFT=272.68  P99 TTFT=917.96  
+   GPU 457 W, 1783 MHz, limited 66%
+-- s2_tgs2 (A@8 B@8, tgs2)
+   A: Median E2E=3688.30  Median TTFT=629.85  P99 TTFT=2365.73  
+   B: Median E2E=2921.87  Median TTFT=660.41  P99 TTFT=2075.89  
+   GPU 474 W, 1874 MHz, limited 45%
+   mean vf A=763 B=799
+-- s2_shares (A@8 B@8, shares)
+   A: Median E2E=832.55  Median TTFT=290.13  P99 TTFT=1000.32  
+   B: Median E2E=851.96  Median TTFT=279.26  P99 TTFT=980.34  
+   GPU 450 W, 1767 MHz, limited 66%
+   dyn_A=175  dyn_B=175  vf_A=994  vf_B=999
+== done 2026-10-30T23:56:40+08:00
+
+[exited with code 0]

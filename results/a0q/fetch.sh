@@ -6,7 +6,7 @@ for d in $(ssh nano4 'cd /work/$USER/vp; ls -d a0[ab][12]_*/ a0id_*/ a8*/ pq[def
   j=${d##*_}; case " $running " in *" $j "*) continue;; esac
   [ -e $D/$d/.done ] && continue
   mkdir -p $D/$d
-  scp -O -q "nano4:/work/<user>/vp/$d/*.json" "nano4:/work/<user>/vp/$d/*.jsonl" "nano4:/work/<user>/vp/$d/*.log" $D/$d/ 2>/dev/null
+  scp -O -q "nano4:/work/<user>/vp/$d/*.json" "nano4:/work/<user>/vp/$d/*.jsonl" "nano4:/work/<user>/vp/$d/*.log" $D/$d/ 2>/dev/null; scp -O -q "nano4:/work/<user>/vp/$d/*.csv" $D/$d/ 2>/dev/null
   scp -O -q "nano4:/work/<user>/vp/*_$j.out" $D/$d/ 2>/dev/null
   touch $D/$d/.done; echo "fetched $d"
 done

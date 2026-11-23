@@ -562,3 +562,112 @@ FFN（gate_up＋down，36 層）依總 token 數 M＝bs＋n 的時間（ms）：
 - n≥512 時預設本來就不 split，修補前後相同。
 
 **處置。** serving 臂 `mixfix2048` 的修補改成只在 batch 至少有 32 個 1-token 列時套用（`VP_FA3_MIN_DEC=32`），落在已驗證逐位元相同的區間；bs=16 的情況不套用。serving 層的逐 token 驗證見 `pd/A0.md`（a0id job）。
+
+## A1 前置（續）：分區感知的 launch 大小（job 847077 hgpn003；smoke 846967）
+
+coordinator 要求的兩件事：green context 內 FA3 prefill（persistent）與 DeepGEMM 實際 launch 的 grid；以及把 prefill 側 grid 限到分區大小的臂。
+
+- **限制方式。** FA3 用 `sm_margin = 132 − 分區 SM 數`，wrapper 注入到 `flash_attn_with_kvcache`（SGLang backend 本身不傳這個參數）。DeepGEMM 用 `deep_gemm.set_num_sms(分區 SM 數)`，即 SGLang TBO 在 prefill 用的同一個接口（`configure_deep_gemm_num_sms`）。
+- **prefill 側工作。** FA3 prefill attention，(c, n) ∈ {(0,512), (0,2048), (4096,2048)}；或 DeepGEMM FP8 GEMM（layer o_proj，n ∈ {512, 2048} token）。
+- **decode 側。** FA3 decode attention，bs 16／64／128。
+- **測量。** 48 層層同步，分段 queue-ahead，5 次中位數；760 筆全部有效。
+- **工具。** `src/pd/pdm.py --vp-mode gc2`、`src/pd/pdm_gc2.py`；全表見 `results/a0/pqg_847077/summary.md`。
+
+**(1) grid 是否仍以整卡 132 計（profiler 記錄，layer 0）。**
+- 是。預設時 FA3 prefill 與 DeepGEMM 在 100／84／68 SM 的分區裡都 launch `grid=132`。
+- 限制後分別變成 100／84／68。兩個接口都確實生效。
+
+**(2) prefill 側單跑（48 層，ms）：不限 → 限到分區。**
+
+| 工作 | 整卡 | prefill 100 SM | prefill 84 SM | prefill 68 SM |
+|--|--:|--|--|--|
+| FA3 prefill (0, 512) | 1.24 | 1.38 → 1.32（−4%） | 1.45 → 1.36（−6%） | 1.49 → 1.25（−16%） |
+| FA3 prefill (0, 2048) | 4.13 | 5.87 → 5.16（−12%） | 6.33 → 5.89（−7%） | 6.86 → 6.92（+1%） |
+| FA3 prefill (4096, 2048) | 13.77 | 19.37 → 19.10（−1%） | 22.24 → 22.28（0%） | 25.37 → 25.27（0%） |
+| DeepGEMM o_proj 512 | 0.94 | 1.39 → 0.99（−29%） | 1.40 → 1.15（−17%） | 1.40 → 1.08（−23%） |
+| DeepGEMM o_proj 2048 | 4.47 | 7.33 → **2.40（−67%）** | 7.20 → 6.51（−10%） | 7.11 → 7.19（+1%） |
+
+**(3) 並行（層同步）時 decode attention 與 span（ms）。** 以 bs=64 為例；D 是並行時的 decode attention，[ ] 內是 decode 在該分區單跑。
+
+| prefill 工作 | 整卡 span／D | gc32：span 不限→限／D 不限→限 [單跑] | gc48 | gc64 |
+|--|--|--|--|--|
+| FA3 (0, 2048) | 7.08／5.72 | 8.61→8.56／8.38→8.37 [7.62] | 6.98→6.74／6.46→6.49 [5.74] | 7.72→7.61／5.18→5.15 [4.49] |
+| FA3 (4096, 2048) | 16.51／9.53 | 20.05→19.79／8.56→8.55 [7.62] | 22.97→23.00／6.56→6.58 [5.74] | 26.33→26.18／5.18→5.10 [4.49] |
+| GEMM 2048 | 7.51／5.32 | 9.24→8.56／9.06→8.38 [7.62] | 8.12→7.29／6.78→6.68 [5.74] | 8.48→8.45／5.49→5.39 [4.49] |
+
+**觀察。**
+- **限制 grid 對 decode 幾乎沒影響。** 限與不限的並行 D 相差 ≤0.7 ms。decode 本來就被 green context 隔離，比它在該分區單跑只多 0.4～1.5 ms（共用頻寬與 L2）。
+- **span 的改善只來自 prefill 側自己變快**（最多 −0.85 ms，gc48、GEMM 2048）。所有 15×3 組裡，span 仍以整卡（不切 SM）最短或打平。
+- **限制 grid 對 prefill 的效果不單調。** FA3 −16%～+1%；DeepGEMM −67%～+1%。
+
+**推論。**
+- 限制 persistent grid 能消掉 green context 下的部分 wave 量化，但 prefill 在較少 SM 上本來就慢（例如 FA3 (4096,2048) 在 100 SM 上是 19.1 vs 整卡 13.8）。
+- 單卡層同步的 A1 仍沒有正收益；這個接口的價值在「prefill 必須讓出 SM」的設計（A2）裡讓 prefill 少損失一點。
+- 「DeepGEMM 2048 在 100 SM 上比整卡快」引出下一節。
+
+## DeepGEMM num_sms 掃描：整卡預設會挑到很差的設定（job 847203 hgpn002）
+
+- **方法。** 整卡，不用 green context。對 48 層的 qkv_proj（N=5120, K=2048）與 o_proj（N=2048, K=4096），在 M＝128～8192 token 下用 `deep_gemm.set_num_sms` 掃 132～66（5 次中位數）。
+- **工具。** `--vp-mode dgsms`；全表見 `results/a0/pqi_847203/summary.md`。
+
+| M | o_proj 132（預設） | o_proj 最佳 | qkv 132（預設） | qkv 最佳 |
+|--:|--:|--|--:|--|
+| 512 | 0.62 | 0.62（128） | 0.75 | 0.73（128） |
+| 1024 | 0.85 | 0.85（128） | 1.02 | 1.02（128） |
+| **2048** | **4.15** | **1.83（104，−56%）** | 2.25 | 2.06（112，−8%） |
+| 4096 | 3.10 | 3.09（128） | 3.55 | 3.54（128） |
+| 8192 | 5.91 | 5.89（128） | 6.97 | 6.95（128） |
+
+**觀察。**
+- o_proj 在 M=2048 時，預設設定比 M=4096 還慢（4.15 vs 3.10 ms）；設 num_sms=104 降到 1.83 ms。
+- num_sms ≤96 時大多數 M 都慢 2～4 倍，是另一個跳階。
+
+**推論與影響。**
+- 這是 DeepGEMM 依 M 與 num_sms 選 block 設定的人為因素，與 8B dense FFN 的 M 跳階（「續作 A」）同類。
+- A0 的負載 (a) 是 2048-token prompt；chunk≥2048 時 prefill 的 o_proj 正好落在 M≈2048。chunked 與 pd_prio 兩種臂都受影響（對稱）。
+- 若要讓 baseline 最強，應該兩臂一起套一個依 M 覆寫 num_sms 的修補，再跑一輪。這次沒做，列為待辦。
+
+## X1：HBM 頻寬對 SM 數，一般 load vs TMA（job 847237 hgpn002；smoke 847155）
+
+- **工具。** `src/pd/x1bw.cu`（sm_90a）。
+- **SM 限制。** green context 從 8-SM 組（`cuDevSmResourceSplitByCount`）組出 8～120 SM；132 是整卡。
+- **兩種 kernel。**
+  - (a) 一般 128-bit LDG（`__ldcs`）：掃 blocks/SM 1～8、threads 256～1024、每 thread 1～8 筆獨立 load。
+  - (b) TMA bulk：一個 thread 發 `cp.async.bulk` global→shared（mbarrier complete_tx），掃 chunk 8～32 KB、2～8 段 pipeline、blocks/SM 1～2；消費端每 thread 只讀一個 word。
+- **測量。** 每個 SM 數先用 512 MB 搜最佳設定，再用 4 GB 對最佳設定量 3 次（L2 50 MB，不影響）。
+- **分析。** `src/pd/x1_an.py`；全表見 `results/a0/x1_847237/summary.md`。
+
+| SM | LDG GB/s | TMA GB/s | LDG／TMA 佔峰值 |
+|--:|--:|--:|--:|
+| 8 | 1,244 | 1,280 | 27%／28% |
+| 16 | 2,464 | 2,538 | 54%／55% |
+| 24 | 3,592 | 3,750 | 78%／82% |
+| 32 | 3,387 | 3,389 | 74%／74% |
+| 48 | 4,503 | 4,555 | 98%／99% |
+| 64 | 4,511 | 4,570 | 98%／100% |
+| 96 | 4,252 | 4,303 | 93%／94% |
+| 120 | 4,404 | 4,443 | 96%／97% |
+| 132 | 4,538 | 4,585 | 99%／100% |
+
+- 峰值 4,585 GB/s。3 次重複範圍 <1%。
+- 達 80% 峰值所需最少 SM：LDG 48，TMA 24。達 90%：兩者都是 48。
+
+**同樣 SM 限制下的真實 decode kernel。** 30B、DECODE 路徑 eager、context 1536、48 層、5 次中位數（job 847238 hgpn002；smoke 847167）。
+
+| SM | bs=128 fused_moe | vs 整卡 | bs=128 FA3 decode | vs 整卡 | bs=64 fused_moe | bs=64 FA3 decode |
+|--:|--:|--:|--:|--:|--:|--:|
+| 32 | 16.30 | +92% | 14.57 | +154% | 13.55（+74%） | 7.76（+139%） |
+| 48 | 12.12 | +43% | 10.05 | +75% | 10.43（+34%） | 5.83（+80%） |
+| 64 | 10.43 | **+23%** | 8.18 | **+43%** | 9.16（+17%） | 4.55（+40%） |
+| 96 | 9.09 | +7% | 6.75 | +18% | 8.10（+4%） | 3.77（+16%） |
+| 132 | 8.50 | — | 5.74 | — | 7.81 | 3.24 |
+
+**觀察。**
+1. 純串流讀在 48 SM 就到峰值 98%～99%。TMA 在少 SM 時略高（24 SM 時 82% vs 78%），48 SM 以上兩者相同（差 ≤1.5%）。
+2. 曲線不單調：32 SM 低於 24 SM，96 SM 低於 64 SM，3 次重複一致。8-SM 組的編號與 GPC 的對應不均勻，與 M10 的「每 GPC 頻寬上限」一致（推論，沒有逐 GPC 拆）。
+3. 真實 decode kernel 在 64 SM 上仍慢 23%（MoE）／43%（FA3 decode），96 SM 時還有 +7%／+18%。這與 S11 的「decode 釘在 64 SM 慢 +29%」同量級；S11 是整步，MoE 與 attention 混合。
+
+**推論。**
+- decode 變慢不是因為 64 SM 拉不到 HBM 頻寬（串流讀 48 SM 就飽和），而是 kernel 本身在少 SM 上延遲與並行度不夠：FA3 decode 的 tile 數、fused_moe 的 block 數，以及每 SM 能同時掛的 outstanding load。
+- 所以「給 decode 一半 SM 就夠吃滿頻寬」對真實 kernel 不成立。
+- TMA 對純頻寬沒有額外上限；它的價值只在少 SM 時用較少 thread 撐住頻寬（24 SM 時 +4%）。

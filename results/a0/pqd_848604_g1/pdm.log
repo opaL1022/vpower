@@ -1,0 +1,15 @@
+async preload: K=8 decode 64 SMs, prefill 68 SMs, GCCAP=0, ISO=[], graph-pool borrow env=(default off)
+model loaded in 29 s; max_total_num_tokens=971593; attn_backend=FlashAttentionBackend; gpu={'sm': 1980, 'pw': 122.182, 'tc': 40, 'rs': 0}
+corpus: 427327 tokens from 1464919 bytes of md/rst/txt (need 401728)
+contexts built in 2.5 s: 128 x 1536 decode ctx, prefill ctx 4096
+correctness: extend-1 vs DECODE argmax agree 16/16  (sample [24650, 374, 16, 58] vs [24650, 374, 16, 58])
+async arm gc64: decode 64 SMs, prefill 68 SMs, prefill sm_margin 0, prefill graph False
+async sharing: 20 share_input_buffer registrations; aliased across decode/prefill: 0 -> []
+async sharing: graph pools decode=(0, 1) prefill=None same=False
+async ptr map: 23 tensors written to async_ptrmap.jsonl
+async warmup ok: decode bs=128 on sD
+async warmup ok: prefill (0, 2048) on sP (margin 0)
+async validation (time, ms; graph replay vs eager on the same stream): {"dec_bs128": {"graph_ms": 14.48367977142334, "eager_ms": 21.980026245117188, "eager_qa_ok": 3}, "pre_0_2048": {"graph_ms": 71.27215576171875, "eager_ms": 55.722206115722656, "eager_qa_ok": 3}}
+async validation argmax bs=128 (0, 2048): {"bs": 128, "c": 0, "n": 2048, "dec_steps": 60, "dec_steps_mismatch": 0, "dec_tokens_mismatch": 0, "prefills": 16, "prefill_mismatch": 0, "overlap_prefills_in_dec_window": 14}
+async: validation PASSED; no concurrent measurement (validate-only)
+done; total 43 s

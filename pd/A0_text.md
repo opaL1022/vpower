@@ -37,7 +37,9 @@
 **計分規則的解讀。**
 - SCOREBOARD 說「solo 一律取最強 baseline 組態的值」，但最強 baseline 本身要靠計分才選得出來。
 - 若各臂用自己的 solo 計分，overlap 關掉的臂 solo 較慢、門檻較寬，反而會被選中。
-- 所以做法是：先用所有 chunk 臂中 solo TPOT 最快（門檻最嚴）的那組門檻替 chunk 臂排名，第一名當最強 baseline，再用它的 rep-1 solo 計分全部臂。
+- 所以做法是：先用最嚴的門檻替候選臂排名，第一名當最強 baseline，再用它的 rep-1 solo 計分全部臂。
+  - 主比較與 8B：候選＝chunk*＋mixed*；最嚴門檻＝各候選 solo 的 TTFT_solo、TPOT_solo 分別取最小（見「主比較」的規則）。
+  - 30B 預設 MoE config 那張表：候選只有 chunk*（coordinator 決定納入 mixed-chunk 之前的規則，保留為紀錄）。
 - 副指標的排隊延遲中位數 <2 s，因 bench_serving 沒有逐請求排隊時間，用 median(TTFT − TTFT_solo) 近似。
 
 ## FA3 混批次 split-KV 修補（mixfix）
@@ -76,7 +78,7 @@
 
 {{A0_30B}}
 
-## 結果：Qwen3-8B-FP8（dense 對照；只比 chunked，同上）
+## 結果：Qwen3-8B-FP8（dense 對照；候選含 mixed2048）
 
 {{A0_8B}}
 
@@ -84,7 +86,7 @@
 
 ## 觀察（數字取自上表；goodput 單位 req/s，tight＝k 7.5、90% 達標）
 
-**30B，負載 (a)（in 2048／out 256）**
+**30B 預設 MoE config，負載 (a)（in 2048／out 256；只比 chunked 的舊規則，這裡的「最強 baseline」不是主比較的結論）**
 - **最強 baseline。** chunk8192（13.31／13.30），chunk4096（13.29／13.30）實質打平。chunk ≤2048 明顯較差，例如 chunk2048 是 11.45／11.52。
 - **overlap 關掉（`_noov`）一律較差。** 同 chunk 大小低 7%～31%，例如 chunk8192_noov 12.37／11.59。所以 overlap 開是 baseline 的必要條件。
 - **mixed2048／mixfix2048 比 chunk8192 高 1%～1.5%**（13.48／13.34、13.50／13.51），與兩輪差（≤0.14）同量級，記「無法區分到小幅領先」。
@@ -93,7 +95,7 @@
   - tight 99% 只有 7.50／7.26（chunk8192 是 13.03），問題在 TTFT 尾巴：13 req/s 時 TTFT p99 471～499 ms，chunk8192 是 161～166 ms。
   - 換來的是最低的 TPOT（16.4～17.5 ms）與 P99 TBT（30～35 ms）。副指標 P99 TBT ≤25·T_iter 的容量 ≥17（網格上限），chunk8192 只有 11。
 
-**30B，負載 (b)（in 512／out 512）**
+**30B 預設 MoE config，負載 (b)（in 512／out 512；同上）**
 - **最強 baseline。** chunk8192（15.46／15.45），chunk4096（15.45／15.37）、chunk2048、chunk1024 差 <0.6%。
 - **mixed2048／mixfix2048 高 11.6%（17.25／17.25）**，兩輪幾乎完全相同。TPOT p50 11.2 vs 12.9 ms，P99 TBT 22 vs 38～40 ms。decode 重的負載下，把 prefill 併進 decode 步明顯勝出。
 - **pd_prio 的 tight 90% goodput 低於網格下限（<6）。**
@@ -125,7 +127,8 @@
   - 原因見下面「pd_prio 的 TTFT 尾巴拆解」。
 - **tune 過的 MoE config 的效果**（都用 chunk8192 的門檻，tuned 對預設）：chunk8192 (a) 13.31→13.42（+1%）、(b) 15.46→15.75（+2%）；pd_prio (a) 13.12→13.86（+6%）。
 
-**8B dense（a8）**
+**8B dense（a8；候選含 mixed*，與主比較同規則，表是重新計分、沒有新 job）**
+- 依主比較的規則，8B 兩種負載的最強 baseline 都是 mixed2048：(a) 13.23，(b) 17.30。8B 只跑了 mixed2048 一種 chunk 大小。
 - (a)：最強 chunk 是 chunk2048≈chunk4096（12.20／12.43、12.20／12.11）；mixed2048 13.23（+8%）；pd_prio 12.58／12.56（+3%）。
 - (b)：chunk2048≈chunk4096（17.15／17.27）；mixed2048 17.29（+0.5%，在兩輪差內）；pd_prio 12.59／13.40（−24%），一樣是 TTFT 過不了 tight。
 - 8B pd_prio 第一次啟動失敗：pdmux 關掉 chunked prefill，DeepGEMM warmup 要 JIT 65,536 個 M，超過 600 s 健康等待。DeepGEMM 快取建好後，以 1,200 s 等待重跑成功。
@@ -192,7 +195,11 @@
   - 負載下額外變慢 ≤12 ms。
   - 排隊多約 45 ms（pd_prio 等待 67 ms，chunk 的 TTFT−TTFT_solo 約 22 ms）。
   - 排隊又是「單一 prefill 槽＋每個 batch 很慢」造成的。所以三項裡，根本原因是 prefill 本身慢，排隊是它的後果，餓到只佔小部分。
-- **(b) 為什麼過不了 tight。** tight 門檻是 7.5×20.2＝152 ms，pd_prio 光 solo 就用掉 60%～66%，再排一次隊就超過。
+- **(b) 為什麼過不了 tight。**
+  - tight 門檻是 7.5×20.2＝152 ms，pd_prio 光 solo 就用掉 60%～66%，再排一次隊就超過。
+  - (b) 還有第四個原因：decode 槽位上限。≥15 req/s 時 running 平均 115～125，`--max-running-requests 128` 有 55%～70% 的時間是滿的（a0tb1 的 decode log）。此時就算有 36～115 個請求在排隊，每個 prefill batch 也只能收 1～2 條。
+  - 由 Little's law，running ≈ rate × 512 × TPOT。pd_prio 的 TPOT 16～17 ms，比 chunk8192 的 12.5 ms 高，所以在較低的 rate 就撞到上限。chunk8192 要到 17 req/s 才撞到（39% 的時間）。【已證：running 數；推論：因果】
+  - (a) 的拆解不受影響：(a) 在 13～15 req/s 時 running 只有 41～78。
 - **8B（a8*）也一樣。** CPU 每次 32～37 ms，S−P0 在高負載時 +25～+44 ms（佔比高於 30B）。8B 的 prefill GPU 時間短，被 decode 擠的比例較大。(a) 的 solo TTFT 與 chunk 相同（47 對 48 ms），(b) 是 44 對 18 ms。
 - **這只是診斷，沒有開新的調參 sweep。** 可能的改法（讓 pd_prio 的 prefill 走 graph、允許多個 prefill 在路上、prefill 完成改事件驅動）都還沒有做。
 
@@ -201,7 +208,8 @@
 - 每個 rate 點 1,000 request，丟前後 10% 後各 800 筆；goodput 是 rate 網格上線性內插，網格間距 2～4 req/s。標「>=」或「<」的是落在網格外。
 - 兩輪重複多在不同節點（表中列出）。打包 job 讓同一比較的臂同節點，但第 1 輪是單卡 job，分散在多個節點。
 - 排隊延遲是用 TTFT − TTFT_solo 近似。
-- 8B 只跑 6 個臂；MoE tune 只做 30B（8B 是 dense）。8B 沒有補跑 mixed4096，所以 8B 的表仍是「只比 chunked」的規則。
+- 8B 只跑 6 個臂；MoE tune 只做 30B（8B 是 dense）。8B 的 mixed 只有 mixed2048，沒有 mixed4096，所以 8B 的「最強」只在 chunk1024～4096 與 mixed2048 之中選。
+- **(b) 的所有臂在高負載都撞到 `--max-running-requests 128`。** server log 的 decode batch：chunk8192 在 17 req/s 時 running 平均 117、39% 的時間 ≥126，20 req/s 時 124（83%）；mixed4096 在 20 req/s 時 120（63%）。撞到上限之後新請求只能排隊，TTFT 才開始暴增，TPOT 反而還在門檻內（chunk8192 20 req/s：TPOT p50 14.0 ms，門檻 26.5 ms；TTFT p50 1.4 s）。所以 (b) 的 goodput（含最強 baseline 的 17.43）是在這個旗標下的值。SCOREBOARD 沒有規定這個旗標；要不要掃（例如 256）待決定，沒有自行跑。
 - 主比較裡 mixed2048／mixfix2048（a0tm）與 mixed4096／mixfix4096 的兩輪都在同一個 job、同一節點，同時跑。它們的 Δ 反映的是同機重複，不是跨節點散布；跨節點散布請看 chunk 臂（≤0.2）。
 
 ## SU

@@ -23,7 +23,7 @@ for pre in ("a0", "a0t", "a0t_a0tm", "a8"):
         os.remove(p)
 text = open(os.path.join(root, "pd", "A0_text.md")).read()
 text = (text.replace("{{A0_MAIN}}", rep("a0t+a0tm", "chunk+mixed"))
-        .replace("{{A0_30B}}", rep("a0", "chunk")).replace("{{A0_8B}}", rep("a8", "chunk")))
+        .replace("{{A0_30B}}", rep("a0", "chunk")).replace("{{A0_8B}}", rep("a8", "chunk+mixed")))
 subprocess.run(["python3", os.path.join(root, "src", "pd", "a0_pdprio_ttft.py"), res],
                stdout=open(os.path.join(res, "A0_pdprio_ttft.md"), "w"), stderr=subprocess.STDOUT)
 open(os.path.join(root, "pd", "A0.md"), "w").write(text)

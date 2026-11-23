@@ -1180,7 +1180,7 @@ E2E／G it/s／平均 W：none 362、364、356／~354／~695；all（無人超�
 - DeepGEMM 在 o_proj M=2048 時，num_sms=132 選到 256×128／3 段／無 multicast，比 num_sms=104 那組慢 2.3 倍。
 - 打包多卡 job（`jobs/pack4.job.sh`）帶每卡健康檢查；hgpn012 gpu2 GEMM 慢 18%，已排除（`results/node_health.csv`）。
 
-## A0 主比較改含 mixed-chunk＋不同步並行恢復（2026-11-24 02:54～03:44；8 個 job，約 233 SU；詳見 `pd/A0.md` 主比較、`pd/MEASURE.md`「不同步並行（續）」）
+## A0 主比較改含 mixed-chunk＋不同步並行恢復（2026-11-24 02:54～04:00；9 個 job，約 235 SU；詳見 `pd/A0.md` 主比較、`pd/MEASURE.md`「不同步並行（續）」）
 - 依 coordinator 決定，最強 baseline 含 mixed-chunk，並套 tune 過的 MoE config。
   - (a) 是 mixed4096，17.20 req/s，比 chunk8192 的 13.42 高 28%；mixed2048 只有 13.68，因為 2048+ token 的 prompt 要切兩個 chunk。
   - (b) 是 mixed4096≈mixed2048≈mixed8192，17.43，比 chunk8192 的 15.75 高 11%。
@@ -1190,7 +1190,8 @@ E2E／G it/s／平均 W：none 362、364、356／~354／~695；all（無人超�
   - 單一 prefill 槽因此在 13 req/s 時已忙 87%，造成排隊。
   - 被 decode 優先權餓到的部分 ≤12 ms。
 - 不同步並行：
-  - IMA 的條件是「graph 在一般 stream capture、到 green-context stream 並行 replay」。改在分區 stream 上 capture 後消失。
-  - 共用的 graph pool 與 `num_token_non_padded` 已隔離。sanitizer 沒有定位到 kernel：主機端 cuGraphLaunch 出現 segfault，沒有任何 device 端錯誤。
+  - IMA 的元凶是 SGLang 讓 decode 與 prefill graph 共用同一個 CUDA graph memory pool：兩者在同一條 stream 上 capture 時，中間 tensor 會重疊。整卡不切 SM 也會崩潰（848604）。
+  - 改在各自的分區 stream 上 capture，或讓 prefill 用自己的 pool，就不會出錯。`num_token_non_padded` 也一併隔離。
+  - sanitizer 在跑到並行之前，自己在主機端的 cuGraphLaunch 崩潰了，沒有派上用場。
   - 分區 48｜84 SM 時，並行 decode 慢 28%～39%：MoE 與 attention 各約 +30%，干擾來自記憶體系統。prefill 慢 19%～26%。
   - 整卡臂 (1) 有 1 個 token 的 argmax 與單跑不同，依關卡沒有量，待決定。

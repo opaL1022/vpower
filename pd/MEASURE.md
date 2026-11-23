@@ -720,7 +720,7 @@ coordinator 要求的兩件事：green context 內 FA3 prefill（persistent）�
 
 ## 不同步並行：暫停（兩個不符預期的結果，2026-11-24 00:40）
 
-> [!superseded] 2026-11-24 03:40：已依 coordinator 決定走 (a)＋(b) 診斷，見文末「不同步並行（續）」。IMA 的觸發條件是「graph 在一般 stream capture、到 green-context stream 並行 replay」，改在分區 stream 上 capture 後消失；本節保留原紀錄。
+> [!superseded] 2026-11-24 03:40：已依 coordinator 決定走 (a)＋(b) 診斷，見文末「不同步並行（續）」。IMA 的原因是 decode 與 prefill graph 在同一條 capture stream 上 capture、又共用同一個 graph memory pool；改在各自的分區 stream 上 capture，或讓 prefill graph 用自己的 pool，就會消失。本節保留原紀錄。
 
 依 coordinator 的原則（PD 分離＝解耦、層同步只當參考），設計了 `pdm.py --vp-mode async`：
 - 單一 CPU thread 交錯送出 decode 與 prefill，兩條 stream 之間不放任何 event 柵欄，只用 `event.query()` 讓各自的佇列保持領先。
@@ -894,7 +894,7 @@ o_proj 形狀（M=2048、N=2048、K=4096），48 層，3 次中位數：
 - **input buffer。** 兩個 runner 共用一個：`num_token_non_padded`（1 個 int32）。decode 每次 replay 前寫入 bs，prefill 寫入 token 數。其餘名字因大小不同（decode 128、prefill 8192）沒有共用。
 - **graph pool borrow 沒有開。** `SGLANG_ENABLE_GRAPH_POOL_BORROW` 預設為 False。
 
-### IMA 的觸發條件：二分（job 848419 hgpn042、848427 hgpn042；K=8，decode 64 SM／prefill 68 SM；bs=128，prefill 2048）
+### IMA 的觸發條件：二分（job 848419 hgpn042、848427 hgpn042、848604 hgpn003；K=8，decode 64 SM／prefill 68 SM；bs=128，prefill 2048）
 
 | GPU | harness | graph capture 在哪 | ISO | 結果 |
 |--|--|--|--|--|
@@ -906,15 +906,27 @@ o_proj 形狀（M=2048、N=2048、K=4096），48 層，3 次中位數：
 | 848419 g1 | 新版，prefill eager（`--disable-prefill-cuda-graph`） | 分區 stream（只有 decode graph） | 無 | 通過 |
 | 848419 g2 | 新版 | 分區 stream | pool | 通過 |
 | 848419 g3 | 新版 | 分區 stream | pool＋inbuf | 通過 |
+| 848604 g0 | 新版 | 一般 capture stream | **pool** | **通過**：argmax 全部相同（graph 仍是整卡速度 14.5 ms，陷阱還在） |
+| 848604 g1 | 新版，prefill eager（沒有 prefill graph） | 一般 capture stream（只有 decode graph） | 無 | **通過** |
+| 848604 g2 | 新版，**K=0（沒有 green context）** | 一般 capture stream | 無 | **崩潰**：`cudaErrorInvalidAddressSpace`（並行驗證時） |
 
 **觀察。【已證】**
-- 只要 graph 是在一般 capture stream 上 capture、再到 green-context stream 上與另一條 stream 並行 replay，就會出現 IMA。三種 warmup／harness 都一樣。
-- 改成在分區 stream 上 capture 之後，四種組合（含完全不隔離、共用 pool 與 `num_token_non_padded`）都沒有 IMA。並行時每一步的 argmax 都與單跑相同（60 步 × 128 列，20 個 prefill 與 decode 重疊）。
+- 會出錯的組合，條件都是：decode graph 與 prefill breakable graph **在同一條 capture stream 上 capture、又共用同一個 graph memory pool**，之後在兩條 stream 上並行 replay。
+  - 有沒有 green context 都會出錯：848604 g2 沒有 green context，整卡兩條一般 stream，一樣崩潰。
+  - 只要拿掉其中一個條件就不出錯：
+    - prefill graph 改用自己的 pool（848604 g0）。
+    - 沒有 prefill graph（848419 g1、848604 g1）。
+    - 兩個 graph 在不同的 stream 上 capture（848419 g0～g3、848427 g3）。
+  - 跨 context 的 replay 本身不會出錯。848604 g0 的 graph 照樣跑在整卡速度（陷阱還在），但 argmax 全部相同。
+- 改在分區 stream 上 capture 之後，四種組合（含完全不隔離）都沒有 IMA。並行時每一步的 argmax 都與單跑相同（60 步 × 128 列，20 個 prefill 與 decode 重疊）。
 - 848427 g1 的時間也再次證實 graph 陷阱：graph 在「64 SM」分區上 decode 只要 14.7 ms（＝整卡），eager 22.3 ms；prefill 35.9 ms 對 55.9 ms。
 
-**推論。**
-- IMA 與 graph 陷阱是同一件事：graph 在一般 stream capture、replay 到 green context 時，kernel 實際跑在哪個 context／SM 上不受分區管，與另一條 stream 並行時才出錯。確切是哪個 kernel、哪個位址，見下面的 sanitizer 一節。
-- 共用的 pool 與 `num_token_non_padded` 在這次 60 步的驗證裡沒有造成錯誤，但讀碼看，兩個 graph 並行時它們確實是同一塊記憶體。所以之後的量測一律開 `pool,inbuf`，保險起見。
+**結論（回答 coordinator 的 (b)）。**
+- **出問題的共用 buffer 是 SGLang 給 decode full graph 與 prefill breakable graph 的同一個 CUDA graph memory pool。**【已證：組合對照；推論：機制】
+- 推論的機制：兩個 graph 在同一條 stream 上依序 capture 時，PyTorch 的 caching allocator 會把前一個 graph 用完的區塊，再分給後一個 graph 的中間 tensor。依序 replay 時沒問題；並行 replay 時，兩個 graph 寫的是同一塊記憶體，index 類的中間結果（例如 topk id）被改掉，就變成非法位址。
+- 在不同 stream 上 capture 時，allocator 的空閒區塊是依 stream 分開的，所以就算共用 pool 也不會重疊。這點與 848419 g0（共用 pool，但在 sD／sP 上 capture）通過一致。
+- `num_token_non_padded`（共用的 1 個 int32）在這些組合裡沒有顯示出影響，但讀碼看並行時確實會互相覆寫，所以仍然隔離。
+- 之後的量測一律同時開 GCCAP（讓 graph 遵守分區）與 `pool,inbuf`（隔離共用 buffer）。
 
 ### compute-sanitizer（memcheck）：沒有定位到 kernel【已證：結果；推論：原因】（job 848437 hgpn001）
 
@@ -925,9 +937,8 @@ o_proj 形狀（M=2048、N=2048、K=4096），48 層，3 次中位數：
   - memcheck 沒有報出任何 device 端的非法存取（`Invalid __global__` 為 0）。33,769 個 error 全是 API 回傳值，大多是 `cuGetProcAddress_v2` 的 INVALID_VALUE。
   - 紀錄：`results/a0/pqs_848437_g0/`。
 - **推論。**
-  - 沒有證據指向某個共用 buffer 被寫壞。比較可能的是「在一個 context capture 的 graph，被 launch 到另一個（green）context 的 stream 上」本身就不受支援。正常執行時表現為 IMA，在 sanitizer 底下表現為 launch 時就 segfault。
-  - 這與二分結果一致：只要改在分區 stream 上 capture，就沒有 IMA。
-  - 要確證需要 CUDA 文件或 driver 層的證據，這裡沒有做。
+  - sanitizer 這次沒有派上用場：在跑到並行之前，它自己在主機端的 `cuGraphLaunch` 崩潰了。可能與 graph 跨 context launch 在 sanitizer 底下不受支援有關，這點沒有查證。
+  - 共用 buffer 的定位改由上一節的組合對照完成（848604）。
 
 
 ### (1)–(4) 臂（job 848436 hgpn002，每卡一臂；GCCAP＋ISO pool,inbuf；兩臂都用 tune 過的 MoE config）
@@ -993,11 +1004,16 @@ bs=64 與 prefill 512 的拆帳同樣是 MoE 與 attention 各 +25%～+40%（全
 
 **推論。**
 - 切 SM 只隔離了算力，沒有隔離頻寬。decode 的 MoE 與 attention 都是讀權重／KV 為主的記憶體綁 kernel，prefill 一起跑時把 L2／HBM 吃掉一部分，所以兩者都慢。這與「切開 SM 不等於隔離」的主軸一致。
-- 以 bs=128、prefill 2048 為例：若改成時間切分（先 decode 一步，再 prefill），每 30.86 ms 的 prefill 加 14.57 ms 的 decode。這只是算術對照，不是量測，也沒有算進 TPOT 的限制。
+- **與時間切分相比大約打平。** 把並行時的兩邊速度各自除以整卡單跑的速度（decode：整卡每步時間 ÷ 並行每步時間；prefill：並行吞吐 ÷ 整卡吞吐）再相加。這個和 >1 才表示比「整卡輪流跑」划算：
+  - (2)：bs128／2048 是 0.47＋0.54＝1.01，bs128／512 是 1.10，bs64／2048 是 1.07，bs64／512 是 1.13。
+  - (3)：1.00～1.12。
+  - (4)：0.88～1.05，因為 prefill 的 config 有瑕疵。
+  - 也就是說，48｜84 切分最多比時間切分多出 0%～13% 的總工作量，而且 decode 每步變成整卡的約 2 倍。這是用單跑數字換算的，沒有量時間切分本身，也沒有算 TPOT 的限制。
+  - 並行時 decode 的佇列從未乾掉：步與步之間的間隔 p99 ≤0.007 ms，所以 p50 沒有漏掉空等的時間。
 - (4) 證明「在路上的資料多一點」對並行時的 decode 有幫助（MoE −5%），但量不大。要對 prefill 公平，下一步要用只換 decode M 的合併 config 重跑 (4)。
 
 **待決定（停在這裡）。**
 - (1) 的 argmax 不一致要不要追：加「單跑對單跑」的決定性對照，並記下不一致那一步的 logit 差。約 1 SU。
 - (4) 要不要用只換 decode M 的合併 config 重跑。約 1 SU。
 
-**SU。** 848419 2.5、848427 2.2、848436 4.0、848437 2.6，合計約 11 SU（sacct billing × elapsed × 5）。
+**SU。** 848419 2.5、848427 2.2、848436 4.0、848437 2.6、848604 1.4，合計約 13 SU（sacct billing × elapsed × 5）。

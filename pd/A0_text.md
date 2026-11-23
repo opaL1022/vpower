@@ -116,6 +116,56 @@
 - **本機 tune 的 MoE config 應該兩臂都套**（+1%～6%），之後的比較建議都以 a0t 這組為基準。
 - 還沒處理、兩臂對稱的人為因素：DeepGEMM 在 M≈2048 的 o_proj 選錯設定（MEASURE「DeepGEMM num_sms 掃描」）。(a) 的 2048-token prefill 正好落在這個點，修正後 (a) 的所有臂都可能再快。
 
+## pd_prio 的 TTFT 尾巴拆解（只用現有 log，沒有新 job）
+
+**問題。** pd_prio 在 A0 輸給 chunked，輸在 TTFT 尾巴。要分開三種可能：排隊、prefill 被 decode 的優先權餓到、prefill 本身就慢。
+
+**方法。** `src/pd/a0_pdprio_ttft.py`，全表在 `results/a0/A0_pdprio_ttft.md`。
+- pd_prio（pyhook7 的解耦 pdmux）同一時間**最多只有一個 prefill batch 在跑**，前一個合併回 running batch 之後，才組下一個。
+- SGLang 每組一個 prefill batch 就記一行 log，其中 `input throughput` 是 `#new-token ÷ 距上一個 prefill batch 的時間`（`metrics_reporter.report_prefill_stats`）。所以兩次 prefill 啟動的間隔可以算到亞毫秒。
+- 前一個 batch 組成時佇列裡還有人（`#queue-req`>0），下一個 batch 就會在它一結束時立刻組成。這時的間隔＝前一個 batch 在負載下的服務時間 S。只取「前一個 batch 只有 1 條序列」的情況，不做每序列平均。
+- P0＝pd_prio 自己的 TTFT_solo，也就是沒有 decode 時的 prefill，含幾 ms 的 HTTP。chunk solo＝同 TAG 的 chunk8192 TTFT_solo。
+- 每次 prefill `run_batch` 的 CPU 時間取自 pyhook7 的 `ctl.csv`。
+- log 依 >3 s 的空檔切段：SGLang 啟動 warmup、bench warmup、solo，接著依序是各 rate 點。每段只取中間 80%。
+
+**30B，tuned MoE（a0ta*／a0tb*，兩輪；預設 config 的 a0a*／a0b* 結論相同）**
+
+| 負載 | rate | P0 pd_prio／chunk solo（ms） | S（1 條序列，ms） | 忙碌率 ρ | TTFT 平均／p99（ms） | 等待＝TTFT−S（ms） |
+|--|--:|--|--|--:|--|--:|
+| (a) 2048/256 | 13 | 97／42 | 110／109 | 0.87 | 178／359、176／349 | 68／67 |
+| (a) | 15 | 同上 | 117／115 | 0.97／0.96 | 236／564、231／543 | 119／117 |
+| (b) 512/512 | 13 | 101／21、91／20 | 116／93 | 0.89／0.80 | 242／952、142／201 | 126／49 |
+| (b) | 15 | 同上 | 129／99 | 0.95／0.89 | 1323／3630、413／1499 | 1194／314 |
+
+- prefill `run_batch` 的 CPU 時間每次 82～85 ms（a0tb1 是 104 ms），從 rate 6 到 20 都不變，(a) 的 2048 token 與 (b) 的 512 token 也一樣。server log 的 prefill 行都是 `cuda graph: False`。
+
+**觀察。【已證】**
+1. **prefill 本身就慢。**
+   - pd_prio 的 solo TTFT：(a) 97 ms、(b) 91～101 ms。chunk8192 是 42 ms、20 ms，pd_prio 高 2.3 倍（a）與 4.5～5 倍（b）。
+   - 這個時間幾乎不隨輸入長度變（512 對 2048 token 都約 90～100 ms），而每次 prefill 呼叫的 CPU 送出時間就有 82～85 ms。
+2. **只有一個 prefill 槽、每個 batch 要 90～140 ms，所以排隊。**
+   - (a) 13 req/s 時，prefill 槽有 87% 的時間在忙。等待 67～68 ms，佔 TTFT 平均的 38%。
+   - 到 15 req/s 時 ρ 0.96～0.97，等待 117～119 ms。
+   - (b) 的序列較短，但每次呼叫的成本一樣，所以 15 req/s 時 ρ 0.89～0.95，佇列失控（等待 0.3～1.2 s）。
+3. **跟 decode 一起跑時，S 比 P0 多出來的部分隨負載增加。**
+   - (a)：rate 6 時 −7 ms，13 時 +12 ms，17 時 +25 ms。(b)：+2～+15 ms（13 req/s）。
+   - 這個增量的量級與 decode 一步的時間（TPOT 16～27 ms）相當。
+
+**推論。**
+- **prefill 慢在 CPU 送出。【推論，強】** pdmux 會關掉 chunked prefill 與 prefill CUDA graph（log：`Disable prefill CUDA graph`），所以 prefill 走 eager。48 層 MoE 的 kernel 一個一個從 Python 送出，每次約 80 ms，與 token 數無關。chunk 臂用 breakable prefill graph，GPU 上 2048 token 只要約 40 ms。沒有用 nsys 直接看 GPU 是否在等 CPU。
+- **「被 decode 餓到」不是主因。【推論】**
+  - pyhook7 的排程 thread 只在每個 decode 步結束後才檢查 prefill 是否完成，所以 S 最多會多算一個 decode 步的合併延遲。
+  - 第 3 點那 +10～+25 ms 與一個 decode 步同量級。GPU 端真正被 decode 高優先權擠掉的時間 ≤ S−P0，在 (a) 13 req/s 時 ≤12 ms，佔 TTFT 平均不到 7%。
+  - 只用 log 分不開「合併輪詢延遲」與「GPU 被擠」這兩者。
+- **TTFT 尾巴怎麼來的。** 以 (a) 13 req/s 的平均為例，pd_prio 比 chunk8192 多約 110 ms（178 對約 64）：
+  - prefill 本身較慢約 55 ms（P0 差）。
+  - 負載下額外變慢 ≤12 ms。
+  - 排隊多約 45 ms（pd_prio 等待 67 ms，chunk 的 TTFT−TTFT_solo 約 22 ms）。
+  - 排隊又是「單一 prefill 槽＋每個 batch 很慢」造成的。所以三項裡，根本原因是 prefill 本身慢，排隊是它的後果，餓到只佔小部分。
+- **(b) 為什麼過不了 tight。** tight 門檻是 7.5×20.2＝152 ms，pd_prio 光 solo 就用掉 60%～66%，再排一次隊就超過。
+- **8B（a8*）也一樣。** CPU 每次 32～37 ms，S−P0 在高負載時 +25～+44 ms（佔比高於 30B）。8B 的 prefill GPU 時間短，被 decode 擠的比例較大。(a) 的 solo TTFT 與 chunk 相同（47 對 48 ms），(b) 是 44 對 18 ms。
+- **這只是診斷，沒有開新的調參 sweep。** 可能的改法（讓 pd_prio 的 prefill 走 graph、允許多個 prefill 在路上、prefill 完成改事件驅動）都還沒有做。
+
 ## 限制
 
 - 每個 rate 點 1,000 request，丟前後 10% 後各 800 筆；goodput 是 rate 網格上線性內插，網格間距 2～4 req/s。標「>=」或「<」的是落在網格外。

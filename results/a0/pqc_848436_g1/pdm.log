@@ -1,0 +1,27 @@
+async preload: K=6 decode 48 SMs, prefill 84 SMs, GCCAP=1, ISO=['inbuf', 'pool'], graph-pool borrow env=(default off)
+model loaded in 99 s; max_total_num_tokens=971593; attn_backend=FlashAttentionBackend; gpu={'sm': 1980, 'pw': 131.846, 'tc': 40, 'rs': 0}
+corpus: 469172 tokens from 1757983 bytes of md/rst/txt (need 401728)
+contexts built in 2.3 s: 128 x 1536 decode ctx, prefill ctx 4096
+correctness: extend-1 vs DECODE argmax agree 16/16  (sample [2550, 256, 421, 12] vs [2550, 256, 421, 12])
+async arm gc48_iso-inbuf+pool: decode 48 SMs, prefill 84 SMs, prefill sm_margin 0, prefill graph True
+async sharing: 24 share_input_buffer registrations; aliased across decode/prefill: 0 -> []
+async sharing: graph pools decode=(0, 2) prefill=(0, 1) same=False
+async ptr map: 28 tensors written to async_ptrmap.jsonl
+async warmup ok: decode bs=64 on sD
+async warmup ok: decode bs=128 on sD
+async warmup ok: prefill (0, 512) on sP (margin 0)
+async warmup ok: prefill (0, 2048) on sP (margin 0)
+async validation (time, ms; graph replay vs eager on the same stream): {"dec_bs64": {"graph_ms": 16.732288360595703, "eager_ms": 19.29681396484375, "eager_qa_ok": 3}, "dec_bs128": {"graph_ms": 22.706079483032227, "eager_ms": 25.26116180419922, "eager_qa_ok": 3}, "pre_0_512": {"graph_ms": 15.361663818359375, "eager_ms": 17.947513580322266, "eager_qa_ok": 3}, "pre_0_2048": {"graph_ms": 42.522613525390625, "eager_ms": 45.449012756347656, "eager_qa_ok": 3}}
+async validation argmax bs=64 (0, 512): {"bs": 64, "c": 0, "n": 512, "dec_steps": 60, "dec_steps_mismatch": 0, "dec_tokens_mismatch": 0, "prefills": 71, "prefill_mismatch": 0, "overlap_prefills_in_dec_window": 69}
+async validation argmax bs=64 (0, 2048): {"bs": 64, "c": 0, "n": 2048, "dec_steps": 60, "dec_steps_mismatch": 0, "dec_tokens_mismatch": 0, "prefills": 26, "prefill_mismatch": 0, "overlap_prefills_in_dec_window": 24}
+async validation argmax bs=128 (0, 512): {"bs": 128, "c": 0, "n": 512, "dec_steps": 60, "dec_steps_mismatch": 0, "dec_tokens_mismatch": 0, "prefills": 98, "prefill_mismatch": 0, "overlap_prefills_in_dec_window": 96}
+async validation argmax bs=128 (0, 2048): {"bs": 128, "c": 0, "n": 2048, "dec_steps": 60, "dec_steps_mismatch": 0, "dec_tokens_mismatch": 0, "prefills": 34, "prefill_mismatch": 0, "overlap_prefills_in_dec_window": 32}
+async gc48_iso-inbuf+pool bs=64 (0, 512) breakdown (ms/step): {"dec_alone_part": {"moe": 8.95203725000005, "attn": 5.7330134499999765, "other": 2.287634850000007, "n_steps": 20}, "concurrent": {"moe": 12.299589399999983, "attn": 7.8581741499999795, "other": 2.7615407999999997, "n_steps": 20}}
+async gc48_iso-inbuf+pool bs=64 c=0 n=512: decode p50/p99 23.02/25.45 ms (alone part 16.73); prefill 25273 tok/s (alone part 32859)
+async gc48_iso-inbuf+pool bs=64 (0, 2048) breakdown (ms/step): {"dec_alone_part": {"moe": 8.951990900000059, "attn": 5.730295149999967, "other": 2.2866825999999993, "n_steps": 20}, "concurrent": {"moe": 11.901294699999882, "attn": 7.198386349999999, "other": 2.7389942499999944, "n_steps": 20}}
+async gc48_iso-inbuf+pool bs=64 c=0 n=2048: decode p50/p99 22.14/23.38 ms (alone part 16.80); prefill 36694 tok/s (alone part 47873)
+async gc48_iso-inbuf+pool bs=128 (0, 512) breakdown (ms/step): {"dec_alone_part": {"moe": 10.182281549999939, "attn": 10.019800200000052, "other": 2.8253812500000532, "n_steps": 20}, "concurrent": {"moe": 14.104826899999948, "attn": 13.86223964999998, "other": 3.425437299999976, "n_steps": 20}}
+async gc48_iso-inbuf+pool bs=128 c=0 n=512: decode p50/p99 31.57/34.27 ms (alone part 22.71); prefill 25499 tok/s (alone part 32876)
+async gc48_iso-inbuf+pool bs=128 (0, 2048) breakdown (ms/step): {"dec_alone_part": {"moe": 10.165435399999962, "attn": 9.997071650000054, "other": 2.819483200000061, "n_steps": 20}, "concurrent": {"moe": 13.49047739999994, "attn": 12.94312604999998, "other": 3.3793780499999944, "n_steps": 20}}
+async gc48_iso-inbuf+pool bs=128 c=0 n=2048: decode p50/p99 30.75/31.98 ms (alone part 22.71); prefill 35619 tok/s (alone part 47880)
+done; total 151 s

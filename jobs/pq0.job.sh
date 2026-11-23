@@ -37,7 +37,7 @@ if [ "${DO_NCU_PERM:-1}" = 1 ]; then
 fi
 if [ "${DO_PDM:-1}" = 1 ]; then
   echo "== pdm ${PDM_MODE:-smoke} $(date +%T)"
-  timeout ${PDM_TO:-900} ${NCUWRAP} $PY $VP_DIR/pd/pdm.py $SA --vp-mode ${PDM_MODE:-smoke} --vp-out $OUT ${PDM_ARGS:-$DEF_ARGS} > $OUT/pdm.stdout 2>&1
+  timeout ${PDM_TO:-900} ${NCUWRAP} $PY ${PDM_PY:-$VP_DIR/pd/pdm.py} $SA --vp-mode ${PDM_MODE:-smoke} --vp-out $OUT ${PDM_ARGS:-$DEF_ARGS} > $OUT/pdm.stdout 2>&1
   echo "   rc=$?"; grep -E "model loaded|corpus|contexts|correctness|warmup|round|done|Error|error|Traceback" $OUT/pdm.stdout | cut -c1-300 | head -30 | sed 's/^/   /'
 fi
 if [ "${DO_M4:-1}" = 1 ]; then

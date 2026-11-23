@@ -3,8 +3,9 @@
 import subprocess, os, re
 root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 res = os.path.join(root, "results", "a0")
-def rep(pre):
-    out = subprocess.run(["python3", os.path.join(root, "src", "pd", "a0_report.py"), res, pre], capture_output=True, text=True).stdout
+def rep(pre, cand="chunk+mixed"):
+    out = subprocess.run(["python3", os.path.join(root, "src", "pd", "a0_report.py"), res, pre], capture_output=True, text=True,
+                         env=dict(os.environ, A0_CAND=cand)).stdout
     # keep the summary tables; drop the long per-rate tables into a side file
     main, _, detail = out.partition("per rate point")
     parts = re.split(r"(?=^## workload)", out, flags=re.M)
@@ -14,13 +15,16 @@ def rep(pre):
             continue
         head, _, det = p.partition("per rate point")
         keep.append(head.rstrip())
-        open(os.path.join(res, f"A0_{pre}_detail.md"), "a").write("per rate point" + det)
+        open(os.path.join(res, f"A0_{pre.replace('+', '_')}_detail.md"), "a").write("per rate point" + det)
     return "\n\n".join(keep).replace("## workload", "#### workload")
-for pre in ("a0", "a0t", "a8"):
+for pre in ("a0", "a0t", "a0t_a0tm", "a8"):
     p = os.path.join(res, f"A0_{pre}_detail.md")
     if os.path.exists(p):
         os.remove(p)
 text = open(os.path.join(root, "pd", "A0_text.md")).read()
-text = text.replace("{{A0_30B}}", rep("a0")).replace("{{A0_30B_TUNED}}", rep("a0t")).replace("{{A0_8B}}", rep("a8"))
+text = (text.replace("{{A0_MAIN}}", rep("a0t+a0tm", "chunk+mixed"))
+        .replace("{{A0_30B}}", rep("a0", "chunk")).replace("{{A0_8B}}", rep("a8", "chunk")))
+subprocess.run(["python3", os.path.join(root, "src", "pd", "a0_pdprio_ttft.py"), res],
+               stdout=open(os.path.join(res, "A0_pdprio_ttft.md"), "w"), stderr=subprocess.STDOUT)
 open(os.path.join(root, "pd", "A0.md"), "w").write(text)
 print("wrote pd/A0.md")

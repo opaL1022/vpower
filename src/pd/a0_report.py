@@ -17,6 +17,8 @@ def num(g):
 
 
 def arms_in(root, tag):
+    """tag may be 'p1+p2' style already expanded by the caller; an arm found under a later prefix with a name already
+    taken is kept as '<arm>@<prefix>' (e.g. a same-job repeat)."""
     out = {}
     for d in sorted(glob.glob(os.path.join(root, tag + "_*"))):
         for f in glob.glob(os.path.join(d, "*.solo.json")):
@@ -25,26 +27,49 @@ def arms_in(root, tag):
     return out
 
 
+def arms_multi(root, pres, wl, r):
+    out = {}
+    for i, pre in enumerate(pres):
+        for arm, d in arms_in(root, f"{pre}{wl}{r}").items():
+            out[arm if arm not in out else f"{arm}@{pre}"] = d
+    return out
+
+
+def base_of(arm):
+    return arm.split("@")[0]
+
+
+def cand(arm):
+    """candidates for 'strongest baseline': SGLang-native configurations (chunked, mixed-chunk); not the FA3-patched
+    arm (artifact repaired by us) and not pd_prio (our patch)."""
+    pre = ("chunk", "mixed") if os.environ.get("A0_CAND", "chunk+mixed") == "chunk+mixed" else ("chunk",)
+    return "@" not in arm and arm.startswith(pre)
+
+
 def main(root, pre="a0"):
+    pres = pre.split("+")
     for wl in ("a", "b"):
-        reps = {r: arms_in(root, f"{pre}{wl}{r}") for r in (1, 2)}
+        reps = {r: arms_multi(root, pres, wl, r) for r in (1, 2)}
         if not reps[1]:
             continue
         # pick the strongest baseline among chunk arms. Scoring each arm with its own solo favours arms whose solo is
         # slow (looser thresholds, e.g. overlap off), so: rank all chunk arms under the strictest thresholds (the chunk
         # arm with the fastest solo TPOT), take the best one, and use ITS solo for the final table.
-        solos = {arm: S.solo_vals(os.path.join(d, arm + ".solo.json")) for arm, d in reps[1].items() if arm.startswith("chunk")}
-        strict = min(solos, key=lambda a: (solos[a]["tpot"], solos[a]["ttft"]))
+        solos = {arm: S.solo_vals(os.path.join(d, base_of(arm) + ".solo.json")) for arm, d in reps[1].items() if cand(arm)}
+        # strictest thresholds = component-wise minimum over the candidates' solos (TTFT_solo and TPOT_solo may come
+        # from different arms, e.g. mixed2048 has the fastest TPOT_solo but a 2-chunk TTFT_solo on 2048-token inputs)
+        strict = "min(candidates)"
+        solos[strict] = {k: min(v[k] for a, v in solos.items() if a != strict) for k in ("ttft", "tpot", "titer")}
         own = {}
         for arm, d in reps[1].items():
-            if not arm.startswith("chunk"):
+            if not cand(arm) or arm == strict:
                 continue
-            vals = [num(S.score_arm(reps[r][arm], arm, solos[strict])["gp7.5_90"]) for r in (1, 2) if arm in reps[r]]
+            vals = [num(S.score_arm(reps[r][arm], base_of(arm), solos[strict])["gp7.5_90"]) for r in (1, 2) if arm in reps[r]]
             own[arm] = statistics.mean(vals)
         best = max(own, key=own.get)
         solo = solos[best]
         print(f"\n## workload ({wl})  {'in 2048 / out 256' if wl == 'a' else 'in 512 / out 512'}")
-        print(f"strictest solo among chunk arms: {strict} (TPOT_solo {solos[strict]['tpot']*1e3:.2f} ms); ranking under it (tight 90%, mean of reps): "
+        print(f"strictest thresholds = component-wise min of candidate solos (chunk*, mixed*): TTFT_solo {solos[strict]['ttft']*1e3:.1f} ms, TPOT_solo {solos[strict]['tpot']*1e3:.2f} ms; ranking under them (tight 90%, mean of reps): "
               + ", ".join(f"{a} {v:.2f}" for a, v in sorted(own.items(), key=lambda x: -x[1])))
         print(f"strongest baseline: {best}")
         print(f"thresholds from {best} rep-1 solo: TTFT_solo {solo['ttft']*1e3:.1f} ms, TPOT_solo {solo['tpot']*1e3:.2f} ms, "
@@ -53,11 +78,11 @@ def main(root, pre="a0"):
         print("| arm | goodput tight 90% (rep1 / rep2) | loose 90% | tight 99% | loose 99% | good tok/s tight 90% | cap m=5 | cap m=25 | node (rep1/rep2) |")
         print("|--|--|--|--|--|--|--|--|--|")
         allres = {}
-        for arm in sorted(reps[1], key=lambda a: (not a.startswith("chunk"), a.endswith("_noov"), int(re.sub(r"\D", "", a) or 0), a)):
+        for arm in sorted(reps[1], key=lambda a: (not a.startswith("chunk"), a.endswith("_noov"), int(re.sub(r"\D", "", base_of(a)) or 0), a)):
             rs = []
             for r in (1, 2):
                 if arm in reps[r]:
-                    rs.append((r, S.score_arm(reps[r][arm], arm, solo), reps[r][arm]))
+                    rs.append((r, S.score_arm(reps[r][arm], base_of(arm), solo), reps[r][arm]))
             allres[arm] = rs
             def cell(k):
                 v = [x[1][k] for x in rs]
@@ -76,6 +101,14 @@ def main(root, pre="a0"):
                 nodes.append(n)
             print(f"| {arm} | {cell('gp7.5_90')} | {cell('gp10_90')} | {cell('gp7.5_99')} | {cell('gp10_99')} | "
                   f"{' / '.join(f'{x:.0f}' if x else '—' for x in g)} | {cell('cap5')} | {cell('cap25')} | {'/'.join(nodes)} |")
+        if best != strict:
+            print(f"\nsame arms under the strictest thresholds ({strict}: TTFT_solo {solos[strict]['ttft']*1e3:.1f} ms, "
+                  f"TPOT_solo {solos[strict]['tpot']*1e3:.2f} ms): goodput tight 90% / tight 99% / loose 90% (rep1 / rep2)")
+            print("| arm | tight 90% | tight 99% | loose 90% |")
+            print("|--|--|--|--|")
+            for arm, rs in allres.items():
+                xs = [S.score_arm(reps[r][arm], base_of(arm), solos[strict]) for r in (1, 2) if arm in reps[r]]
+                print(f"| {arm} | {' / '.join(x['gp7.5_90'] for x in xs)} | {' / '.join(x['gp7.5_99'] for x in xs)} | {' / '.join(x['gp10_90'] for x in xs)} |")
         # compact table at one reference load (below saturation for most arms)
         refr = float(os.environ.get(f"A0_REF_{wl.upper()}", "13" if wl == "a" else "15"))
         print(f"\nat the reference load {refr:g} req/s (rep 1 / rep 2): output tok/s, TTFT p50 / p99 (ms), TPOT p50 (ms), P99 TBT (ms)")

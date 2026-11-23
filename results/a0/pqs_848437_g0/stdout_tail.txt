@@ -1,0 +1,64 @@
+[1;33m'--cuda-graph-bs' is deprecated and will be removed in a future release. Use '--cuda-graph-bs-decode' instead.[0m
+async preload: K=8 decode 64 SMs, prefill 68 SMs, GCCAP=0, ISO=[], graph-pool borrow env=(default off)
+Down MoE config file not found at /home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_7_1/E=128,N=768,device_name=NVIDIA_H200,dtype=fp8_w8a8,block_shape=[128, 128]_down.json; reusing the tuned up-projection config without TMA. Performance might be sub-optimal.
+Capturing num tokens (num_tokens=2048 avail_mem=20.64 GB): 100%|██████████| 1/1 [00:06<00:00,  6.70s/it]Capturing num tokens (num_tokens=2048 avail_mem=20.64 GB): 100%|██████████| 1/1 [00:06<00:00,  6.70s/it]
+max_total_num_tokens=970266
+model loaded in 22 s; max_total_num_tokens=970266; attn_backend=FlashAttentionBackend; gpu={'sm': 1980, 'pw': 140.784, 'tc': 41, 'rs': 0}
+corpus: 403471 tokens from 1492975 bytes of md/rst/txt (need 401728)
+contexts built in 206.3 s: 128 x 1536 decode ctx, prefill ctx 4096
+correctness: extend-1 vs DECODE argmax agree 16/16  (sample [4336, 83920, 5259, 108146] vs [4336, 83920, 5259, 108146])
+async arm gc64: decode 64 SMs, prefill 68 SMs, prefill sm_margin 0, prefill graph True
+async sharing: 24 share_input_buffer registrations; aliased across decode/prefill: 1 -> [('num_token_non_padded', 1, 'torch.int32')]
+async sharing: graph pools decode=(0, 1) prefill=(0, 1) same=True
+async ptr map: 28 tensors written to async_ptrmap.jsonl
+async warmup ok: decode bs=128 on sD
+async warmup ok: prefill (0, 2048) on sP (margin 0)
+async validation (time, ms; graph replay vs eager on the same stream): {"dec_bs128": {"graph_ms": 958.0811157226562, "eager_ms": NaN, "eager_qa_ok": 0}, "pre_0_2048": {"graph_ms": 2881.021484375, "eager_ms": NaN, "eager_qa_ok": 0}}
+!!!!!!! Segfault encountered !!!!!!!
+  File "<unknown>", line 0, in cuGraphLaunch
+  File "<unknown>", line 0, in cudaGraphLaunch
+  File "<unknown>", line 0, in at::cuda::CUDAGraph::replay()
+  File "<unknown>", line 0, in torch::detail::wrap_pybind_function_impl_<void (at::cuda::CUDAGraph::*)(), 0ul, true>(void (at::cuda::CUDAGraph::*&&)(), std::integer_sequence<unsigned long, 0ul>, std::integral_constant<bool, true>)::{lambda(at::cuda::CUDAGraph&)#1}::operator()(at::cuda::CUDAGraph&) const
+  File "<unknown>", line 0, in pybind11::cpp_function::initialize<torch::detail::wrap_pybind_function_impl_<void (at::cuda::CUDAGraph::*)(), 0ul, true>(void (at::cuda::CUDAGraph::*&&)(), std::integer_sequence<unsigned long, 0ul>, std::integral_constant<bool, true>)::{lambda(at::cuda::CUDAGraph&)#1}, void, at::cuda::CUDAGraph&, pybind11::name, pybind11::is_method, pybind11::sibling>(void (at::cuda::CUDAGraph::*&&)(), void (*)(at::cuda::CUDAGraph&), pybind11::name const&, pybind11::is_method const&, pybind11::sibling const&)::{lambda(pybind11::detail::function_call&)#1}::_FUN(pybind11::detail::function_call&)
+  File "<unknown>", line 0, in pybind11::cpp_function::dispatcher(_object*, _object* const*, unsigned long, _object*)
+  File "<unknown>", line 0, in cfunction_vectorcall_FASTCALL_KEYWORDS
+  File "<unknown>", line 0, in _PyEval_EvalFrameDefault
+  File "<unknown>", line 0, in _PyFunction_Vectorcall
+  File "<unknown>", line 0, in method_vectorcall
+  File "<unknown>", line 0, in _PyEval_EvalFrameDefault
+  File "<unknown>", line 0, in _PyFunction_Vectorcall
+  File "<unknown>", line 0, in _PyEval_EvalFrameDefault
+  File "<unknown>", line 0, in _PyFunction_Vectorcall
+  File "<unknown>", line 0, in method_vectorcall
+  File "<unknown>", line 0, in _PyEval_EvalFrameDefault
+  File "<unknown>", line 0, in _PyFunction_Vectorcall
+  File "<unknown>", line 0, in _PyObject_Call_Prepend
+  File "<unknown>", line 0, in slot_tp_call
+  File "<unknown>", line 0, in _PyEval_EvalFrameDefault
+  File "<unknown>", line 0, in _PyFunction_Vectorcall
+  File "<unknown>", line 0, in _PyEval_EvalFrameDefault
+  File "<unknown>", line 0, in _PyFunction_Vectorcall
+  File "<unknown>", line 0, in method_vectorcall
+  File "<unknown>", line 0, in _PyEval_EvalFrameDefault
+  File "<unknown>", line 0, in _PyFunction_Vectorcall
+  File "<unknown>", line 0, in method_vectorcall
+  File "<unknown>", line 0, in _PyEval_EvalFrameDefault
+  File "<unknown>", line 0, in _PyFunction_Vectorcall
+  File "<unknown>", line 0, in method_vectorcall
+  File "<unknown>", line 0, in _PyEval_EvalFrameDefault
+  File "<unknown>", line 0, in _PyFunction_Vectorcall
+  File "<unknown>", line 0, in _PyEval_EvalFrameDefault
+  File "<unknown>", line 0, in _PyEval_Vector
+  File "<unknown>", line 0, in run_mod
+  File "<unknown>", line 0, in pyrun_file
+  File "<unknown>", line 0, in _PyRun_SimpleFileObject
+  File "<unknown>", line 0, in _PyRun_AnyFileObject
+  File "<unknown>", line 0, in pymain_run_file_obj
+  File "<unknown>", line 0, in pymain_run_file
+  File "<unknown>", line 0, in Py_RunMain
+  File "<unknown>", line 0, in pymain_main
+  File "<unknown>", line 0, in main
+  File "<unknown>", line 0, in 0xffffffffffffffff
+
+/work/<user>/qwen6740/cache/uv-python/cpython-3.11.15-linux-x86_64-gnu/lib/python3.11/multiprocessing/resource_tracker.py:254: UserWarning: resource_tracker: There appear to be 1 leaked semaphore objects to clean up at shutdown
+  warnings.warn('resource_tracker: There appear to be %d '

@@ -2,7 +2,7 @@
 # copy finished A0/A1 job dirs (<TAG>_<jobid>) + their .out into results/a0/ (skips dirs already fetched and running jobs)
 D=/home/<user>/Documents/vpower/results/a0; mkdir -p $D
 running=$(ssh nano4 'squeue -h -u $USER -o %i' | tr '\n' ' ')
-for d in $(ssh nano4 'cd /work/$USER/vp; ls -d a0[ab][12]_*/ a0t[ab][12]_*/ a0id_*/ a8*/ pq[a-z]_*/ mt_*/ x[12]_*/ 2>/dev/null | tr -d /'); do
+for d in $(ssh nano4 'cd /work/$USER/vp; ls -d a0[ab][12]_*/ a0t[ab][12]_*/ a0tm[ab][12]_*/ a0id_*/ a8*/ pq[a-z]_*/ mt_*/ x[12]_*/ 2>/dev/null | tr -d /'); do
   j=${d#*_}; jid=${j%%_*}   # packed arms: <TAG>_<job>_g<i> -> out file pk_<job>_g<i>.out
   case " $running " in *" $jid "*) continue;; esac
   [ -e $D/$d/.done ] && continue

@@ -1,0 +1,20 @@
+async preload: K=0 decode 132 SMs, prefill 132 SMs, GCCAP=1, ISO=['inbuf', 'pool'], graph-pool borrow env=(default off)
+model loaded in 100 s; max_total_num_tokens=971814; attn_backend=FlashAttentionBackend; gpu={'sm': 1980, 'pw': 125.131, 'tc': 40, 'rs': 0}
+corpus: 469172 tokens from 1757983 bytes of md/rst/txt (need 401728)
+contexts built in 2.3 s: 128 x 1536 decode ctx, prefill ctx 4096
+correctness: extend-1 vs DECODE argmax agree 16/16  (sample [2550, 256, 421, 12] vs [2550, 256, 421, 12])
+async arm full_iso-inbuf+pool: decode 132 SMs, prefill 132 SMs, prefill sm_margin 0, prefill graph True
+async sharing: 24 share_input_buffer registrations; aliased across decode/prefill: 0 -> []
+async sharing: graph pools decode=(0, 2) prefill=(0, 1) same=False
+async ptr map: 28 tensors written to async_ptrmap.jsonl
+async warmup ok: decode bs=64 on sD
+async warmup ok: decode bs=128 on sD
+async warmup ok: prefill (0, 512) on sP (margin 0)
+async warmup ok: prefill (0, 2048) on sP (margin 0)
+async validation (time, ms; graph replay vs eager on the same stream): {"dec_bs64": {"graph_ms": 11.372384071350098, "eager_ms": 13.945568084716797, "eager_qa_ok": 3}, "dec_bs128": {"graph_ms": 14.568703651428223, "eager_ms": 17.220672607421875, "eager_qa_ok": 3}, "pre_0_512": {"graph_ms": 12.80009651184082, "eager_ms": 15.28280258178711, "eager_qa_ok": 3}, "pre_0_2048": {"graph_ms": 30.863967895507812, "eager_ms": 32.496299743652344, "eager_qa_ok": 3}}
+async validation argmax bs=64 (0, 512): {"bs": 64, "c": 0, "n": 512, "dec_steps": 60, "dec_steps_mismatch": 1, "dec_tokens_mismatch": 1, "prefills": 30, "prefill_mismatch": 0, "overlap_prefills_in_dec_window": 28}
+async validation argmax bs=64 (0, 2048): {"bs": 64, "c": 0, "n": 2048, "dec_steps": 60, "dec_steps_mismatch": 0, "dec_tokens_mismatch": 0, "prefills": 17, "prefill_mismatch": 0, "overlap_prefills_in_dec_window": 15}
+async validation argmax bs=128 (0, 512): {"bs": 128, "c": 0, "n": 512, "dec_steps": 60, "dec_steps_mismatch": 0, "dec_tokens_mismatch": 0, "prefills": 33, "prefill_mismatch": 0, "overlap_prefills_in_dec_window": 31}
+async validation argmax bs=128 (0, 2048): {"bs": 128, "c": 0, "n": 2048, "dec_steps": 60, "dec_steps_mismatch": 0, "dec_tokens_mismatch": 0, "prefills": 18, "prefill_mismatch": 0, "overlap_prefills_in_dec_window": 16}
+async: validation FAILED; concurrent measurement skipped
+done; total 119 s

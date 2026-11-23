@@ -1,0 +1,27 @@
+async preload: K=6 decode 48 SMs, prefill 84 SMs, GCCAP=1, ISO=['inbuf', 'pool'], graph-pool borrow env=(default off)
+model loaded in 89 s; max_total_num_tokens=971593; attn_backend=FlashAttentionBackend; gpu={'sm': 1980, 'pw': 127.822, 'tc': 39, 'rs': 0}
+corpus: 469172 tokens from 1757983 bytes of md/rst/txt (need 401728)
+contexts built in 2.3 s: 128 x 1536 decode ctx, prefill ctx 4096
+correctness: extend-1 vs DECODE argmax agree 16/16  (sample [2550, 256, 421, 12] vs [2550, 256, 421, 12])
+async arm gc48_lim_iso-inbuf+pool: decode 48 SMs, prefill 84 SMs, prefill sm_margin 48, prefill graph True
+async sharing: 24 share_input_buffer registrations; aliased across decode/prefill: 0 -> []
+async sharing: graph pools decode=(0, 2) prefill=(0, 1) same=False
+async ptr map: 28 tensors written to async_ptrmap.jsonl
+async warmup ok: decode bs=64 on sD
+async warmup ok: decode bs=128 on sD
+async warmup ok: prefill (0, 512) on sP (margin 48)
+async warmup ok: prefill (0, 2048) on sP (margin 48)
+async validation (time, ms; graph replay vs eager on the same stream): {"dec_bs64": {"graph_ms": 16.668960571289062, "eager_ms": 19.287250518798828, "eager_qa_ok": 3}, "dec_bs128": {"graph_ms": 22.654560089111328, "eager_ms": 25.26485824584961, "eager_qa_ok": 3}, "pre_0_512": {"graph_ms": 15.790374755859375, "eager_ms": 18.473228454589844, "eager_qa_ok": 3}, "pre_0_2048": {"graph_ms": 45.07763671875, "eager_ms": 47.830570220947266, "eager_qa_ok": 3}}
+async validation argmax bs=64 (0, 512): {"bs": 64, "c": 0, "n": 512, "dec_steps": 60, "dec_steps_mismatch": 0, "dec_tokens_mismatch": 0, "prefills": 69, "prefill_mismatch": 0, "overlap_prefills_in_dec_window": 67}
+async validation argmax bs=64 (0, 2048): {"bs": 64, "c": 0, "n": 2048, "dec_steps": 60, "dec_steps_mismatch": 0, "dec_tokens_mismatch": 0, "prefills": 24, "prefill_mismatch": 0, "overlap_prefills_in_dec_window": 22}
+async validation argmax bs=128 (0, 512): {"bs": 128, "c": 0, "n": 512, "dec_steps": 60, "dec_steps_mismatch": 0, "dec_tokens_mismatch": 0, "prefills": 95, "prefill_mismatch": 0, "overlap_prefills_in_dec_window": 93}
+async validation argmax bs=128 (0, 2048): {"bs": 128, "c": 0, "n": 2048, "dec_steps": 60, "dec_steps_mismatch": 0, "dec_tokens_mismatch": 0, "prefills": 32, "prefill_mismatch": 0, "overlap_prefills_in_dec_window": 30}
+async gc48_lim_iso-inbuf+pool bs=64 (0, 512) breakdown (ms/step): {"dec_alone_part": {"moe": 8.91010509999999, "attn": 5.739406949999974, "other": 2.2914951500000105, "n_steps": 20}, "concurrent": {"moe": 12.170224199999987, "attn": 7.817564150000008, "other": 2.7616714000000084, "n_steps": 20}}
+async gc48_lim_iso-inbuf+pool bs=64 c=0 n=512: decode p50/p99 22.67/24.91 ms (alone part 16.68); prefill 24903 tok/s (alone part 32110)
+async gc48_lim_iso-inbuf+pool bs=64 (0, 2048) breakdown (ms/step): {"dec_alone_part": {"moe": 8.911188699999963, "attn": 5.744013949999973, "other": 2.2923504000000174, "n_steps": 20}, "concurrent": {"moe": 11.427345599999963, "attn": 7.137836649999988, "other": 2.701782400000002, "n_steps": 20}}
+async gc48_lim_iso-inbuf+pool bs=64 c=0 n=2048: decode p50/p99 21.48/23.06 ms (alone part 16.76); prefill 34541 tok/s (alone part 45367)
+async gc48_lim_iso-inbuf+pool bs=128 (0, 512) breakdown (ms/step): {"dec_alone_part": {"moe": 10.105360500000089, "attn": 9.959095250000038, "other": 2.829726200000046, "n_steps": 20}, "concurrent": {"moe": 13.923061449999961, "attn": 13.599519599999988, "other": 3.3611506500000092, "n_steps": 20}}
+async gc48_lim_iso-inbuf+pool bs=128 c=0 n=512: decode p50/p99 30.98/34.23 ms (alone part 22.59); prefill 25029 tok/s (alone part 32170)
+async gc48_lim_iso-inbuf+pool bs=128 (0, 2048) breakdown (ms/step): {"dec_alone_part": {"moe": 10.07763130000005, "attn": 9.916668550000049, "other": 2.816700150000072, "n_steps": 20}, "concurrent": {"moe": 12.995321299999931, "attn": 12.633240100000023, "other": 3.3562071499999804, "n_steps": 20}}
+async gc48_lim_iso-inbuf+pool bs=128 c=0 n=2048: decode p50/p99 29.97/31.28 ms (alone part 22.58); prefill 34157 tok/s (alone part 45374)
+done; total 141 s

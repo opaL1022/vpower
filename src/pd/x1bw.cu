@@ -76,8 +76,11 @@ __global__ void k_tma(const char* __restrict__ g, size_t nbytes, int chunk, int 
 struct Ctx { CUstream st; int nsm; CUgreenCtx g; };
 
 int main(int argc, char** argv) {
-  double GB = argc > 1 ? atof(argv[1]) : 4.0; int REPS = argc > 2 ? atoi(argv[2]) : 3;
-  size_t search_bytes = (size_t)(argc > 3 ? atoi(argv[3]) : 512) << 20;
+  // single-run mode for ncu: ./x1bw one <nsm> <ldg|tma>  (best configs from job 847237; 512 MB)
+  bool one = argc > 1 && std::string(argv[1]) == "one";
+  int one_nsm = one ? atoi(argv[2]) : 0; bool one_tma = one && std::string(argv[3]) == "tma";
+  double GB = one ? 0.5 : (argc > 1 ? atof(argv[1]) : 4.0); int REPS = (!one && argc > 2) ? atoi(argv[2]) : 3;
+  size_t search_bytes = (size_t)((!one && argc > 3) ? atoi(argv[3]) : 512) << 20;
   CK(cudaFree(0));
   CUdevice dev; CD(cuCtxGetDevice(&dev));
   int total; CK(cudaDeviceGetAttribute(&total, cudaDevAttrMultiProcessorCount, 0));
@@ -137,6 +140,15 @@ int main(int argc, char** argv) {
   for (int bps : {1, 2}) for (int chunk : {8192, 16384, 32768}) for (int S : {2, 4, 6, 8}) {
     size_t sh = 128 + (size_t)S * chunk;
     if ((int)sh * bps <= 228 * 1024 && (int)sh <= smem_max) cfgs.push_back({1, bps, 128, 0, chunk, S});
+  }
+  if (one) {
+    for (auto& c : ctxs) {
+      if (c.nsm != one_nsm) continue;
+      Cfg f = one_tma ? Cfg{1, 2, 128, 0, 16384, 6} : Cfg{0, 2, 1024, 4, 0, 0};
+      launch(f, c.nsm, (cudaStream_t)c.st, nbytes); CK(cudaStreamSynchronize((cudaStream_t)c.st));
+      printf("one,%s,%d,%s,0,%.1f\n", one_tma ? "tma" : "ldg", c.nsm, name(f).c_str(), timeit(f, c.nsm, (cudaStream_t)c.st, nbytes));
+    }
+    return 0;
   }
   for (auto& c : ctxs) {
     cudaStream_t s = (cudaStream_t)c.st;

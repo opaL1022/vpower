@@ -720,6 +720,8 @@ coordinator 要求的兩件事：green context 內 FA3 prefill（persistent）�
 
 ## 不同步並行：暫停（兩個不符預期的結果，2026-11-24 00:40）
 
+> [!superseded] 2026-11-24 03:40：已依 coordinator 決定走 (a)＋(b) 診斷，見文末「不同步並行（續）」。IMA 的觸發條件是「graph 在一般 stream capture、到 green-context stream 並行 replay」，改在分區 stream 上 capture 後消失；本節保留原紀錄。
+
 依 coordinator 的原則（PD 分離＝解耦、層同步只當參考），設計了 `pdm.py --vp-mode async`：
 - 單一 CPU thread 交錯送出 decode 與 prefill，兩條 stream 之間不放任何 event 柵欄，只用 `event.query()` 讓各自的佇列保持領先。
 - decode 用 SGLang 的 decode CUDA graph（DECODE batch、bs=128、ctx 1536），在自己的 stream 或 green context 上連續跑 N 步。
@@ -868,3 +870,132 @@ o_proj 形狀（M=2048、N=2048、K=4096），48 層，3 次中位數：
 - **【已證】改善的那組。** num_sms 104／112 時改選 128×160、5 段、cluster 2 multicast、兩波；實測與自估一致（約 38k cycles ≈ 19 µs 純運算，再加上載入）。
 - **【推論】原因。** K=4096 很長，256×128 的 tile 在 216 KB shared memory 下只放得下 3 段 pipeline，載入延遲藏不住；又沒有 multicast，每個 CTA 各自讀 A／B。DeepGEMM 的 cycle 模型只算 tensor-core 週期與波數，沒有算 pipeline 深度不足造成的停頓，所以排錯。沒有用 ncu 的 stall 指標驗證（847688 的 ncu 版因整個模型在 ncu 下太慢而逾時）。
 - **qkv（M=2048、N=5120、K=2048）。** 132 與 112 都選 256 寬的 tile 搭配 multicast；只有 112 時快 8%（2.25→2.05 ms）。差距小，機制同類。
+
+## 不同步並行（續）：graph 改在分區 stream 上 capture＋共用 buffer 診斷，(1)–(4) 臂（2026-11-24 03:00～03:40）
+
+依 coordinator 決定走 (a)，同時做 (b) 的診斷，(c) 不做。程式在 `src/pd/pdm.py --vp-mode async`。
+
+**改了什麼（`async_preload`，在載模型之前裝上）**
+- **(a) 在分區 stream 上 capture（`VP_ASYNC_GCCAP=1`）。** 載模型前先建好 green-context stream。decode 與 prefill 兩個 graph runner 都是用名字 import `get_or_create_global_graph_capture_stream`，所以分別 patch 兩個模組裡的這個名字：decode graph 在 sD 上 capture，prefill breakable graph 在 sP 上 capture。每個 graph 只在自己 capture 的那條 stream 上 replay。整卡的對照另外用 `VP_ASYNC_SPLIT=0` 的 process 量。
+- **(b) 共用 buffer 的記錄與隔離（`VP_ASYNC_ISO`）。**
+  - 記錄：包住 `input_buffers.share_input_buffer`，以及 decode／prefill 兩個 runner 的 `__init__`／`capture`。每次註冊都記下屬於哪個 runner、是否與先前的註冊共用同一塊記憶體。
+  - 也記下兩個 graph backend 拿到的 graph memory pool，以及 runner 與 FA3 backend 所有 GPU tensor 的位址範圍（`async_ptrmap.jsonl`），供解讀 sanitizer 的位址用。
+  - `pool`：breakable prefill graph 改用自己的 `graph_pool_handle()`。
+  - `inbuf`：prefill runner 註冊的 input buffer 加上前綴，不再與 decode 共用。
+  - 沒有加任何跨 stream 柵欄，也沒有用 launch blocking。
+- **harness 修正。** warmup 只在各自的 stream 上跑，每一次都 synchronize。舊版的 warmup 會把同一個 graph 也丟到第三條 stream，而且只有第一次 synchronize。
+- **驗證關卡（同一個 process 內，沒過就不量並行）。**
+  1. 時間：graph 在分區內單跑的時間，要與同一條 stream 上 eager 的時間（分段 queue-ahead 量 GPU 時間）同一個量級，而不是整卡的時間。
+  2. 輸出：每個 bs × prefill 組合先單跑一次，記下 argmax 當參考。再並行跑 60 個 decode 步（期間有 15～98 個 prefill），每一步的 decode argmax 與每一次 prefill 的 argmax 都要與參考逐一相同。每一步餵的是同一個 batch，所以輸出不該變。
+
+### 共用了什麼【已證】（job 848419 hgpn042，`results/a0/pqa_848419_g*/async_sharing.jsonl`）
+
+- **graph memory pool。** decode full graph 與 prefill breakable graph 拿到同一個 pool（`(0, 1)`）。SGLang 兩個 backend 都呼叫 `get_or_create_global_graph_memory_pool`。
+- **input buffer。** 兩個 runner 共用一個：`num_token_non_padded`（1 個 int32）。decode 每次 replay 前寫入 bs，prefill 寫入 token 數。其餘名字因大小不同（decode 128、prefill 8192）沒有共用。
+- **graph pool borrow 沒有開。** `SGLANG_ENABLE_GRAPH_POOL_BORROW` 預設為 False。
+
+### IMA 的觸發條件：二分（job 848419 hgpn042、848427 hgpn042；K=8，decode 64 SM／prefill 68 SM；bs=128，prefill 2048）
+
+| GPU | harness | graph capture 在哪 | ISO | 結果 |
+|--|--|--|--|--|
+| 848427 g0 | 舊版（commit 0a7cd14，重現 847498） | 一般 capture stream | 無 | **IMA**（warmup） |
+| 848427 g1 | 新版 | 一般 capture stream | 無 | **IMA**（並行驗證時） |
+| 848427 g2 | 新版＋舊 warmup | 一般 capture stream | 無 | **IMA**（舊 warmup 時） |
+| 848427 g3 | 新版＋舊 warmup | **分區 stream** | 無 | 通過：argmax 全部相同，量完 |
+| 848419 g0 | 新版 | 分區 stream | 無 | 通過 |
+| 848419 g1 | 新版，prefill eager（`--disable-prefill-cuda-graph`） | 分區 stream（只有 decode graph） | 無 | 通過 |
+| 848419 g2 | 新版 | 分區 stream | pool | 通過 |
+| 848419 g3 | 新版 | 分區 stream | pool＋inbuf | 通過 |
+
+**觀察。【已證】**
+- 只要 graph 是在一般 capture stream 上 capture、再到 green-context stream 上與另一條 stream 並行 replay，就會出現 IMA。三種 warmup／harness 都一樣。
+- 改成在分區 stream 上 capture 之後，四種組合（含完全不隔離、共用 pool 與 `num_token_non_padded`）都沒有 IMA。並行時每一步的 argmax 都與單跑相同（60 步 × 128 列，20 個 prefill 與 decode 重疊）。
+- 848427 g1 的時間也再次證實 graph 陷阱：graph 在「64 SM」分區上 decode 只要 14.7 ms（＝整卡），eager 22.3 ms；prefill 35.9 ms 對 55.9 ms。
+
+**推論。**
+- IMA 與 graph 陷阱是同一件事：graph 在一般 stream capture、replay 到 green context 時，kernel 實際跑在哪個 context／SM 上不受分區管，與另一條 stream 並行時才出錯。確切是哪個 kernel、哪個位址，見下面的 sanitizer 一節。
+- 共用的 pool 與 `num_token_non_padded` 在這次 60 步的驗證裡沒有造成錯誤，但讀碼看，兩個 graph 並行時它們確實是同一塊記憶體。所以之後的量測一律開 `pool,inbuf`，保險起見。
+
+### compute-sanitizer（memcheck）：沒有定位到 kernel【已證：結果；推論：原因】（job 848437 hgpn001）
+
+- **設定。** 跑失敗的組態（848427 g1：一般 stream capture、無 ISO）。為了在 28 分鐘內跑完，改用 dummy 權重、只 capture decode bs 128 與 prefill 2048 各一個、關掉 DeepGEMM 預編譯。指令：`compute-sanitizer --tool memcheck --print-limit 20 --show-backtrace device`。
+- **結果。**
+  - memcheck 下 decode graph 一步要 958 ms，prefill 2881 ms。
+  - 進入並行驗證後，process 在**主機端的 `cuGraphLaunch` 裡 segfault**（rc 11，backtrace：`CUDAGraph::replay → cudaGraphLaunch → cuGraphLaunch`）。
+  - memcheck 沒有報出任何 device 端的非法存取（`Invalid __global__` 為 0）。33,769 個 error 全是 API 回傳值，大多是 `cuGetProcAddress_v2` 的 INVALID_VALUE。
+  - 紀錄：`results/a0/pqs_848437_g0/`。
+- **推論。**
+  - 沒有證據指向某個共用 buffer 被寫壞。比較可能的是「在一個 context capture 的 graph，被 launch 到另一個（green）context 的 stream 上」本身就不受支援。正常執行時表現為 IMA，在 sanitizer 底下表現為 launch 時就 segfault。
+  - 這與二分結果一致：只要改在分區 stream 上 capture，就沒有 IMA。
+  - 要確證需要 CUDA 文件或 driver 層的證據，這裡沒有做。
+
+
+### (1)–(4) 臂（job 848436 hgpn002，每卡一臂；GCCAP＋ISO pool,inbuf；兩臂都用 tune 過的 MoE config）
+
+臂的定義：
+- (1) 整卡，decode 高優先權 stream、prefill 低優先權（`VP_ASYNC_SPLIT=0`）。
+- (2) green context：decode 48 SM（6 組）、prefill 84 SM。
+- (3) 同 (2)，prefill 依分區限 grid（FA3 `sm_margin`、DeepGEMM `num_sms`=84）。
+- (4) 同 (3)，「增加每 SM 在路上的資料」：MoE 改用在 48 SM 分區內 tune 的 config（`moecfg_gc6b`：TMA 載入，down 用 BLOCK_K 64）。
+
+這是我對「(1)–(4) 照原計畫」的具體化，原始的臂定義沒有找到逐字紀錄。
+
+decode：DECODE batch、ctx 1536、decode CUDA graph。prefill：chunk 512 或 2048 token、breakable prefill graph。每格 60 個 decode 步，取 p50。
+
+**驗證 1（單跑時間，ms；graph／eager）**
+
+| 臂 | decode bs64 | decode bs128 | prefill 512 | prefill 2048 |
+|--|--|--|--|--|
+| (1) 整卡 | 11.37／13.95 | 14.57／17.22 | 12.80／15.28 | 30.86／32.50 |
+| (2) 48｜84 SM | 16.73／19.30 | 22.71／25.26 | 15.36／17.95 | 42.52／45.45 |
+| (3) ＋限 grid | 16.67／19.29 | 22.65／25.26 | 15.79／18.47 | 45.08／47.83 |
+| (4) ＋gc6b MoE | 16.32／18.82 | 22.41／24.94 | 19.27／21.94 | 67.15／69.88 |
+
+- (2)～(4) 的 graph 時間與分區內的 eager 同一量級（graph 快 10%～15%，是少了 launch 間隙），比整卡慢 1.47～1.56 倍。所以 graph 確實遵守分區。【已證】
+
+**驗證 2（argmax）。**
+- (2)～(4) 全部通過。
+- **(1) 整卡沒有通過。** bs=64、prefill 512 那組，60 步裡有 1 步、1 個 token 與單跑不同；其他三組全部相同。依關卡設計，(1) 沒有量並行。【已證：現象；原因未查】
+- 推論：可能是整卡共用 SM 時，某個 kernel 的結果與排程有關（例如用 atomic 的歸約），近乎平手的 logit 因此翻轉；也可能還有沒隔離到的共用狀態。目前的驗證沒有「單跑對單跑」的決定性對照，所以分不出這兩者。這是不符預期的結果，所以停下，沒有繼續追。
+
+**並行結果（(2)～(4)；decode 每步 p50 ms，prefill 吞吐 tok/s）**
+
+| 臂 | bs | prefill | decode 單跑 → 並行 | prefill 單跑 → 並行 | 整卡單跑（臂 1）decode／prefill |
+|--|--:|--:|--|--|--|
+| (2) | 128 | 2048 | 22.71 → 30.75（+35%） | 47,880 → 35,619（−26%） | 14.57／66,360 |
+| (2) | 128 | 512 | 22.71 → 31.57（+39%） | 32,876 → 25,499（−22%） | 14.57／40,000 |
+| (2) | 64 | 2048 | 16.80 → 22.14（+32%） | 47,873 → 36,694（−23%） | 11.37／66,360 |
+| (2) | 64 | 512 | 16.73 → 23.02（+38%） | 32,859 → 25,273（−23%） | 11.37／40,000 |
+| (3) | 128 | 2048 | 22.58 → 29.97（+33%） | 45,374 → 34,157（−25%） | |
+| (3) | 128 | 512 | 22.59 → 30.98（+37%） | 32,170 → 25,029（−22%） | |
+| (4) | 128 | 2048 | 22.40 → 28.65（+28%） | 30,417 → 24,678（−19%） | |
+| (4) | 128 | 512 | 22.39 → 29.81（+33%） | 26,316 → 20,707（−21%） | |
+
+整卡 prefill 吞吐是用臂 (1) 的單跑 graph 時間換算的（2048÷30.86 ms、512÷12.80 ms）。
+
+**decode 每步拆帳（ms／步，profiler 只取 decode stream；bs=128、prefill 2048）**
+
+| 臂 | MoE 單跑 → 並行 | attention 單跑 → 並行 | 其餘 單跑 → 並行 |
+|--|--|--|--|
+| (2) | 10.17 → 13.49（+33%） | 10.00 → 12.94（+29%） | 2.82 → 3.38（+20%） |
+| (3) | 10.08 → 13.00（+29%） | 9.92 → 12.63（+27%） | 2.82 → 3.36（+19%） |
+| (4) | 9.81 → 12.38（+26%） | 9.91 → 12.35（+25%） | 2.82 → 3.40（+21%） |
+
+bs=64 與 prefill 512 的拆帳同樣是 MoE 與 attention 各 +25%～+40%（全表：`results/a0/pqc_848436_g*/async.jsonl`）。
+
+**觀察。【已證】**
+1. **SM 切開之後，decode 在並行時仍慢 28%～39%。** MoE 與 attention 兩類都慢了約 25%～33%，「其餘」約 20%。兩邊用的是不同的 SM，所以干擾來自共用的記憶體系統（L2／HBM）。
+2. **並行時 prefill 吞吐也掉 19%～26%。**
+3. **(3) 限 grid 對 decode 幾乎沒有影響**（30.75→29.97 ms）。prefill 單跑反而慢 5%：2048 token 時，132 的 grid 在 84 SM 上跑得比 84 的 grid 快，與先前 gc2 的結果一致。
+4. **(4) 增加在路上的資料：decode 單跑只快 1%（22.58→22.40），並行時快 4%（29.97→28.65）。** MoE 並行時間 13.00→12.38。
+   - 但 prefill 單跑掉 33%（45,374→30,417）。gc6b 這組 config 涵蓋所有 M，所以 prefill 的大 M（512、2048）也用了在 48 SM 上 tune 的設定。這是臂設計的瑕疵，prefill 的數字不能拿來比；正確做法是只把 decode 的 M（≤128）換成 gc6b。
+5. **整體。** bs=128、prefill 2048 時，(2) 的 decode 30.75 ms 是整卡單跑（14.57 ms）的 2.1 倍；prefill 35.6k tok/s 是整卡單跑（66.4k）的 54%。
+
+**推論。**
+- 切 SM 只隔離了算力，沒有隔離頻寬。decode 的 MoE 與 attention 都是讀權重／KV 為主的記憶體綁 kernel，prefill 一起跑時把 L2／HBM 吃掉一部分，所以兩者都慢。這與「切開 SM 不等於隔離」的主軸一致。
+- 以 bs=128、prefill 2048 為例：若改成時間切分（先 decode 一步，再 prefill），每 30.86 ms 的 prefill 加 14.57 ms 的 decode。這只是算術對照，不是量測，也沒有算進 TPOT 的限制。
+- (4) 證明「在路上的資料多一點」對並行時的 decode 有幫助（MoE −5%），但量不大。要對 prefill 公平，下一步要用只換 decode M 的合併 config 重跑 (4)。
+
+**待決定（停在這裡）。**
+- (1) 的 argmax 不一致要不要追：加「單跑對單跑」的決定性對照，並記下不一致那一步的 logit 差。約 1 SU。
+- (4) 要不要用只換 decode M 的合併 config 重跑。約 1 SU。

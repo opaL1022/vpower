@@ -38,3 +38,9 @@ ConfluxServe 消融（8K／32K prefill，4×H100）：去掉 attention 並行 1.
 ## 平台
 - 主平台 H200（SGLang 0.5.19，pdmux 已有逐層 prefill 的程式碼可改）。
 - mini：llama.cpp baseline 與 M1 的 AMD 對照；不在 mini 實作 A1／A2（llama.cpp 每個 ubatch 建整個模型的圖，改逐層組批工程量大）。
+
+## 2026-11-23 晚：主線改為「分開調參」（使用者定方向）
+PD 分離的初衷是兩個 phase 特性不同、要分開調。既有同卡 PD 論文只分開調資源分配（SM 份額、排程／batch、是否錄 graph、ConfluxServe 的分階段平行度）。我們的方向：
+1. **把沒人分開調的分開調**：kernel 針對「與另一 phase 同時跑」來選與調（prefill attention 限 grid／非 persistent）、每個 phase 在分到的 SM 下各自 tune MoE／GEMM config、chunk 對齊 kernel config 跳階、投機解碼參數依 P/D 狀態調。
+2. **多卡才能分開調、單卡做不到的，想辦法在單卡做到**：每 phase 不同 backend、兩份不同 layout 的權重、軟體切頻寬／L2、分開的 KV pool／精度、分開的功耗預算（沿用 vPower 的 pacing＋歸屬帳本）；時脈／電壓單卡做不到（分 SM 調頻已否定），平行度在單卡無對應。
+新穎度查證：`docs/per-phase-tuning-novelty.md`（進行中）。A1／A2 降為參考；A4 DSM 保留（使用者要求），屬「共用」方向的獨立貢獻點。

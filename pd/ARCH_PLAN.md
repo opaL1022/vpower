@@ -68,3 +68,29 @@ PD 分離的初衷是兩個 phase 特性不同、要分開調。既有同卡 PD 
 ## 2026-11-23 深夜：方向對齊（主張）
 **主張**：同卡 PD 要靠空間切分（green context）才能真正解耦——priority 搶不走 persistent kernel，只有切 SM 能讓 decode 延遲不受 prefill 影響（實測並行時 decode attention 只比同分區單跑多 0.4～1.5 ms，整卡＋priority 最多慢 9 倍）。切分的代價不是物理必然，而是 kernel 都假設「整張卡是我的」：FA3／DeepGEMM 在分區內仍以 132 SM 定 grid（prefill 多跑一波），decode kernel 依整卡調（48 SM 時每 SM 在路上的資料太少；X1 顯示純串流 48 SM 已達 98% 頻寬）。所以主線＝**分區感知的逐 phase kernel 設定**，把切分變便宜，再加上動態 SM 份額、每分區 graph、decode 專屬的投機參數。
 驗證關鍵路徑：(1) A0 公平 baseline 下 pd_prio 是否仍領先；(2) decode 在 48 SM 能否調到接近整卡；(3) 不同步並行量測。
+
+## 2026-11-24：先集合既有系統的優勢，再加我們的（使用者定方向）
+
+使用者：不要自己寫一個再輸給別人。先把既有同卡 PD 的優勢集合起來，至少跟最快的打平，再套我們的優化。
+
+**A0 的 pd_prio 不是論文系統。** 它是 SGLang 上游的 pdmux 原樣（prefill 走 eager、每次約 82 ms CPU）。SGLang 上游已在 PR #43898 移除 pdmux。所以「輸 mixed-chunk 19%」量到的是最弱的實作，不是 MuxWise／semi-PD／Bullet／DuetServe。
+
+**S0＝集合版（目標：每個負載、每個 SLO 嚴格度都 ≥ max(最強 colocate, 最強既有同卡 PD)）**
+
+| 優勢 | 來源 | 公開程式碼 |
+|--|--|--|
+| SLO 寬時直接用 colocate（mixed-chunk）；預測 TBT 會違反才切分區 | DuetServe | 無（論文約 3,000 行 Python，libsmctrl） |
+| green context、16 SM 粒度、decode 優先、layer-wise prefill、競爭保護 | MuxWise | ykcombat/sglang 分支 `slo_config`；Zenodo 18062118 |
+| SLO 感知的動態 SM 比例＋預測器；prefill 與 decode 分兩個 worker | Bullet | zejia-lin/Bullet（predictor .so 缺） |
+| 單 process 共用權重與 KV；MPS 固定比例 | semi-PD | infinigence/Semi-PD（公開版只有固定比例） |
+| 頻寬干擾模型＋hysteresis 決定切法 | Nexus | 無 |
+| 兩個 phase 都用 CUDA graph（分區 stream capture、獨立 pool） | 工程，A0 診斷得到 | 我們（pdm.py 已驗證） |
+
+**之後才是我們的：** 分區專用 kernel 設定（fused_moe、FA3、DeepGEMM num_sms）、FA3 mixed 修補、頻寬分配。
+
+**順序：**
+1. 讀三個公開 repo，寫成「機制→SGLang 0.5.19 對應位置」的移植規格。
+2. 能直接跑的 fork（MuxWise、semi-PD）在 H200＋Qwen3-8B 上照原樣跑一次，拿到「既有最快」的真實數字當打平目標。跑不起來就記原因。
+3. 在 0.5.19 上組 S0，逐項加，每加一項都對 mixed-chunk 與「既有最快」同 job 同節點比。
+
+**和解耦原則的關係。** colocate 模式會把兩個 phase 綁回去。但「需要時才解耦」本身就是時間上更細的粒度，所以列為使用者指定的起點，不違背。

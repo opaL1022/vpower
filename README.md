@@ -1168,3 +1168,14 @@ E2E／G it/s／平均 W：none 362、364、356／~354／~695；all（無人超�
   - 混批次 attention 在 n=16～256 時多出 split-KV combine（人為因素）；拆開算後每層固定約 15 µs。
   - 30B MoE 的增量在 config 不變區間全是 expert 覆蓋（物理）；換成 BLOCK_M=64 反而比較快。
   - 30B 修正後免費 token 仍 <16（10% 預算下 bs=128 最多 64）。詳見 `pd/MEASURE.md`「續作」。
+
+## A0 baseline＋A1 前置 microbench（2026-11-23 晚～11-24；126 job，約 1,471 SU；詳見 `pd/A0.md`、`pd/MEASURE.md` 後段）
+- 30B 最強 chunked baseline 是 chunk8192≈chunk4096，overlap 關掉一律較差。
+  - mixed-chunk：(b) 高 11.6%，(a) 高約 1%。
+  - pd_prio：(a) 低 1.5%（TPOT／TBT 最好、TTFT 尾巴差），(b) 的 tight 門檻因 TTFT 不過。
+  - 本機 tune 的 fused_moe config（up＋獨立 down、TMA）兩臂 +1%～6%。
+- FA3 混批次修補：microbench 逐位元相同，serving 逐 token 相同。對 A0 負載影響 ≤0.2 req/s（prefill chunk 都 ≥512 token）。
+- 已證陷阱：在一般 stream capture 的 CUDA graph replay 到 green-context stream 時不受 SM 分區限制（x3，job 847812）。不同步並行量測因此暫停，另一個原因是並行時有 illegal access。
+- decode 在少 SM 上變慢的原因：fused_moe 是在路上資料不足（occupancy 24%、DRAM 58%）；FA3 decode 是 grid 不縮造成的 wave 量化加在路上資料不足。分區內 tune 讓 MoE −18%。
+- DeepGEMM 在 o_proj M=2048 時，num_sms=132 選到 256×128／3 段／無 multicast，比 num_sms=104 那組慢 2.3 倍。
+- 打包多卡 job（`jobs/pack4.job.sh`）帶每卡健康檢查；hgpn012 gpu2 GEMM 慢 18%，已排除（`results/node_health.csv`）。

@@ -44,3 +44,10 @@ PD 分離的初衷是兩個 phase 特性不同、要分開調。既有同卡 PD 
 1. **把沒人分開調的分開調**：kernel 針對「與另一 phase 同時跑」來選與調（prefill attention 限 grid／非 persistent）、每個 phase 在分到的 SM 下各自 tune MoE／GEMM config、chunk 對齊 kernel config 跳階、投機解碼參數依 P/D 狀態調。
 2. **多卡才能分開調、單卡做不到的，想辦法在單卡做到**：每 phase 不同 backend、兩份不同 layout 的權重、軟體切頻寬／L2、分開的 KV pool／精度、分開的功耗預算（沿用 vPower 的 pacing＋歸屬帳本）；時脈／電壓單卡做不到（分 SM 調頻已否定），平行度在單卡無對應。
 新穎度查證：`docs/per-phase-tuning-novelty.md`（進行中）。A1／A2 降為參考；A4 DSM 保留（使用者要求），屬「共用」方向的獨立貢獻點。
+
+## 2026-11-23 晚：繞過「看似做不到」的五個想法（未驗證）
+1. decode 要很多 SM 才吃到頻寬 → decode kernel 改 TMA bulk 載入，少數 SM 吃滿 HBM，切 SM 變便宜。驗證：X1（頻寬對 SM 數，LDG vs TMA）。
+2. persistent kernel 不能搶占 → 改 FA3 排程器，每拿一塊 tile 前查「讓路」旗標，decode 要跑時 prefill CTA 做完手上 tile 就退出（前例 ExpertPlex 的 MoE 有界搶占）。
+3. 分開跑不能共用權重 → 以 expert 為單位延後 prefill 的 MoE，等 decode 讀到該 expert（4.72 MB，L2 50 MB 放得下）時一起算；進階版用 DSM／multicast 分給 prefill CTA。驗證：X2（連續兩個 kernel 用同 expert 的 L2 命中）。
+4. prefill 形狀不定錄不成 graph → chunk 限幾個固定檔位，在 prefill green context 內逐檔錄 graph（graph 節點綁擷取時的 context 反而有利）。
+5. 投機解碼 drafter 吃不滿 GPU → 同卡 PD 在空檔跑 prefill。

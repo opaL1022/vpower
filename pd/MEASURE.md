@@ -721,13 +721,13 @@ coordinator 要求的兩件事：green context 內 FA3 prefill（persistent）�
 ## 不同步並行：暫停（兩個不符預期的結果，2026-11-24 00:40）
 
 依 coordinator 的原則（PD 分離＝解耦、層同步只當參考），設計了 `pdm.py --vp-mode async`：
-- 單一 CPU thread 交錯送出 decode 與 prefill，兩條 stream 之間不放任何 event 柵欄，只用 \`event.query()\` 讓各自的佇列保持領先。
+- 單一 CPU thread 交錯送出 decode 與 prefill，兩條 stream 之間不放任何 event 柵欄，只用 `event.query()` 讓各自的佇列保持領先。
 - decode 用 SGLang 的 decode CUDA graph（DECODE batch、bs=128、ctx 1536），在自己的 stream 或 green context 上連續跑 N 步。
 - prefill 用 SGLang 的 breakable prefill graph（chunk 2048，attention 仍是 eager），在另一條 stream 或 green context 上連續跑。
 
 Smoke 有兩個不符預期的結果，所以停下，沒有繞道：
 
-1. **在一般 stream capture 的 CUDA graph，replay 到 green-context stream 時不受 SM 分區限制。【已證】** job 847812 hgpn036，\`src/pd/x3_graphgc.py\`，bf16 matmul 8192³，各 4 次中位數，ms：
+1. **在一般 stream capture 的 CUDA graph，replay 到 green-context stream 時不受 SM 分區限制。【已證】** job 847812 hgpn036，`src/pd/x3_graphgc.py`，bf16 matmul 8192³，各 4 次中位數，ms：
 
    | 分區 | eager 整卡 | eager 在分區 | graph（一般 stream capture）在分區 replay | graph（在分區 stream capture）在分區 replay |
    |--:|--:|--:|--:|--:|
@@ -738,9 +738,9 @@ Smoke 有兩個不符預期的結果，所以停下，沒有繞道：
      - async smoke（847575）裡，decode 在 64 SM 分區用 graph 單跑每步 15.75 ms，等於整卡的 15.89 ms；eager 在 64 SM 上是 22.4 ms。prefill 在分區內也與整卡一樣快。
      - 在 green context 內做的 fused_moe tune（847513／847514）時間與整卡 tune 完全相同（M=128：up 67.1、down 39.3 µs）。tuner 計時用的是 graph replay，**這兩組 tune 結果作廢**，已改成在 green-context stream 上 capture 後重跑。
    - **不受影響的。** 先前在 green context 上的量測都走 eager：gc（846870）、gc2（847077）、x1dec（847238）、fa3dec（847517）、X1，結果仍有效。
-   - **SGLang pdmux 不受影響。** 原始碼 \`decode_cuda_graph_runner.py\` 的 \`capture\` 在 pdmux 時對每個 stream group 用 \`graph_capture(stream=sg[1])\`，也就是在該組的 decode stream 上 capture。S 系列 pdmux 的 decode graph 因此有遵守分區。這點是讀碼結論，沒有另外實驗。
-2. **兩條 stream 並行（不加 \`CUDA_LAUNCH_BLOCKING\`）時出現 \`illegal memory access\`。【已證：現象；原因未查】**
-   - 第一次 async smoke（847498）在 warmup 時就出錯。加 \`CUDA_LAUNCH_BLOCKING=1\` 後（847575）不再出錯，但所有 kernel 都被序列化，量到的數字不代表並行，作廢。
+   - **SGLang pdmux 不受影響。** 原始碼 `decode_cuda_graph_runner.py` 的 `capture` 在 pdmux 時對每個 stream group 用 `graph_capture(stream=sg[1])`，也就是在該組的 decode stream 上 capture。S 系列 pdmux 的 decode graph 因此有遵守分區。這點是讀碼結論，沒有另外實驗。
+2. **兩條 stream 並行（不加 `CUDA_LAUNCH_BLOCKING`）時出現 `illegal memory access`。【已證：現象；原因未查】**
+   - 第一次 async smoke（847498）在 warmup 時就出錯。加 `CUDA_LAUNCH_BLOCKING=1` 後（847575）不再出錯，但所有 kernel 都被序列化，量到的數字不代表並行，作廢。
    - 推論：decode graph 的 replay 準備與 prefill（breakable graph 或 eager attention）在 SGLang 內部共用某些 GPU buffer（attention metadata 或 page table 類），兩條 stream 之間沒有排序就會競爭。沒有用 compute-sanitizer 驗證。
 
 **要恢復這條線需要的決定（待 coordinator／使用者）。**
@@ -752,8 +752,8 @@ Smoke 有兩個不符預期的結果，所以停下，沒有繞道：
 
 ## X1（續）：每 SM 約 155 GB/s 封頂是哪一層（job 847509 hgpn008）
 
-- **方法。** ncu 量 \`x1bw\` 的單次執行（512 MB；LDG 為 bps2_th1024_U4，TMA 為 bps2_chunk16384_S6）。
-- **工具。** \`results/a0/x1_847509/x1ncu_*.csv\`。
+- **方法。** ncu 量 `x1bw` 的單次執行（512 MB；LDG 為 bps2_th1024_U4，TMA 為 bps2_chunk16384_S6）。
+- **工具。** `results/a0/x1_847509/x1ncu_*.csv`。
 
 | SM | 種類 | DRAM GB/s | DRAM % | L2 % | L1tex % | xbar→L1 % | warp 活躍 % | long-scoreboard stall |
 |--:|--|--:|--:|--:|--:|--:|--:|--:|
@@ -777,8 +777,8 @@ Smoke 有兩個不符預期的結果，所以停下，沒有繞道：
 ## A1 前置（續）：FA3 decode 在少 SM 下的 num_splits 掃描（job 847517 hgpn013）
 
 - **方法。** DECODE 路徑，ctx 1536，48 層，時間包含 combine kernel（整個 backend 呼叫），5 次中位數。
-- **num_splits 注入。** 用 wrapper 注入 \`flash_attn_with_kvcache\`。
-- **工具。** \`pdm.py --vp-mode fa3dec\`；全表見 \`results/a0/pqk_847517/summary.md\`。
+- **num_splits 注入。** 用 wrapper 注入 `flash_attn_with_kvcache`。
+- **工具。** `pdm.py --vp-mode fa3dec`；全表見 `results/a0/pqk_847517/summary.md`。
 
 | bs | SM | auto | 1 | 2 | 4 | 8 | 16 | 最佳 vs auto |
 |--:|--:|--:|--:|--:|--:|--:|--:|--:|
@@ -791,5 +791,5 @@ Smoke 有兩個不符預期的結果，所以停下，沒有繞道：
 - num_splits 2～16 的時間與 auto 完全相同（差 ≤0.02 ms）；只有 1 略快（1%～2%）。
 
 **推論。**
-- 呼叫端給的 num_splits 在 decode 路徑大概沒有生效。decode 帶了預先算好的 scheduler_metadata，split 數由 GPU 端的 \`prepare_varlen_num_blocks\` 重算；這與 IDEAS_FROM_QWEN 引用的 qwen 紀錄一致。
+- 呼叫端給的 num_splits 在 decode 路徑大概沒有生效。decode 帶了預先算好的 scheduler_metadata，split 數由 GPU 端的 `prepare_varlen_num_blocks` 重算；這與 IDEAS_FROM_QWEN 引用的 qwen 紀錄一致。
 - 要真的改 split 數，必須連 scheduler_metadata 一起重算。decode 少 SM 變慢的拆解等 x4 的 ncu 結果。

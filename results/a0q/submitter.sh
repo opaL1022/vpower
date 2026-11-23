@@ -19,7 +19,16 @@ while [ -s $Q ]; do
     if echo "$out" | grep -q "Submitted batch job"; then
       echo "$(date +%T) $(echo $out | awk '{print $4}') $line" >> $LOG; sed -i 1d $Q
     else
-      echo "$(date +%T) FAIL $out" >> $LOG; sleep 60
+      echo "$(date +%T) FAIL $out" >> $LOG
+      if echo "$out" | grep -q "timed out"; then
+        # sbatch may have succeeded despite the timeout: look for a job with this -J submitted in the last 3 min
+        jn=$(echo "$line" | sed -n 's/.*-J \([^ ]*\).*/\1/p')
+        sleep 30
+        hit=$(ssh nano4 "squeue -h -u \$USER -n $jn -o '%i %V'" 2>/dev/null | while read id t; do
+                [ $(( $(date +%s) - $(date -d "$t" +%s) )) -lt 180 ] && echo $id; done | tail -1)
+        if [ -n "$hit" ]; then echo "$(date +%T) $hit (recovered after timeout) $line" >> $LOG; sed -i 1d $Q; continue; fi
+      fi
+      sleep 60
     fi
   else
     sleep 60

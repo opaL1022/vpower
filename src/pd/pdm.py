@@ -1105,6 +1105,68 @@ def gc2bench(mr, T, corpus, dec_all, pctx, off, reps, bss, pcfg, gemm_ns):
         x["st"].free()
     return off
 
+
+# ---- X1DEC: real decode kernels under SM limits. DECODE-mode batch (eager, --disable-cuda-graph), forward on a
+# green-context stream with K 8-SM groups (K*8 SMs) or the whole GPU; hook timing gives MoE (mlp) and FA3 decode (attn).
+@torch.no_grad()
+def x1dec(mr, T, dec_all, reps, bss):
+    import ctypes
+    from torch.cuda.streams import ExternalStream
+    lib = ctypes.CDLL(os.environ.get("VP_GC_LIB", "vp_gc.so"))
+    dev = torch.device("cuda")
+    streams = {}
+    for k in (1, 2, 3, 4, 6, 8, 12, 15):
+        gd = list(range(k)); gp = [g for g in range(16) if g not in gd] or [15]
+        A = (ctypes.c_int * len(gp))(*gp); B = (ctypes.c_int * len(gd))(*gd)
+        out = (ctypes.c_ulonglong * 2)(); sms = (ctypes.c_int * 2)()
+        if lib.vp_gc_streams(A, len(gp), B, len(gd), out, sms) != 0:
+            log(f"x1dec: green ctx for {k} groups failed"); continue
+        streams[int(sms[1])] = ExternalStream(stream_ptr=out[1], device=dev)
+    streams[torch.cuda.get_device_properties(0).multi_processor_count] = torch.cuda.Stream()
+    log(f"x1dec: SM counts {sorted(streams)}")
+    for bs in bss:
+        st = Step(mr, dec_all[:bs], None, 0, 0, 0, None, mode="decode")
+        for w in range(2):
+            for n, s_ in streams.items():
+                with torch.cuda.stream(s_):
+                    timed_forward(mr, T, st.fb)
+        QA_MS[0], SEG_MS[0] = 100.0, 40.0
+        for rep in range(reps):
+            order = list(streams); random.Random(600 + rep).shuffle(order)
+            for n in order:
+                with torch.cuda.stream(streams[n]):
+                    r = timed_forward(mr, T, st.fb)
+                dump("x1dec.jsonl", dict(bs=bs, nsm=n, rep=rep, total=r["total"], keys=r["keys"], qa_ok=r["qa_ok"],
+                                         gpu=gpu_state()))
+        st.free()
+        log(f"x1dec bs={bs} done")
+
+
+# ---- DGSMS: DeepGEMM num_sms sweep on the WHOLE GPU for the dense FP8 linears (qkv_proj, o_proj), 48 layers each.
+@torch.no_grad()
+def dgsms(mr, reps, ns):
+    import deep_gemm
+    layers = mr.model.model.layers
+    d0 = deep_gemm.get_num_sms()
+    mods = {"qkv": [l.self_attn.qkv_proj for l in layers], "o": [l.self_attn.o_proj for l in layers]}
+    for n in ns:
+        X = {k: torch.randn(n, v[0].input_size, device="cuda", dtype=torch.bfloat16) for k, v in mods.items()}
+        for nsm in (d0, 128, 124, 120, 112, 104, 100, 96, 88, 84, 76, 66):
+            deep_gemm.set_num_sms(nsm)
+            for k, ms in mods.items():
+                def one():
+                    torch.cuda.synchronize(); sleep_ms(30)
+                    e0 = torch.cuda.Event(enable_timing=True); e1 = torch.cuda.Event(enable_timing=True)
+                    e0.record()
+                    for m in ms:
+                        m(X[k])
+                    e1.record(); torch.cuda.synchronize(); return e0.elapsed_time(e1)
+                one(); one()
+                t = [one() for _ in range(reps)]
+                dump("dgsms.jsonl", dict(n=n, num_sms=nsm, mod=k, ms=t, med=statistics.median(t)))
+            deep_gemm.set_num_sms(d0)
+        log(f"dgsms n={n} done")
+
 # ---- M4: one prefill under ncu (NVTX range "vpm4")
 @torch.no_grad()
 def m4(mr, T, corpus, off, n):
@@ -1201,6 +1263,10 @@ def work(server_args, port_args, bench_args, gpu_id, tp_rank):
         torch.cuda.set_sync_debug_mode(0)
         log(f"dbg: {len(seen)} synchronizing torch ops in one mixed EXTEND forward")
         st.free()
+    if mode == "dgsms":
+        dgsms(mr, reps, [int(x) for x in VP.vp_n.split(",")])
+    if mode == "x1dec":
+        x1dec(mr, T, dec_all, reps, bss)
     if mode == "dumptopk":
         off = dumptopk(mr, T, corpus, off, os.path.join(OUT, "topk"))
     if mode == "fafix":

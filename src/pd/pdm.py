@@ -770,6 +770,187 @@ def moecfg(mr, T, corpus, dec_all, off, reps, bss, ns):
     fm.try_get_optimal_moe_config = orig
     return off
 
+
+# ---- shared helpers for attention-replay modes
+def _attn_ctx(mr):
+    layers = mr.model.model.layers
+    attn = [l.self_attn.attn for l in layers]
+    a0 = attn[0]
+    return mr.attn_backend, attn, (a0.tp_q_head_num, a0.tp_k_head_num, a0.qk_head_dim)
+
+
+def _mkx(be, st, hd3, seed=0):
+    hq, hk, hd = hd3
+    g = torch.Generator(device="cuda").manual_seed(seed)
+    T_ = st.fb.input_ids.shape[0]
+    q = torch.randn(T_, hq * hd, device="cuda", dtype=torch.bfloat16, generator=g)
+    k = torch.randn(T_, hk * hd, device="cuda", dtype=torch.bfloat16, generator=g)
+    v = torch.randn(T_, hk * hd, device="cuda", dtype=torch.bfloat16, generator=g)
+    be.init_forward_metadata(st.fb)
+    return dict(st=st, md=be.forward_metadata, q=q, k=k, v=v)
+
+
+def _call(be, attn, x, li, splits=None):
+    be.forward_metadata = x["md"]
+    if splits is None:
+        return be.forward(x["q"], x["k"], x["v"], attn[li], x["st"].fb, save_kv_cache=True)
+    old = be.num_splits; be.num_splits = splits
+    try:
+        return be.forward(x["q"], x["k"], x["v"], attn[li], x["st"].fb, save_kv_cache=True)
+    finally:
+        be.num_splits = old
+
+
+# ---- FAFIX: does num_splits=1 for mixed batches remove the combine cost, and is it numerically identical?
+@torch.no_grad()
+def fafix(mr, T, corpus, dec_all, off, reps, bss, ns):
+    from sglang.srt.model_executor.forward_context import forward_context, ForwardContext
+    be, attn, hd3 = _attn_ctx(mr)
+    nl = len(attn)
+    def seg(f):
+        torch.cuda.synchronize(); sleep_ms(QA_MS[0])
+        evs = []
+        for li in range(nl):
+            if li > 0 and li % 8 == 0:
+                sleep_ms(SEG_MS[0])
+            a = torch.cuda.Event(enable_timing=True); a.record(); f(li)
+            b = torch.cuda.Event(enable_timing=True); b.record(); evs.append((a, b))
+        torch.cuda.synchronize()
+        return sum(a.elapsed_time(b) for a, b in evs)
+    for bs in bss:
+        for n in ns:
+            st = Step(mr, dec_all[:bs], None, 0, n, off, corpus); off += n + 3
+            x = _mkx(be, st, hd3)
+            with forward_context(ForwardContext(attn_backend=be)):
+                o0 = _call(be, attn, x, 0).float().clone(); o1 = _call(be, attn, x, 0, splits=1).float().clone()
+                diff = (o0 - o1).abs().max().item(); rel = ((o0 - o1).abs().max() / o0.abs().max()).item()
+                for w in range(3):
+                    seg(lambda li: _call(be, attn, x, li)); seg(lambda li: _call(be, attn, x, li, 1))
+                t0 = [seg(lambda li: _call(be, attn, x, li)) for r in range(reps)]
+                t1 = [seg(lambda li: _call(be, attn, x, li, 1)) for r in range(reps)]
+            # full forward: default vs num_splits=1 on every extend call of this mixed batch
+            out_a = mr.forward(st.fb).logits_output.next_token_logits.float().clone()
+            old = be.num_splits; be.num_splits = 1
+            out_b = mr.forward(st.fb).logits_output.next_token_logits.float().clone()
+            be.num_splits = old
+            agree = int((out_a.argmax(-1) == out_b.argmax(-1)).sum().item())
+            ldiff = (out_a - out_b).abs().max().item()
+            dump("fafix.jsonl", dict(bs=bs, n=n, attn_default=t0, attn_split1=t1, attn_maxabs=diff, attn_rel=rel,
+                                     argmax_agree=agree, rows=int(out_a.shape[0]), logit_maxabs=ldiff))
+            log(f"fafix bs={bs} n={n}: attn {statistics.median(t0):.2f} -> {statistics.median(t1):.2f} ms, "
+                f"maxabs {diff:.3g}, argmax {agree}/{out_a.shape[0]}, logit maxabs {ldiff:.3g}")
+            st.free()
+    return off
+
+
+# ---- GC: M3 attention replay with decode / prefill on green-context streams (vp_gc.so, 8-SM groups)
+@torch.no_grad()
+def gcbench(mr, T, corpus, dec_all, pctx, off, reps, bss, pcfg):
+    import ctypes, json as _j
+    from torch.cuda.streams import ExternalStream
+    from sglang.srt.model_executor.forward_context import forward_context, ForwardContext
+    lib = ctypes.CDLL(os.environ.get("VP_GC_LIB", "vp_gc.so"))
+    be, attn, hd3 = _attn_ctx(mr)
+    nl = len(attn)
+    dev = torch.device("cuda")
+    main = torch.cuda.current_stream()
+    full_hi = torch.cuda.Stream(priority=-1); full_lo = torch.cuda.Stream(priority=0)
+    def smids(s):
+        buf = (ctypes.c_int * 256)(); n = lib.vp_gc_smids(ctypes.c_ulonglong(s.cuda_stream), buf, 256); return n
+    splits = {}
+    for ndg in (4, 6, 8):  # decode gets ndg 8-SM groups (32/48/64 SMs), prefill gets the rest
+        gd = list(range(ndg)); gp = [g for g in range(16) if g not in gd]  # 15 x 8 SMs + remainder (id 15, 12 SMs)
+        A = (ctypes.c_int * len(gp))(*gp); B = (ctypes.c_int * len(gd))(*gd)
+        out = (ctypes.c_ulonglong * 2)(); sms = (ctypes.c_int * 2)()
+        rc = lib.vp_gc_streams(A, len(gp), B, len(gd), out, sms)
+        if rc != 0:
+            log(f"gc: vp_gc_streams failed rc={rc} for {ndg} groups"); continue
+        sP = ExternalStream(stream_ptr=out[0], device=dev); sD = ExternalStream(stream_ptr=out[1], device=dev)
+        splits[ndg] = (sD, sP, int(sms[1]), int(sms[0]), smids(sD), smids(sP))
+        log(f"gc split {ndg}: decode {sms[1]} SMs (probe {smids(sD)}), prefill {sms[0]} SMs (probe {smids(sP)})")
+    D = {bs: _mkx(be, Step(mr, dec_all[:bs], None, 0, 0, 0, None, mode="decode"), hd3) for bs in bss}
+    P = {}
+    for (c, n) in pcfg:
+        P[(c, n)] = _mkx(be, Step(mr, [], pctx, c, n, off, corpus), hd3); off += n + 3
+    def run(d, p, sD, sP):
+        torch.cuda.synchronize(); sleep_ms(QA_MS[0])
+        t0 = torch.cuda.Event(enable_timing=True); t0.record(main)
+        seg_start, bad, evs = t0, 0, []
+        with forward_context(ForwardContext(attn_backend=be)):
+            for li in range(nl):
+                if li > 0 and li % 8 == 0:
+                    if seg_start.query(): bad += 1
+                    sleep_ms(SEG_MS[0]); seg_start = torch.cuda.Event(enable_timing=True); seg_start.record(main)
+                st = torch.cuda.Event(enable_timing=True); st.record(main)
+                de = pe = None
+                if d is not None:
+                    sD.wait_event(st)
+                    with torch.cuda.stream(sD):
+                        _call(be, attn, d, li); de = torch.cuda.Event(enable_timing=True); de.record(sD)
+                    main.wait_event(de)
+                if p is not None:
+                    sP.wait_event(st)
+                    with torch.cuda.stream(sP):
+                        _call(be, attn, p, li); pe = torch.cuda.Event(enable_timing=True); pe.record(sP)
+                    main.wait_event(pe)
+                jn = torch.cuda.Event(enable_timing=True); jn.record(main); evs.append((st, de, pe, jn))
+        if seg_start.query(): bad += 1
+        torch.cuda.synchronize()
+        if bad:
+            QA_MS[0] = min(1000.0, QA_MS[0] * 1.5); SEG_MS[0] = min(500.0, SEG_MS[0] * 1.5)
+        span = sum(a.elapsed_time(j) for a, _, _, j in evs)
+        dd = sum(a.elapsed_time(x) for a, x, _, _ in evs if x is not None)
+        pp = sum(a.elapsed_time(x) for a, _, x, _ in evs if x is not None)
+        return dict(span=span, d=dd, p=pp, qa_ok=int(bad == 0))
+    # FA3 grid under green context (profiler, layer 0)
+    try:
+        from torch.profiler import profile, ProfilerActivity
+        for nm, (s_, x) in {"full": (full_lo, P[pcfg[-1]]), **{f"gcP{k}": (v[1], P[pcfg[-1]]) for k, v in splits.items()},
+                            **{f"gcD{k}": (v[0], D[bss[-1]]) for k, v in splits.items()}}.items():
+            with profile(activities=[ProfilerActivity.CUDA]) as prof:
+                with forward_context(ForwardContext(attn_backend=be)):
+                    with torch.cuda.stream(s_):
+                        _call(be, attn, x, 0)
+                torch.cuda.synchronize()
+            tf = os.path.join(OUT, "tmp", f"gc_{nm}.trace.json"); prof.export_chrome_trace(tf)
+            ev = _j.load(open(tf)).get("traceEvents", [])
+            ks = [dict(name=e["name"][:90], grid=e.get("args", {}).get("grid"), us=e.get("dur"))
+                  for e in ev if e.get("cat") == "kernel"]
+            os.remove(tf)
+            dump("gc_grid.jsonl", dict(variant=nm, kernels=ks))
+    except Exception as e:
+        log("gc grid probe failed", repr(e))
+    jobs = []
+    for bs in bss:
+        jobs.append(("D", bs, None, "full")); 
+        for k in splits: jobs.append(("D", bs, None, k))
+    for cn in pcfg:
+        jobs.append(("P", None, cn, "full"))
+        for k in splits: jobs.append(("P", None, cn, k))
+    for bs in bss:
+        for cn in pcfg:
+            jobs.append(("C", bs, cn, "full"))
+            for k in splits: jobs.append(("C", bs, cn, k))
+    def do(kind, bs, cn, sp):
+        if sp == "full":
+            sD, sP = full_hi, full_lo
+        else:
+            sD, sP = splits[sp][0], splits[sp][1]
+        return run(D[bs] if kind in ("D", "C") else None, P[cn] if kind in ("P", "C") else None, sD, sP)
+    for w in range(2):
+        for j in jobs: do(*j)
+    QA_MS[0], SEG_MS[0] = 100.0, 40.0
+    for rep in range(reps):
+        order = list(jobs); random.Random(400 + rep).shuffle(order)
+        for kind, bs, cn, sp in order:
+            r = do(kind, bs, cn, sp)
+            dump("gc.jsonl", dict(kind=kind, bs=bs, c=cn[0] if cn else None, n=cn[1] if cn else None,
+                                  split=sp, dec_sms=(splits[sp][2] if sp != "full" else 132), rep=rep, **r, gpu=gpu_state()))
+        log(f"gc round {rep} done")
+    for x in list(D.values()) + list(P.values()):
+        x["st"].free()
+    return off
+
 # ---- M4: one prefill under ncu (NVTX range "vpm4")
 @torch.no_grad()
 def m4(mr, T, corpus, off, n):
@@ -866,6 +1047,11 @@ def work(server_args, port_args, bench_args, gpu_id, tp_rank):
         torch.cuda.set_sync_debug_mode(0)
         log(f"dbg: {len(seen)} synchronizing torch ops in one mixed EXTEND forward")
         st.free()
+    if mode == "fafix":
+        off = fafix(mr, T, corpus, dec_all, off, reps, bss, ns)
+    if mode == "gc":
+        pcfg = [tuple(int(x) for x in t.split(",")) for t in VP.vp_p.split(";")]
+        off = gcbench(mr, T, corpus, dec_all, pctx, off, reps, bss, pcfg)
     if mode == "moecfg":
         off = moecfg(mr, T, corpus, dec_all, off, reps, bss, ns)
     if mode in ("art", "m1art"):

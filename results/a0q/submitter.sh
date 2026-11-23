@@ -1,0 +1,18 @@
+#!/bin/bash
+# feeds queue.txt lines (one sbatch command each, run in /work/$USER/vp on nano4) while my job count < LIMIT
+Q=/home/<user>/Documents/vpower/results/a0q/queue.txt; LOG=/home/<user>/Documents/vpower/results/a0q/submitted.txt; LIMIT=${LIMIT:-9}
+while [ -s $Q ]; do
+  n=$(ssh nano4 'squeue -h -u $USER | wc -l' 2>/dev/null) || { sleep 60; continue; }
+  if [ "$n" -lt "$LIMIT" ]; then
+    line=$(head -1 $Q)
+    out=$(ssh nano4 "cd /work/\$USER/vp; $line" 2>&1)
+    if echo "$out" | grep -q "Submitted batch job"; then
+      echo "$(date +%T) $(echo $out | awk '{print $4}') $line" >> $LOG; sed -i 1d $Q
+    else
+      echo "$(date +%T) FAIL $out" >> $LOG; sleep 60
+    fi
+  else
+    sleep 60
+  fi
+done
+echo "queue empty $(date +%T)" >> $LOG

@@ -4,7 +4,7 @@
 #SBATCH --nodes=1
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=10
-#SBATCH --mem=64G
+#SBATCH --mem=200G
 #SBATCH --exclude=25a-hgpn010
 #SBATCH --time=00:29:00
 #SBATCH --no-requeue
@@ -17,11 +17,13 @@ umask 077
 VP_DIR="${VP_DIR:-/work/$USER/vp}"
 cd "$VP_DIR" || exit 1
 TAG="${TAG:-a0}"
-OUT="$VP_DIR/${TAG}_$SLURM_JOB_ID"; mkdir -p "$OUT" "$OUT/tmp"
+OUT="$VP_DIR/${TAG}_${SLURM_JOB_ID}${SUBID:-}"; mkdir -p "$OUT" "$OUT/tmp"
 R=$(ls -d $HOME/q?ub/root); PY=$R/venv/sglang/bin/python3
 export PATH=$R/venv/sglang/bin:/usr/local/cuda/bin:$PATH CUDA_HOME=/usr/local/cuda TMPDIR="$OUT/tmp"
 export HF_HOME="$HOME/hfh" HF_HUB_OFFLINE=1 FLASHINFER_WORKSPACE_BASE=$R/flashinfer-cache TRITON_CACHE_DIR=$R/cache/triton
 export DG_JIT_CACHE_DIR="$VP_DIR/dgcache"
+# MOECFG=<dir>: use locally tuned fused_moe configs (<dir>/configs/triton_<ver>/..., up + _down) for every arm
+[ -n "$MOECFG" ] && export SGLANG_MOE_CONFIG_DIR=$MOECFG
 case "${MODEL:-30b}" in
   8b) M=/work/$USER/models/Qwen3-8B-FP8 ;;
   *)  M=/work/$USER/models/Qwen3-30B-A3B-Instruct-2507-FP8 ;;
@@ -31,11 +33,11 @@ case "${WL:-a}" in
   b) IN=512; OL=512 ;;
 esac
 PORT=$((31000 + RANDOM % 2000))
-echo "== node $(hostname) $(date -Is) port $PORT model $M wl=$WL in=$IN out=$OL arms=$ARMS rates=$RATES nreq=${NREQ:-1000}"
-RS=$(nvidia-smi --query-gpu=clocks_event_reasons.active --format=csv,noheader | head -1)
-nvidia-smi --query-gpu=name,temperature.gpu,power.draw,clocks.sm,clocks_event_reasons.active --format=csv,noheader
+echo "== node $(hostname) $(date -Is) port $PORT model $M wl=$WL in=$IN out=$OL arms=$ARMS rates=$RATES nreq=${NREQ:-1000} moecfg=${MOECFG:-default}"
+RS=$(nvidia-smi -i ${CUDA_VISIBLE_DEVICES:-0} --query-gpu=clocks_event_reasons.active --format=csv,noheader | head -1)
+nvidia-smi -i ${CUDA_VISIBLE_DEVICES:-0} --query-gpu=name,temperature.gpu,power.draw,clocks.sm,clocks_event_reasons.active --format=csv,noheader
 if [ $(( RS & 0x88 )) -ne 0 ]; then echo "HW power brake / slowdown on idle GPU -> exit 3"; exit 3; fi
-nvidia-smi --query-gpu=timestamp,clocks.sm,power.draw,temperature.gpu,clocks_event_reasons.active --format=csv -lms 1000 > $OUT/gpu.csv 2>&1 &
+nvidia-smi -i ${CUDA_VISIBLE_DEVICES:-0} --query-gpu=timestamp,clocks.sm,power.draw,temperature.gpu,clocks_event_reasons.active --format=csv -lms 1000 > $OUT/gpu.csv 2>&1 &
 SMI=$!
 # CPU pinning (same for every arm): server gets the job's CPUs minus the last 2, bench client gets the last 2
 read SRV CLI < <(taskset -cp $$ | sed 's/.*: //' | $PY -c "
@@ -64,7 +66,7 @@ for arm in $ARMS; do
     pdprio)  extra="--chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path $OUT/pdmux.yaml"
              envp="PYTHONPATH=$VP_DIR/pyhook7 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=$VP_DIR/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_LOG=$OUT/$arm.ctl.csv" ;;
   esac
-  echo "== arm $arm $(date +%T) $(nvidia-smi --query-gpu=temperature.gpu,clocks_event_reasons.active --format=csv,noheader)"
+  echo "== arm $arm $(date +%T) $(nvidia-smi -i ${CUDA_VISIBLE_DEVICES:-0} --query-gpu=temperature.gpu,clocks_event_reasons.active --format=csv,noheader)"
   extra="$extra $ov"
   echo "   env: $envp  args: $BASE $extra  (taskset -c $SRV)" | sed "s#$HOME#~#g"
   env $envp timeout 1700 taskset -c $SRV $PY -m sglang.launch_server $BASE $extra > $OUT/$arm.server.log 2>&1 &

@@ -13,7 +13,7 @@
 # Production reference: same decode reqs as a DECODE batch replayed through SGLang's decode CUDA graph.
 #
 # usage: python pdm.py <sglang server args> --vp-mode smoke|m1m2|m3|m4 --vp-out DIR [--vp-reps 5]
-import os, sys, json, time, random, argparse, glob, statistics, traceback
+import os, sys, json, time, random, argparse, glob, statistics, traceback, collections
 from array import array
 import numpy as np
 import torch
@@ -304,7 +304,7 @@ def plain_forward(mr, fb):
 def gpu_state():
     try:
         import pynvml
-        pynvml.nvmlInit(); h = pynvml.nvmlDeviceGetHandleByIndex(0)
+        pynvml.nvmlInit(); h = pynvml.nvmlDeviceGetHandleByIndex(int(os.environ.get("CUDA_VISIBLE_DEVICES", "0").split(",")[0] or 0))
         return dict(sm=pynvml.nvmlDeviceGetClockInfo(h, pynvml.NVML_CLOCK_SM),
                     pw=pynvml.nvmlDeviceGetPowerUsage(h) / 1000.0,
                     tc=pynvml.nvmlDeviceGetTemperature(h, pynvml.NVML_TEMPERATURE_GPU),
@@ -1151,7 +1151,9 @@ def dgsms(mr, reps, ns):
     mods = {"qkv": [l.self_attn.qkv_proj for l in layers], "o": [l.self_attn.o_proj for l in layers]}
     for n in ns:
         X = {k: torch.randn(n, v[0].input_size, device="cuda", dtype=torch.bfloat16) for k, v in mods.items()}
-        for nsm in (d0, 128, 124, 120, 112, 104, 100, 96, 88, 84, 76, 66):
+        sms_list = [int(x) for x in os.environ["VP_DG_SMS"].split(",")] if os.environ.get("VP_DG_SMS") else \
+            [d0, 128, 124, 120, 112, 104, 100, 96, 88, 84, 76, 66]
+        for nsm in sms_list:
             deep_gemm.set_num_sms(nsm)
             for k, ms in mods.items():
                 def one():
@@ -1164,8 +1166,317 @@ def dgsms(mr, reps, ns):
                 one(); one()
                 t = [one() for _ in range(reps)]
                 dump("dgsms.jsonl", dict(n=n, num_sms=nsm, mod=k, ms=t, med=statistics.median(t)))
+                if os.environ.get("VP_DG_NVTX"):
+                    # one labelled call (layer 0) for ncu / DG_PRINT_CONFIGS attribution
+                    torch.cuda.synchronize(); print(f"[vp] DG call {k} n={n} num_sms={nsm}", flush=True)
+                    torch.cuda.nvtx.range_push("dg"); torch.cuda.nvtx.range_push(f"{k}|{n}|{nsm}")
+                    ms[0](X[k]); torch.cuda.synchronize()
+                    torch.cuda.nvtx.range_pop(); torch.cuda.nvtx.range_pop()
             deep_gemm.set_num_sms(d0)
         log(f"dgsms n={n} done")
+
+
+# ---- ASYNC: decoupled (no fences) decode and prefill loops on separate streams / green contexts.
+# Single CPU thread enqueues both: decode steps (decode CUDA graph replay, DECODE-mode batch) on sD, prefill forwards
+# (SGLang breakable prefill CUDA graph; attention eager inside) on sP. Queues are kept a few items ahead using
+# event.query() only (no stream waits between the two). Per-step decode times come from consecutive end events on sD
+# (start events check the decode queue never ran dry); prefill throughput from prefill end events.
+# env: VP_ASYNC_SPLIT = 0 (whole GPU, decode stream high priority) or K (decode on K 8-SM groups, prefill on the rest)
+#      VP_ASYNC_LIM = 1: prefill side sized to its partition (FA3 sm_margin at prefill attention calls; DeepGEMM
+#      num_sms set during prefill-graph capture by the patch installed in cli()).
+_ASYNC_MARGIN = [0]
+
+
+@torch.no_grad()
+def asyncbench(mr, T, corpus, dec_all, pctx, off, bss, pcfg, nsteps):
+    import ctypes
+    import sglang.srt.layers.attention.flashattention_backend as fab
+    from torch.cuda.streams import ExternalStream
+    NSM = torch.cuda.get_device_properties(0).multi_processor_count
+    K = int(os.environ.get("VP_ASYNC_SPLIT", "0")); LIM = os.environ.get("VP_ASYNC_LIM", "0") == "1"
+    orig_fa = fab.flash_attn_with_kvcache
+    def fa_wrap(*a, **k):
+        if _ASYNC_MARGIN[0]:
+            k["sm_margin"] = _ASYNC_MARGIN[0]
+        return orig_fa(*a, **k)
+    fab.flash_attn_with_kvcache = fa_wrap
+    if K:
+        lib = ctypes.CDLL(os.environ.get("VP_GC_LIB", "vp_gc.so"))
+        gd = list(range(K)); gp = [g for g in range(16) if g not in gd]
+        A = (ctypes.c_int * len(gp))(*gp); B = (ctypes.c_int * len(gd))(*gd)
+        out = (ctypes.c_ulonglong * 2)(); sms = (ctypes.c_int * 2)()
+        assert lib.vp_gc_streams(A, len(gp), B, len(gd), out, sms) == 0
+        sD = ExternalStream(stream_ptr=out[1], device=torch.device("cuda")); sP = ExternalStream(stream_ptr=out[0], device=torch.device("cuda"))
+        dsm, psm = int(sms[1]), int(sms[0])
+    else:
+        sD = torch.cuda.Stream(priority=-1); sP = torch.cuda.Stream(priority=0); dsm = psm = NSM
+    margin = (NSM - psm) if (LIM and K) else 0
+    arm = ("full" if not K else f"gc{dsm}") + ("_lim" if LIM and K else "")
+    log(f"async arm {arm}: decode {dsm} SMs, prefill {psm} SMs, prefill sm_margin {margin}")
+    full_s = torch.cuda.Stream()
+
+    def dstep(st, s):
+        with torch.cuda.stream(s):
+            mr.forward(st.fb)
+    import deep_gemm
+    dg0 = deep_gemm.get_num_sms()
+    def pstep(st, s, m):
+        _ASYNC_MARGIN[0] = m
+        if m:
+            deep_gemm.set_num_sms(NSM - m)  # eager (non-graph) prefill GEMMs, if any
+        try:
+            with torch.cuda.stream(s):
+                mr.forward(st.fb)
+        finally:
+            _ASYNC_MARGIN[0] = 0
+            if m:
+                deep_gemm.set_num_sms(dg0)
+
+    def loop(dst, pst, n_dec, dec_s, pre_s, m, max_secs=20.0):
+        """returns per-step decode ms, decode gaps (ms), prefill completion times (s, GPU clock), CPU enqueue stats"""
+        torch.cuda.synchronize()
+        dE, dS, pE = [], [], []
+        dq = pq = 0
+        t0 = time.perf_counter()
+        base = torch.cuda.Event(enable_timing=True); base.record(dec_s if dst else pre_s)
+        if dst and pst:
+            pre_s.wait_event(base)  # common time origin only; no fence between the loops afterwards
+        while True:
+            dd = sum(1 for e in dE if e.query()); pd_ = sum(1 for e in pE if e.query())
+            if dst and len(dE) < n_dec and len(dE) - dd < 4:
+                s0 = torch.cuda.Event(enable_timing=True); s0.record(dec_s); dstep(dst, dec_s)
+                e = torch.cuda.Event(enable_timing=True); e.record(dec_s); dS.append(s0); dE.append(e)
+                continue
+            done_dec = (not dst) or (len(dE) >= n_dec and dE[-1].query())
+            if pst and not done_dec and len(pE) - pd_ < 2:
+                pstep(pst, pre_s, m); e = torch.cuda.Event(enable_timing=True); e.record(pre_s); pE.append(e)
+                continue
+            if pst and not dst and len(pE) < n_dec // 8 + 4 and len(pE) - pd_ < 2:
+                pstep(pst, pre_s, m); e = torch.cuda.Event(enable_timing=True); e.record(pre_s); pE.append(e)
+                continue
+            if done_dec and (dst or len(pE) >= n_dec // 8 + 4):
+                break
+            if time.perf_counter() - t0 > max_secs:
+                break
+            time.sleep(0.0002)
+        torch.cuda.synchronize()
+        steps = [dS[i].elapsed_time(dE[i]) for i in range(len(dE))]
+        gaps = [dE[i - 1].elapsed_time(dS[i]) for i in range(1, len(dE))]
+        pt = [base.elapsed_time(e) for e in pE]
+        dwin = (base.elapsed_time(dE[-1]) if dE else None)
+        return dict(steps=steps, gaps=gaps, ptimes=pt, dec_window_ms=dwin)
+
+    def summ(r, n_tok):
+        st = sorted(r["steps"][5:]) if r["steps"] else []
+        q = lambda p: st[min(len(st) - 1, int(len(st) * p))] if st else float("nan")
+        pt = r["ptimes"]
+        # prefill throughput over the decode window (concurrent) or over all prefill completions (alone)
+        if r["dec_window_ms"] and pt:
+            inwin = [t for t in pt if t <= r["dec_window_ms"]]
+            ptps = len(inwin) * n_tok / (r["dec_window_ms"] / 1e3)
+        elif len(pt) > 2:
+            ptps = (len(pt) - 1) * n_tok / ((pt[-1] - pt[0]) / 1e3)
+        else:
+            ptps = float("nan")
+        return dict(p50=q(.5), p90=q(.9), p99=q(.99), mean=statistics.mean(st) if st else float("nan"),
+                    gap_p99=(sorted(r["gaps"])[int(len(r["gaps"]) * .99)] if r["gaps"] else float("nan")),
+                    prefill_tok_s=ptps, n_steps=len(r["steps"]), n_prefill=len(pt))
+
+    D = {bs: Step(mr, dec_all[:bs], None, 0, 0, 0, None, mode="decode") for bs in bss}
+    P = {}
+    for (c, n) in pcfg:
+        P[(c, n)] = Step(mr, [], pctx, c, n, off, corpus); off += n + 3
+    # warmup (graph replay, prefill graph) on every stream used; each first use is synchronized and logged so a
+    # failure can be attributed to one (kind, stream) pair
+    for bs in bss:
+        for nm, s_ in (("full", full_s), ("dec_part", sD)):
+            for i in range(3):
+                dstep(D[bs], s_)
+                if i == 0:
+                    torch.cuda.synchronize(); log(f"async warmup ok: decode bs={bs} on {nm}")
+    for k in P:
+        for nm, s_, m in (("full", full_s, 0), ("pre_part", sP, margin)):
+            for i in range(2):
+                pstep(P[k], s_, m)
+                if i == 0:
+                    torch.cuda.synchronize(); log(f"async warmup ok: prefill {k} on {nm} (margin {m})")
+    torch.cuda.synchronize()
+    # grid probe: prefill kernels on sP (FA3 + DeepGEMM)
+    try:
+        from torch.profiler import profile, ProfilerActivity
+        import json as _j
+        with profile(activities=[ProfilerActivity.CUDA]) as prof:
+            pstep(P[pcfg[0]], sP, margin); torch.cuda.synchronize()
+        tf = os.path.join(OUT, "tmp", "async.trace.json"); prof.export_chrome_trace(tf)
+        ev = _j.load(open(tf)).get("traceEvents", []); os.remove(tf)
+        grids = collections.Counter((("fa3" if "FlashAttn" in e["name"] or "flash::" in e["name"] else "dg" if "deep_gemm" in e["name"] else "moe" if "fused_moe" in e["name"] else "other"),
+                                     str(e.get("args", {}).get("grid"))) for e in ev if e.get("cat") == "kernel")
+        g2 = {f"{a}:{b}": v for (a, b), v in grids.items() if a in ("fa3", "dg")}
+        dump("async_grid.jsonl", dict(arm=arm, grids=g2, n_kernels=sum(grids.values())))
+        log(f"async {arm} prefill grids: {g2}")
+    except Exception as e:
+        log("async grid probe failed", repr(e))
+    for bs in bss:
+        for k in P:
+            n_tok = k[1]
+            res = {}
+            res["dec_alone_full"] = summ(loop(D[bs], None, nsteps, full_s, None, 0), n_tok)
+            res["dec_alone_part"] = summ(loop(D[bs], None, nsteps, sD, None, 0), n_tok)
+            res["pre_alone_full"] = summ(loop(None, P[k], nsteps, None, full_s, 0), n_tok)
+            res["pre_alone_part"] = summ(loop(None, P[k], nsteps, None, sP, margin), n_tok)
+            res["concurrent"] = summ(loop(D[bs], P[k], nsteps, sD, sP, margin), n_tok)
+            # per-category decode kernel time per step (CUPTI via torch.profiler sees graph kernels), alone on the
+            # decode partition vs concurrent; kernels are attributed to the decode stream by stream id
+            try:
+                res["breakdown"] = {}
+                for nm, args in (("dec_alone_part", (D[bs], None, 20, sD, None, 0)),
+                                 ("concurrent", (D[bs], P[k], 20, sD, sP, margin))):
+                    from torch.profiler import profile, ProfilerActivity
+                    import json as _j
+                    with profile(activities=[ProfilerActivity.CUDA]) as prof:
+                        rr = loop(*args)
+                    tf = os.path.join(OUT, "tmp", "async_bd.trace.json"); prof.export_chrome_trace(tf)
+                    ev = [e for e in _j.load(open(tf)).get("traceEvents", []) if e.get("cat") == "kernel"]; os.remove(tf)
+                    per = collections.defaultdict(float); cnt = collections.Counter()
+                    streams_ = collections.Counter(e.get("args", {}).get("stream") for e in ev)
+                    if args[1] is None:
+                        dsid = streams_.most_common(1)[0][0]   # decode alone: only the decode stream runs kernels
+                        res["breakdown_stream"] = dsid
+                    else:
+                        dsid = res["breakdown_stream"]          # same sD object -> same stream id
+                    for e in ev:
+                        if e.get("args", {}).get("stream") != dsid:
+                            continue
+                        n_ = e["name"]
+                        cat = ("moe" if any(t in n_ for t in ("fused_moe", "moe_align", "count_and_sort", "act_and_mul", "moe_sum", "topk", "router", "nvjet"))
+                               else "attn" if ("flash" in n_.lower() or "FlashAttn" in n_) else "other")
+                        per[cat] += e.get("dur", 0); cnt[cat] += 1
+                    nst = max(1, len(rr["steps"]))
+                    res["breakdown"][nm] = {c: per[c] / nst / 1e3 for c in ("moe", "attn", "other")}
+                    res["breakdown"][nm]["n_steps"] = nst
+                log(f"async {arm} bs={bs} {k} breakdown (ms/step): " + json.dumps(res["breakdown"]))
+            except Exception as e:
+                log("async breakdown failed", repr(e))
+            dump("async.jsonl", dict(arm=arm, dec_sms=dsm, pre_sms=psm, margin=margin, bs=bs, c=k[0], n=k[1], **res,
+                                     gpu=gpu_state()))
+            c = res["concurrent"]
+            log(f"async {arm} bs={bs} c={k[0]} n={k[1]}: decode p50/p99 {c['p50']:.2f}/{c['p99']:.2f} ms "
+                f"(alone full {res['dec_alone_full']['p50']:.2f}, part {res['dec_alone_part']['p50']:.2f}); "
+                f"prefill {c['prefill_tok_s']:.0f} tok/s (alone full {res['pre_alone_full']['prefill_tok_s']:.0f}, "
+                f"part {res['pre_alone_part']['prefill_tok_s']:.0f})")
+    fab.flash_attn_with_kvcache = orig_fa
+    return off
+
+
+# ---- FA3DEC: FA3 decode attention on SM-limited green contexts, num_splits sweep (combine kernel included: the whole
+# backend call is timed). Under ncu (VP_FA3DEC_NCU=1) each (K, bs, splits) runs once, layer 0, inside NVTX "fd/<label>".
+_FD_SPLITS = [None]
+
+
+@torch.no_grad()
+def fa3dec(mr, T, dec_all, reps, bss):
+    import ctypes
+    import sglang.srt.layers.attention.flashattention_backend as fab
+    from torch.cuda.streams import ExternalStream
+    from sglang.srt.model_executor.forward_context import forward_context, ForwardContext
+    be, attn, hd3 = _attn_ctx(mr)
+    nl = len(attn); NSM = torch.cuda.get_device_properties(0).multi_processor_count
+    ncu = os.environ.get("VP_FA3DEC_NCU", "0") == "1"
+    orig_fa = fab.flash_attn_with_kvcache
+    def fa_wrap(*a, **k):
+        if _FD_SPLITS[0] is not None:
+            k["num_splits"] = _FD_SPLITS[0]
+        return orig_fa(*a, **k)
+    fab.flash_attn_with_kvcache = fa_wrap
+    lib = ctypes.CDLL(os.environ.get("VP_GC_LIB", "vp_gc.so"))
+    streams = {NSM: torch.cuda.Stream()}
+    for k in (4, 6, 8):
+        gd = list(range(k)); gp = [g for g in range(16) if g not in gd]
+        A = (ctypes.c_int * len(gp))(*gp); B = (ctypes.c_int * len(gd))(*gd)
+        out = (ctypes.c_ulonglong * 2)(); sms = (ctypes.c_int * 2)()
+        if lib.vp_gc_streams(A, len(gp), B, len(gd), out, sms) == 0:
+            streams[int(sms[1])] = ExternalStream(stream_ptr=out[1], device=torch.device("cuda"))
+    D = {bs: _mkx(be, Step(mr, dec_all[:bs], None, 0, 0, 0, None, mode="decode"), hd3) for bs in bss}
+    splits = [None, 1, 2, 3, 4, 6, 8, 12, 16]
+    def run48(x, s_):
+        torch.cuda.synchronize(); sleep_ms(QA_MS[0])
+        with torch.cuda.stream(s_):
+            e0 = torch.cuda.Event(enable_timing=True); e0.record(s_)
+            with forward_context(ForwardContext(attn_backend=be)):
+                for li in range(nl):
+                    if li > 0 and li % 16 == 0:
+                        pass
+                    _call(be, attn, x, li)
+            e1 = torch.cuda.Event(enable_timing=True); e1.record(s_)
+        torch.cuda.synchronize(); return e0.elapsed_time(e1)
+    for nsm, s_ in sorted(streams.items()):
+        for bs in bss:
+            for sp in splits:
+                _FD_SPLITS[0] = sp
+                lab = f"{nsm}|{bs}|{sp if sp is not None else 'auto'}"
+                if ncu:
+                    with torch.cuda.stream(s_):
+                        with forward_context(ForwardContext(attn_backend=be)):
+                            _call(be, attn, D[bs], 0); torch.cuda.synchronize()
+                            torch.cuda.nvtx.range_push("fd"); torch.cuda.nvtx.range_push(lab)
+                            _call(be, attn, D[bs], 0)
+                            torch.cuda.nvtx.range_pop(); torch.cuda.nvtx.range_pop()
+                    torch.cuda.synchronize()
+                    continue
+                for w in range(2): run48(D[bs], s_)
+                t = [run48(D[bs], s_) for _ in range(reps)]
+                dump("fa3dec.jsonl", dict(nsm=nsm, bs=bs, splits=sp, ms=t, med=statistics.median(t)))
+                _FD_SPLITS[0] = None
+            log(f"fa3dec nsm={nsm} bs={bs} done")
+    _FD_SPLITS[0] = None
+    fab.flash_attn_with_kvcache = orig_fa
+
+
+# ---- DECNCU: decode kernels (bs=128 DECODE batch, eager) on green contexts of K*8 SMs and the whole GPU, layer 1 only
+# inside NVTX "dn" with inner "<nsm>|L1:<module>" ranges, for ncu. VP_DN_SPLITS overrides FA3 decode num_splits.
+@torch.no_grad()
+def decncu(mr, T, dec_all, bss):
+    import ctypes
+    import sglang.srt.layers.attention.flashattention_backend as fab
+    from torch.cuda.streams import ExternalStream
+    sp = os.environ.get("VP_DN_SPLITS")
+    if sp:
+        orig_fa = fab.flash_attn_with_kvcache
+        def fa_wrap(*a, **k):
+            if k.get("max_seqlen_q", 2) == 1:
+                k["num_splits"] = int(sp)
+            return orig_fa(*a, **k)
+        fab.flash_attn_with_kvcache = fa_wrap
+    lib = ctypes.CDLL(os.environ.get("VP_GC_LIB", "vp_gc.so"))
+    NSM = torch.cuda.get_device_properties(0).multi_processor_count
+    streams = {NSM: torch.cuda.Stream()}
+    for k in [int(x) for x in os.environ.get("VP_DN_GROUPS", "6,8").split(",")]:
+        gd = list(range(k)); gp = [g for g in range(16) if g not in gd]
+        A = (ctypes.c_int * len(gp))(*gp); B = (ctypes.c_int * len(gd))(*gd)
+        out = (ctypes.c_ulonglong * 2)(); sms = (ctypes.c_int * 2)()
+        if lib.vp_gc_streams(A, len(gp), B, len(gd), out, sms) == 0:
+            streams[int(sms[1])] = ExternalStream(stream_ptr=out[1], device=torch.device("cuda"))
+    L1 = mr.model.model.layers[1]
+    state = {"on": False, "nsm": 0}
+    def pre(m, a):
+        if state["on"]:
+            torch.cuda.nvtx.range_push("dn"); torch.cuda.nvtx.range_push(f"{state['nsm']}")
+    def post(m, a, o):
+        if state["on"]:
+            torch.cuda.nvtx.range_pop(); torch.cuda.nvtx.range_pop()
+    h1 = L1.register_forward_pre_hook(pre); h2 = L1.register_forward_hook(post)
+    T.nvtx = True  # module ranges L<i>:<module> inside (attribution of kernels to mlp / attn)
+    for bs in bss:
+        st = Step(mr, dec_all[:bs], None, 0, 0, 0, None, mode="decode")
+        for nsm, s_ in sorted(streams.items()):
+            with torch.cuda.stream(s_):
+                mr.forward(st.fb); torch.cuda.synchronize()        # warm, not profiled
+                state.update(on=True, nsm=f"{nsm}|bs{bs}")
+                mr.forward(st.fb); torch.cuda.synchronize()
+                state["on"] = False
+            log(f"decncu bs={bs} nsm={nsm} done")
+        st.free()
+    T.nvtx = False; h1.remove(); h2.remove()
 
 # ---- M4: one prefill under ncu (NVTX range "vpm4")
 @torch.no_grad()
@@ -1263,6 +1574,13 @@ def work(server_args, port_args, bench_args, gpu_id, tp_rank):
         torch.cuda.set_sync_debug_mode(0)
         log(f"dbg: {len(seen)} synchronizing torch ops in one mixed EXTEND forward")
         st.free()
+    if mode == "decncu":
+        decncu(mr, T, dec_all, bss)
+    if mode == "fa3dec":
+        fa3dec(mr, T, dec_all, reps, bss)
+    if mode == "async":
+        pcfg = [tuple(int(x) for x in t.split(",")) for t in VP.vp_p.split(";")]
+        off = asyncbench(mr, T, corpus, dec_all, pctx, off, bss, pcfg, VP.vp_reps)
     if mode == "dgsms":
         dgsms(mr, reps, [int(x) for x in VP.vp_n.split(",")])
     if mode == "x1dec":
@@ -1309,6 +1627,19 @@ def cli():
     LOG = open(os.path.join(OUT, "pdm.log"), "a")
     sa = ob.ServerArgs.from_cli_args(args)
     ba = ob.BenchArgs.from_cli_args(args)
+    if os.environ.get("VP_PREFILL_NUMSMS"):
+        # size DeepGEMM launches of the captured prefill graphs to the prefill partition (decode graphs untouched)
+        import sglang.srt.model_executor.runner.prefill_cuda_graph_runner as pcr
+        _orig_cap = pcr.PrefillCudaGraphRunner.capture
+        def _cap(self, *a, **k):
+            import deep_gemm
+            d0 = deep_gemm.get_num_sms(); deep_gemm.set_num_sms(int(os.environ["VP_PREFILL_NUMSMS"]))
+            print(f"[vp] prefill graph capture with deep_gemm num_sms {deep_gemm.get_num_sms()} (default {d0})", flush=True)
+            try:
+                return _orig_cap(self, *a, **k)
+            finally:
+                deep_gemm.set_num_sms(d0)
+        pcr.PrefillCudaGraphRunner.capture = _cap
     ob.latency_test = work
     ob.main(sa, ba)
 

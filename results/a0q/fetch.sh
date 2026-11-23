@@ -2,8 +2,9 @@
 # copy finished A0/A1 job dirs (<TAG>_<jobid>) + their .out into results/a0/ (skips dirs already fetched and running jobs)
 D=/home/<user>/Documents/vpower/results/a0; mkdir -p $D
 running=$(ssh nano4 'squeue -h -u $USER -o %i' | tr '\n' ' ')
-for d in $(ssh nano4 'cd /work/$USER/vp; ls -d a0[ab][12]_*/ a0id_*/ a8*/ pq[defghi]_*/ mt_*/ x[12]_*/ 2>/dev/null | tr -d /'); do
-  j=${d##*_}; case " $running " in *" $j "*) continue;; esac
+for d in $(ssh nano4 'cd /work/$USER/vp; ls -d a0[ab][12]_*/ a0id_*/ a8*/ pq[a-z]_*/ mt_*/ x[12]_*/ 2>/dev/null | tr -d /'); do
+  j=${d#*_}; jid=${j%%_*}   # packed arms: <TAG>_<job>_g<i> -> out file pk_<job>_g<i>.out
+  case " $running " in *" $jid "*) continue;; esac
   [ -e $D/$d/.done ] && continue
   mkdir -p $D/$d
   scp -O -q "nano4:/work/<user>/vp/$d/*.json" "nano4:/work/<user>/vp/$d/*.jsonl" "nano4:/work/<user>/vp/$d/*.log" $D/$d/ 2>/dev/null; scp -O -q "nano4:/work/<user>/vp/$d/*.csv" $D/$d/ 2>/dev/null

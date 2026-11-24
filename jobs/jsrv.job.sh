@@ -37,6 +37,7 @@ case "${WL:-a}" in
   b) IN=512; OL=512 ;;
   c) IN=8192; OL=256; CTXLEN=${CTXLEN:-9216} ;;
   d) IN=512; OL=32 ;;   # short-output smoke / repro workload
+  e) IN=256; OL=1024 ;;   # decode-heavy (power ledger): one wave of CONC requests, then ~1000 pure decode steps
 esac
 PORT=$((31000 + RANDOM % 2000))
 echo "== node $(hostname) $(date -Is) port $PORT model $M wl=$WL in=$IN out=$OL arms=$ARMS rates=$RATES nreq=${NREQ:-1000} moecfg=${MOECFG:-default}"
@@ -60,7 +61,7 @@ echo "   60 s load clock ${CK} MHz (record only)"
 echo "== decode-attention gate $(date +%T)"
 PYTHONPATH=$VP_DIR/pyhook10 timeout 300 $PY $VP_DIR/pd/x3_decattn_test.py > $OUT/decattn_test.log 2>&1; GRC=$?
 sed 's/^/   /' $OUT/decattn_test.log | tail -6; [ $GRC = 0 ] || { echo "gate failed -> exit 4"; exit 4; }
-nvidia-smi -i ${CUDA_VISIBLE_DEVICES:-0} --query-gpu=timestamp,clocks.sm,power.draw,temperature.gpu,clocks_event_reasons.active --format=csv -lms 1000 > $OUT/gpu.csv 2>&1 &
+nvidia-smi -i ${CUDA_VISIBLE_DEVICES:-0} --query-gpu=timestamp,clocks.sm,power.draw,temperature.gpu,clocks_event_reasons.active,utilization.memory,clocks.mem --format=csv -lms ${GPU_LMS:-1000} > $OUT/gpu.csv 2>&1 &
 SMI=$!
 # CPU pinning (same for every arm): server gets the job's CPUs minus the last 2, bench client gets the last 2
 read SRV CLI < <(taskset -cp $$ | sed 's/.*: //' | $PY -c "
@@ -96,8 +97,8 @@ for arm in $ARMS; do
   # P6 (pyhook18): _kP (on), _kA<alpha>, _kS1 (shrink chunk to the TBT budget); thresholds from VP_P6_TTFT_MS / VP_P6_TBT_MS (pack line)
   kn=""
   while :; do case $base in
-    *_k[BYTPAS]*) t=${base##*_k}; base=${base%_k*}
-      case $t in P) kn="$kn VP_P6=1";; A*) kn="$kn VP_P6_ALPHA=${t#A}";; S*) kn="$kn VP_P6_SHRINK=${t#S}";; B*) kn="$kn VP_PF_BOOST=${t#B}";; Y*) kn="$kn VP_PF_YIELD_K=${t#Y}";; T*) kn="$kn VP_PF_TRIG=${t#T}";; esac;;
+    *_k[BYTPASD]*) t=${base##*_k}; base=${base%_k*}
+      case $t in D) kn="$kn VP_PDMUX_DEC_PIN=1";; P) kn="$kn VP_P6=1";; A*) kn="$kn VP_P6_ALPHA=${t#A}";; S*) kn="$kn VP_P6_SHRINK=${t#S}";; B*) kn="$kn VP_PF_BOOST=${t#B}";; Y*) kn="$kn VP_PF_YIELD_K=${t#Y}";; T*) kn="$kn VP_PF_TRIG=${t#T}";; esac;;
     *) break;; esac; done
   fi=""
   case $base in *_v3t*) t=${base##*_v3t}; base=${base%_v3t*}; v3="VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 VP_DEC_ATTN_MIN_BS=$t";; esac
@@ -152,6 +153,9 @@ for arm in $ARMS; do
     j=0
     for r in $RATES; do
       bench $arm.r$r $((1000 + j)) ${NREQ:-1000} $r; j=$((j + 1))
+    done
+    for c in ${CONCS:-}; do   # fixed-concurrency waves; window epochs for the power ledger (gpu.csv)
+      w0=$(date +%s.%N); bench $arm.c$c $((3000 + c)) $c inf $c; w1=$(date +%s.%N); echo "   cwin $arm.c$c $w0 $w1"
     done
     for r in ${TXTRATES:-}; do bench_txt $arm.t$r 2000 ${NTXT:-300} $r; done
     curl -s -m 30 http://127.0.0.1:$PORT/generate -H "Content-Type: application/json" \

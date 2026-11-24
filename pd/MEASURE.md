@@ -3006,3 +3006,67 @@ pd_prio_g_v3 解耦迴圈一步的 CPU 分段（中位數，ms）：
     2. v6（自寫）：加上面說的兩個 griddepcontrol，並用 `cudaLaunchKernelEx` 帶 programmatic serialization 屬性。在 CUDA graph 內也有效（graph 的 kernel node 支援 programmatic dependency）。
     3. 預估效益：用這個 microbench 換算，40 SM 一層內每個交界約省 2～3 µs，在 0.52 ms 的 decode 一層裡約 1%，和續十一 nsys 量到的交界空窗 0.7% 同量級。
   - **建議：** 效益約 1%，而且 up 的權重先讀會被 expert_ids 依賴擋住。**列為低優先，暫不實作。**
+
+## 干擾階段 1：功耗帳（job 851697 hgpn011，2 GPU 同 job；decode-only 波次，in 256／out 1024，並行 64、128；`src/pd/power_ledger.py`）
+
+- 臂與它們回答的問題：
+  - `pdspread40go_p256_auto_kD`：decode 固定在 40 SM（`VP_PDMUX_DEC_PIN`，v6＋tuned MoE）。
+  - `pdpriogo_p256_v3`：decode 用整卡（v3）。
+  - 回答：decode 只用 40 SM 會不會明顯省電、留下多少功耗餘裕給 prefill。
+- 方法：nvidia-smi 每 200 ms 取樣；每個波次跳過前 3 秒（prefill）與最後 1 秒。
+- 卡是 H200，power limit 700 W，最高 SM 時脈 1,980 MHz。
+
+| arm | C | power W mean | SM MHz p50 | mem util % p50 | reasons | TPOT p50 ms | decode tok/s | J/token |
+|--|--:|--:|--:|--:|--|--:|--:|--:|
+| pdspread40go_p256_auto_kD | 64 | 251 | 1980 | 5 | 0x0000000000000000/0x0000000000000004 | 12.97 | 4936 | 0.051 |
+| pdspread40go_p256_auto_kD | 128 | 288 | 1980 | 43 | 0x0000000000000000/0x0000000000000004 | 18.20 | 7031 | 0.041 |
+| pdpriogo_p256_v3 | 64 | 278 | 1980 | 0 | 0x0000000000000000/0x0000000000000004 | 8.30 | 7709 | 0.036 |
+| pdpriogo_p256_v3 | 128 | 334 | 1980 | 0 | 0x0000000000000000/0x0000000000000004 | 11.36 | 11269 | 0.030 |
+
+- decode 單獨跑時遠低於 700 W 的上限，時脈維持在 1,980 MHz。【已證】
+- 40 SM 比整卡少 27～46 W（約 10～14%）。但每步慢 1.56～1.60 倍，所以每 token 焦耳反而多 37～42%（bs 64：0.051 對 0.036 J；bs 128：0.041 對 0.030 J）。【已證】
+- 「decode 只用 40 SM 會明顯省電」不成立。換算下來，40 SM 的 decode 留給 prefill 的餘裕約 410～450 W，整卡 decode 約 370～420 W。
+- mem util 欄是 nvidia-smi 的粗略取樣指標，不可靠，不拿來判讀。
+
+## 干擾階段 2：拆干擾（job 851709 hgpn011，單卡；`src/pd/x3_graphpd.py`，`jobs/xint.job.sh`）
+
+**方法。**
+- kernel agent 的 x3_graphpd：一層 Qwen3-30B-A3B 的主要 kernel，GEMM 用 bf16 近似，decode bs 128 ctx 1536（FA3），prefill chunk 2048。
+- 每個 phase 在自己的 green context 上 replay CUDA graph，沒有 CPU 干擾。
+- 每臂 12 秒，nvidia-smi 每 100 ms 取樣。
+- 干擾臂：
+  - burn：只用暫存器的 MMA 迴圈，只吃功耗。
+  - strm：串流讀取，只吃頻寬。
+- decode 40／48／64 SM 各一組，prefill 用剩下的 SM。表內數字是每層 ms。
+
+| decode／prefill SM | prefill 單獨 | ＋decode | ＋burn | ＋strm | decode 單獨 | ＋decode 時：總 W／SM MHz p50（min） | prefill 單獨時：W／MHz |
+|--|--:|--:|--:|--:|--:|--|--|
+| 40／92 | 0.831 | 1.018（×1.22） | 0.861（×1.04） | 1.258（×1.51） | 0.520（453 W） | 694 W／1,665（1,455） | 681 W／1,965 |
+| 48／84 | 0.871 | 1.107（×1.27） | 0.905（×1.04） | 1.497（×1.72） | 0.450（498 W） | 695 W／1,650（1,455） | 666 W／1,980 |
+| 64／68 | 0.991 | 1.331（×1.34） | 1.025（×1.03） | 2.232（×2.25） | 0.366（575 W） | 694 W／1,635（1,215） | 599 W／1,980 |
+
+- 重跑一致：pre_again 與 both_again 的差距在 1% 以內。
+- 「＋decode」時 decode 自己也從 0.520 變成 0.669 ms（40 SM，×1.29）。
+
+**觀察。**
+- **prefill 單獨跑就已經接近功耗上限【已證】**：92 SM 的 prefill 單獨 681 W，偶爾觸發 SW power cap。
+  - 只要 decode 同時跑，總功耗就頂在 694～695 W，時脈從約 1,970 掉到約 1,650 MHz（−16%）。
+- **拆分（推論）**：假設 prefill 時間與 SM 時脈成反比，時脈下降可以解釋：
+  - 40 SM：×1.18（共 ×1.22），剩下約 ×1.03 推論是 HBM／L2。
+  - 48 SM：×1.20（共 ×1.27），剩下約 ×1.06。
+  - 64 SM：×1.21（共 ×1.34），剩下約 ×1.11。
+  - **decode 只占 40 SM 時，prefill 變慢的主要原因是功耗封頂**；decode 拿越多 SM，頻寬那一份越大。
+- **burn 與 strm 臂只能當上下界**：
+  - burn 在 40 SM 只吃 223 W，遠低於 decode 的 453 W，所以只拉下 5% 時脈。它不是「與 decode 同功耗」的純功耗對照。
+  - strm 的頻寬用量遠大於 decode，所以 ×1.5～2.2 是頻寬干擾的上界。
+- **serving 現場佐證（0 SU，重讀既有 gpu.csv，每秒 1 次取樣）**：
+  - (a) 13 req/s 時，pd_prio_go_v3、pdspread40go、mixed4096 的功耗峰值都到 695～701 W。
+  - 66～87% 的取樣帶 SW power cap 旗標，時脈 p10 在 1,650～1,815 MHz。
+  - **mixed4096 也一樣頂在功耗上限。**
+- **對主線的意義（推論，未證）**：
+  - prefill 單獨就接近 700 W，兩個 phase 並行時，總工作量能多快完成取決於總能量 ÷ 700 W。並行沒辦法讓兩者都維持單獨跑的速度，給 prefill 的功耗只能從 decode 拿。
+  - 所以第 3 步的 (a) 功耗回饋（限制 decode 讓時脈不掉）應該會重現先前讓出旋鈕的同一條 TTFT 對 TBT 曲線。
+  - (b) 頻寬限制只能動 40 SM 時約 3% 的那一份。
+  - (c) 40／48 SM 切換：40 SM 對 prefill 已經是最好的。
+  - 要把拉長倍數壓到 ≤ 1.15 並讓 TTFT 接近 mixed，看起來只能拿 decode 的速度去換。
+- 依「結果不符預期就停」：先回報，沒有做第 3 步。

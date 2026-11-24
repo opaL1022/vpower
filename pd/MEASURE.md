@@ -3425,3 +3425,49 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
    - 每個 job ≤ 30 分鐘、4 卡；第一段 1 個 job，第二段 3 個 job（每個負載一個）。合計約 300～350 SU。
 3. ngram draft 長度掃描（4／8／12）：只在第 2 步勝出的組合上做，約 70 SU。
 4. EAGLE3：需要 30B-A3B 的 drafter，目前沒有，也不能下載，所以先不做。
+
+## Speculative decoding 第二階段 step 1～2（job 853910 hgpn？，3 GPU 同 job；真實文本 (a)；`src/pyhook25`）
+
+**step 1：pd_prio_go＋ngram 的修補。**
+- 做法：PD 的 split prefill 繞過 NGRAMWorker，所以在 `forward_batch_split_prefill` 裡照 NGRAMWorker 處理 extend batch 的方式補上 next_draft_input：
+  - `accept_tokens[:, 0]` 填 prefill 取樣出的 token，`accept_lens` 填 1，`new_seq_lens` 照抄。
+  - `future_indices` 填 `req_pool_indices`，並設成 batch 的 spec_info。
+- 結果：能跑完，沒有 Traceback；但**輸出有錯，判定失敗，停下【已證】**。
+
+| 臂（同一張卡依序跑） | solo TPOT | 8 req/s TPOT | 8 req/s TTFT p50 | 8 req/s P99 TBT | 接受長度 bs 1／bs 4～40 |
+|--|--:|--:|--:|--:|--|
+| pd_prio_go_v3＋bucket 加密 | 3.62 | 10.41 | 86 | 17.9 | — |
+| ＋ngram（修補後） | 4.60 | 6.68 | 97 | 28.0 | 1.39／2.08 |
+| 參照：mixed4096＋ngram（另一張卡） | 1.94～1.95 | 4.72～5.10 | 54 | 42～43 | 2.93～3.00／2.84～3.02 |
+
+- 與不開 spec 的 PD 相比，solo、warm、8 req/s 都是 0 條相同，分岔點中位數在**第 3～4 個字元**，也就是第一個 decode token 就不同。
+  - mixed＋ngram 對 mixed 是 54/64 相同，分岔點中位數在第 168 個字元。
+  - 例子：同一個 prompt，不開 spec 續寫「 that carries cargo n02932650 …」，開 ngram 續寫「 that is used to hold a computer disk …」。
+  - 開 ngram 時，PD 的接受長度也只有 mixed 的一半。
+- **推論**：第一個 decode 步讀到的 token 錯了。最可能的原因是 `future_indices` 用了 `req_pool_indices`，而 overlap 的 spec decode 用 `future_map` 自己配的索引；兩種索引混在合併後的 batch 裡，讀到別的 slot。這需要讀 `managers/overlap_utils.py`，對齊 future index 的配法，還沒做。
+- 依「不符預期就停」：PD＋ngram 的比較（step 3 的 PD＋ngram 臂）先不跑。
+
+**step 1 附帶：64 個 request 同時湧入時 ngram 變差的原因。**
+- 853742 的 mixed4096＋ngram warm 是 TPOT 41 ms、P99 ITL 553 ms；853910 在同設定下的兩次 warm 是 11.0 ms／33～35 ms，沒有重現。
+- 推論：第一次遇到大 batch × 9 token 的 verify 形狀時，Triton／CUDA graph 要 JIT 編譯與 autotune，cache 存在共用目錄，第二次就沒有了。沒有修，只記錄。
+
+**step 2：ngram 接受率會不會被段落重複使用高估。**
+- 用 `src/pd/x3_textdisj.py` 產生互不重疊的 (a) prompt：272 個，每段在整個檔案只出現一次。
+- 和現有那組（段落會重複使用）各跑一次，都在 mixed4096＋ngram 上，solo＋8 req/s×200，兩張卡同時跑。
+
+| prompt 組 | solo TPOT | 接受長度 bs 1 | 8 req/s TPOT | 接受長度 bs 4～40 |
+|--|--:|--:|--:|--:|
+| 互不重疊 | 1.95 | 3.00 | 4.72 | 3.02 |
+| 現有（段落重複使用） | 1.94 | 2.93 | 5.10 | 2.84 |
+
+- **沒有高估【已證】**：互不重疊組的接受長度反而略高。推論：ngram 的候選主要來自 request 自己的 prompt，不是其他 request。
+- 決定繼續用現有那組，並把這個檢查寫進 SCOREBOARD_v2_draft 的限制。
+
+**step 5：EAGLE3 drafter 已下載**（登入節點，沒有用 token、沒有上傳）。
+- repo：`lmsys/SGLang-EAGLE3-Qwen3-30B-A3B-Instruct-2507-SpecForge-Nex`，commit `d1ac703a537d2b8a5b748d4f5f8ca7e97efe9214`，不是 gated。
+- 位置：`/work/$USER/models/eagle3-qwen3-30b-a3b-2507-specforge-nex`。
+  - `model.safetensors` 366 MB，sha256 `2615281348ed0b331ca14406c48cb4a05f372052d9ede286a86906543cd13972`。
+  - 下載前 /work 剩 44 G。
+- config：hidden 2048、1 層、draft vocab 32000，對應 Qwen3-30B-A3B。
+  - 但 `max_position_embeddings`＝2048，(c) 的 8192 token context 可能超出它訓練過的長度。
+- 還沒跑。

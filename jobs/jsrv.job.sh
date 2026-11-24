@@ -114,7 +114,7 @@ bench() {  # bench <name> <seed> <nprompts> <rate|inf> [max-concurrency]
   nswin $1
   spywin $1
   local ds="--dataset-name random-ids --random-input-len $IN --random-output-len $OL --random-range-ratio 1.0"
-  [ "${TEXT:-0}" = 1 ] && ds="--dataset-name sharegpt --dataset-path $VP_DIR/x3/x3_text_${WL:-a}.json --sharegpt-output-len $OL --sharegpt-context-len ${CTXLEN:-4096}"
+  [ "${TEXT:-0}" = 1 ] && ds="--dataset-name sharegpt --dataset-path $VP_DIR/x3/x3_text_${WL:-a}${TEXTSFX:-}.json --sharegpt-output-len $OL --sharegpt-context-len ${CTXLEN:-4096}"
   timeout ${BTO:-900} taskset -c $CLI $PY -m sglang.bench_serving --backend sglang --host 127.0.0.1 --port $PORT $ds \
     --num-prompts $3 --request-rate $4 $mc --seed $2 \
     --tokenizer $M --disable-tqdm --output-file $OUT/$1.json --output-details > $OUT/$1.bench.log 2>&1
@@ -127,8 +127,8 @@ for arm in $ARMS; do
   # P6 (pyhook18): _kP (on), _kA<alpha>, _kS1 (shrink chunk to the TBT budget); thresholds from VP_P6_TTFT_MS / VP_P6_TBT_MS (pack line)
   kn=""; PGBS_ARM=""; spx=""
   while :; do case $base in
-    *_k[BYTPASDWZGEFMN]*) t=${base##*_k}; base=${base%_k*}
-      case $t in N*) spx="--speculative-algorithm NGRAM --speculative-num-draft-tokens ${t#N} --speculative-ngram-max-bfs-breadth 1";; F*) kn="$kn VP_DYN_FORCE=${t#F}";; M*) kn="$kn VP_DYN_TARGET_MS=${t#M}";; G*) kn="$kn VP_SWITCH_US=${t#G}";; E) PGBS_ARM="$PGBS_DENSE";; Z) kn="$kn VP_PF_PAUSE=1";; D) kn="$kn VP_PDMUX_DEC_PIN=1";; W*) kn="$kn VP_PF_PWR_W=${t#W}";; P) kn="$kn VP_P6=1";; A*) kn="$kn VP_P6_ALPHA=${t#A}";; S*) kn="$kn VP_P6_SHRINK=${t#S}";; B*) kn="$kn VP_PF_BOOST=${t#B}";; Y*) kn="$kn VP_PF_YIELD_K=${t#Y}";; T*) kn="$kn VP_PF_TRIG=${t#T}";; esac;;
+    *_k[BYTPASDWZGEFMNQ]*) t=${base##*_k}; base=${base%_k*}
+      case $t in Q*) spx="--speculative-algorithm EAGLE3 --speculative-draft-model-path ${EAGLE3_PATH:-/work/$USER/models/eagle3-qwen3-30b-a3b-2507-specforge-nex} --speculative-num-steps ${t#Q} --speculative-eagle-topk 1 --speculative-num-draft-tokens $(( ${t#Q} + 1 ))";; N*) spx="--speculative-algorithm NGRAM --speculative-num-draft-tokens ${t#N} --speculative-ngram-max-bfs-breadth 1";; F*) kn="$kn VP_DYN_FORCE=${t#F}";; M*) kn="$kn VP_DYN_TARGET_MS=${t#M}";; G*) kn="$kn VP_SWITCH_US=${t#G}";; E) PGBS_ARM="$PGBS_DENSE";; Z) kn="$kn VP_PF_PAUSE=1";; D) kn="$kn VP_PDMUX_DEC_PIN=1";; W*) kn="$kn VP_PF_PWR_W=${t#W}";; P) kn="$kn VP_P6=1";; A*) kn="$kn VP_P6_ALPHA=${t#A}";; S*) kn="$kn VP_P6_SHRINK=${t#S}";; B*) kn="$kn VP_PF_BOOST=${t#B}";; Y*) kn="$kn VP_PF_YIELD_K=${t#Y}";; T*) kn="$kn VP_PF_TRIG=${t#T}";; esac;;
     *) break;; esac; done
   fi=""
   case $base in *_v3t*) t=${base##*_v3t}; base=${base%_v3t*}; v3="VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 VP_DEC_ATTN_MIN_BS=$t";; esac

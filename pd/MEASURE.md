@@ -2003,3 +2003,26 @@ bs=64 與 prefill 512 的拆帳同樣是 MoE 與 attention 各 +25%～+40%（全
 - `VP_DEC_ATTN_MIN_BS` 只量了 32。16／64 沒有掃，可以在大輪裡加臂。
 - **結論。** smoke 過關，v3 可以交給大輪使用（用法見上面）。colocate 臂（mixed4096）也要加 `_v3`，見「colocate 公平性」。
 - **SU。** 850175（teacher-forced）約 5 分、850200 20.9 分，billing 4，合計約 9 SU。
+
+## X3（續六）：fused_moe 的 Triton warp_specialize（job 850265 hgpn003）
+
+- **做法。** 在 SGLang `fused_moe_kernel` 原始碼產生的 v2 kernel 上（`x3_moe.py --ws`），把 K 迴圈改成 `tl.range(0, K, BLOCK_SIZE_K, warp_specialize=True)`。
+- **掃描。** num_stages {2,3,4,5} × num_warps {4,8} × N_TILES {1,2}，其餘同對照（moecfg_gc6b_dec：up N128 K128、down N128 K64、TMA）。
+- **健康檢查。** GEMM +0.5%，load clock 1,470 MHz（只記錄）。
+- **num_warps=4 編不過。** 16 組在 Triton 編譯時 `PassManager::run failed`。
+
+| GEMM | 設定 | 24 SM µs | 40 SM µs（有效 %） | 48 SM µs | 整卡 µs | 數值 |
+|--|--|--:|--:|--:|--:|--|
+| up | 對照 | 197.3 | **137.1（56.0%）** | 121.6 | 99.0 | — |
+| up | WS 最佳（w8 st3） | 241.9 | 155.0（49.5%） | 135.3 | 100.0 | 逐位元 |
+| down | 對照 | 123.7 | **84.3（45.5%）** | 75.0 | 59.1 | — |
+| down | WS 最佳（w8 st3～4） | 205.0 | 127.8（30.0%） | 109.7 | 61.9 | 逐位元 |
+
+- **觀察。【已證】**
+  - warp specialization 在每個 SM 數都更慢：40 SM 時 up +13%、down +52%；整卡 +1%～5%。輸出逐位元一致。
+  - 與 decode attention 的 Triton WS（X3 續四 v4）結果相同：在 Hopper＋Triton 3.7 上，自動 WS 沒有讓 producer 提前到有用的程度。
+- **persistent 版沒有做。**
+  - SGLang kernel 有多處 early return（padding block、filter 的 expert），改成 persistent 迴圈要改成條件區塊；Triton 迴圈裡也不能用 `continue`。
+  - 而且 WS 本身就是負的。
+  - 要做的話，建議直接用 DeepGEMM／CUTLASS 的 persistent grouped GEMM。不過 X3（續三）量到現成的 DeepGEMM masked 在 decode bs=128 時比 tuned Triton 慢。
+- **SU。** 1.6 分 × billing 4 ≈ 0.5 SU。

@@ -18,6 +18,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--out", required=True)
 ap.add_argument("--ncu", default="")
 ap.add_argument("--reps", type=int, default=25)
+ap.add_argument("--ws", action="store_true", help="warp_specialize K loop variants vs control")
 ap.add_argument("--v2", action="store_true", help="N_TILES / in-loop prefetch variants vs control at 24/40/48/132 SM")
 ap.add_argument("--verify", action="store_true", help="only: masked up / full down comparisons of the finalists at 24/40/48 SM")
 a = ap.parse_args()
@@ -99,7 +100,7 @@ LPF_LOOP = """            if LPF > 0:
                         tl.inline_asm_elementwise("cp.async.bulk.prefetch.L2.global [$1], $2; mov.u32 $0, 0;", "=r,l,r", [lpf_p, lpf_sz], dtype=tl.int32, is_pure=False, pack=1)
 """
 v2 = src.replace("def fused_moe_kernel(", "def fused_moe_kernel_v2(")
-v2 = v2.replace(anchor_sig, anchor_sig + "    N_TILES: tl.constexpr = 1,\n    LPF: tl.constexpr = 0,\n    PF_LANES: tl.constexpr = 128,\n")
+v2 = v2.replace(anchor_sig, anchor_sig + "    N_TILES: tl.constexpr = 1,\n    LPF: tl.constexpr = 0,\n    PF_LANES: tl.constexpr = 128,\n    WS: tl.constexpr = 0,\n")
 a_np = "    num_pid_n = tl.cdiv(N, BLOCK_SIZE_N)\n"
 assert v2.count(a_np) == 1; v2 = v2.replace(a_np, "    num_pid_n = tl.cdiv(N, BLOCK_SIZE_N * N_TILES)\n")
 v2 = v2.replace(anchor_body, anchor_body + LPF_PRE)
@@ -107,7 +108,7 @@ b0 = v2.index("    offs_bn = (pid_n * BLOCK_SIZE_N"); b1 = v2.index("    if USE_
 blk = "".join(("    " + l if l.strip() else l) for l in v2[b0:b1].splitlines(True))
 kl = "            for k_start in range(0, K, BLOCK_SIZE_K):\n".replace("            ", "        ")
 assert blk.count(kl) == 1, blk.count(kl)
-blk = blk.replace(kl, kl + LPF_LOOP)
+blk = blk.replace(kl, kl.replace("range(0, K, BLOCK_SIZE_K)", "tl.range(0, K, BLOCK_SIZE_K, warp_specialize=WS)") + LPF_LOOP)
 v2 = v2[:b0] + "    pid_nb = pid_n\n    for nt in tl.static_range(N_TILES):\n        pid_n = pid_nb * N_TILES + nt\n" + blk + v2[b1:]
 modf2 = os.path.join(a.out, "x3_moe_v2kernel.py")
 with open(modf2, "w") as f:
@@ -147,12 +148,12 @@ print(f"routing: {nexp} distinct experts; unique weight bytes up {BYTES['up']/1e
 
 def run(gemm, cfg, out=None):
     """one launch of the GEMM kernel through SGLang's invoke_fused_moe_kernel; returns the output tensor"""
-    cfg = dict(cfg); tma = cfg.pop("USE_TMA", False); pf = cfg.pop("PF", 0); nt = cfg.pop("NT", 1); lpf = cfg.pop("LPF", 0)
-    v2 = nt > 1 or lpf > 0
+    cfg = dict(cfg); tma = cfg.pop("USE_TMA", False); pf = cfg.pop("PF", 0); nt = cfg.pop("NT", 1); lpf = cfg.pop("LPF", 0); ws = cfg.pop("WS", 0)
+    v2 = nt > 1 or lpf > 0 or ws > 0
     K.fused_moe_kernel = V2M.fused_moe_kernel_v2 if v2 else (PFM.fused_moe_kernel_pf if pf else ORIG)
     invoke = K.invoke_fused_moe_kernel_v2 if v2 else INVOKE_ORIG
     if pf: cfg["PF_AHEAD"] = pf; cfg["PF_LANES"] = cfg["num_warps"] * 32
-    if v2: cfg["N_TILES"] = nt; cfg["LPF"] = lpf; cfg["PF_LANES"] = cfg["num_warps"] * 32
+    if v2: cfg["N_TILES"] = nt; cfg["LPF"] = lpf; cfg["PF_LANES"] = cfg["num_warps"] * 32; cfg["WS"] = ws
     if gemm == "up":
         C = out if out is not None else torch.empty(TOT, 2 * I, device=dev, dtype=torch.bfloat16)
         invoke(a1, w1, None, C, a1s, s1, None, tw, tk, sorted_ids, expert_ids, ntp, False, TOP, cfg,
@@ -185,7 +186,7 @@ BASE = {"up": {"BLOCK_SIZE_M": 16, "BLOCK_SIZE_N": 128, "BLOCK_SIZE_K": 128, "GR
         "down": {"BLOCK_SIZE_M": 16, "BLOCK_SIZE_N": 128, "BLOCK_SIZE_K": 64, "GROUP_SIZE_M": 1, "num_warps": 4, "num_stages": 3, "USE_TMA": True}}
 def cname(c):
     return (f"N{c['BLOCK_SIZE_N']}_K{c['BLOCK_SIZE_K']}_w{c['num_warps']}_s{c['num_stages']}" + ("_tma" if c.get("USE_TMA") else "")
-            + (f"_pf{c['PF']}" if c.get("PF") else "") + (f"_nt{c['NT']}" if c.get("NT", 1) > 1 else "") + (f"_lpf{c['LPF']}" if c.get("LPF") else ""))
+            + (f"_pf{c['PF']}" if c.get("PF") else "") + (f"_nt{c['NT']}" if c.get("NT", 1) > 1 else "") + (f"_lpf{c['LPF']}" if c.get("LPF") else "") + (f"_ws" if c.get("WS") else ""))
 
 if a.ncu:
     todo = json.load(open(a.ncu))
@@ -221,6 +222,28 @@ VALID = (sorted_ids < M * TOP)        # up output (c_sorted) rows that the kerne
 def same(gemm, C, ref):
     if gemm == "up": C, ref = C[:VALID.numel()][VALID], ref[:VALID.numel()][VALID]
     return bool(torch.equal(C, ref)), float((C.float() - ref.float()).abs().max() / ref.float().abs().max().clamp_min(1e-30))
+if a.ws:
+    for gemm in ("up", "down"):
+        ref = timed(gemm, BASE[gemm], 132, 3)[3].clone()
+        cfgs = [BASE[gemm]]
+        for st in (2, 3, 4, 5):
+            for w in (4, 8):
+                for nt in (1, 2):
+                    cfgs.append(dict(BASE[gemm], WS=1, num_stages=st, num_warps=w, NT=nt))
+        res = []
+        for c in cfgs:
+            for nsm in (40, 132, 48, 24):
+                try:
+                    med, lo, hi, C = timed(gemm, c, nsm, a.reps)
+                except Exception as ex:
+                    print(f"skip {gemm} {cname(c)} {nsm}: {type(ex).__name__}: {str(ex)[-300:]}", flush=True); break
+                eq, rel = same(gemm, C, ref)
+                r = dict(gemm=gemm, cfg=cname(c), nsm=nsm, us=med, us_min=lo, us_max=hi, gbps=BYTES[gemm] / (med * 1e-6) / 1e9,
+                         pct=BYTES[gemm] / (med * 1e-6) / 1e9 / 4591 * 100, bitwise=eq, max_rel=rel, raw=c)
+                print(json.dumps({k: v for k, v in r.items() if k != "raw"}), flush=True)
+                with open(os.path.join(a.out, "x3m_ws.jsonl"), "a") as f: f.write(json.dumps(r) + "\n")
+    print("x3m ws done", flush=True); sys.exit(0)
+
 if a.v2:
     for gemm in ("up", "down"):
         ref = timed(gemm, BASE[gemm], 132, 3)[3].clone()

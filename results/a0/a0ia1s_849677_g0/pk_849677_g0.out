@@ -1,0 +1,17 @@
+== node 25a-hgpn022 2026-11-24T10:36:14+08:00 port 32962 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=a in=2048 out=256 arms=mixed4096_p256 rates=6 10 14 18 22 nreq=300 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 39, 125.80 W, 1980 MHz, 0x0000000000000000
+   cpus: server 0,1,2,3,4,5,10,11 | client 12,13 ; triton 3.7.1
+== arm mixed4096_p256 10:36:15 39, 0x0000000000000000
+   env: X=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 32962 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size 4096 --enable-mixed-chunk  --page-size 256  (taskset -c 0,1,2,3,4,5,10,11)
+   healthy=1 after ~222 s
+   mixed4096_p256.warm rc=0 10:40:18 Output token throughput (tok/s)=3567.42 Median TTFT (ms)=1029.35 Median TPOT (ms)=13.43 P99 ITL (ms)=56.73 
+   mixed4096_p256.solo rc=0 10:41:38 Output token throughput (tok/s)=266.41 Median TTFT (ms)=42.48 Median TPOT (ms)=3.60 P99 ITL (ms)=3.66 
+   mixed4096_p256.r6 rc=0 10:42:48 Output token throughput (tok/s)=1505.36 Median TTFT (ms)=50.31 Median TPOT (ms)=7.34 P99 ITL (ms)=31.53 
+   mixed4096_p256.r10 rc=0 10:43:39 Output token throughput (tok/s)=2495.34 Median TTFT (ms)=57.77 Median TPOT (ms)=11.39 P99 ITL (ms)=38.69 
+   mixed4096_p256.r14 rc=0 10:44:21 Output token throughput (tok/s)=3364.80 Median TTFT (ms)=79.71 Median TPOT (ms)=16.19 P99 ITL (ms)=55.75 
+   mixed4096_p256.r18 rc=0 10:45:00 Output token throughput (tok/s)=3931.69 Median TTFT (ms)=104.49 Median TPOT (ms)=23.08 P99 ITL (ms)=66.67 
+   mixed4096_p256.r22 rc=0 10:45:37 Output token throughput (tok/s)=4300.26 Median TTFT (ms)=164.86 Median TPOT (ms)=29.93 P99 ITL (ms)=73.88 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"c61a0f4ade754afb
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+10M	/work/<user>/vp/a0ia1s_849677_g0
+== done 2026-11-24T10:45:45+08:00

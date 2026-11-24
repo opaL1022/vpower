@@ -1,0 +1,44 @@
+== node 25a-hgpn013 2026-11-24T10:19:54+08:00 port 31821 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=a in=2048 out=256 arms=pdprio_p256 pdpriog_p256 pdprio_p256_r2 rates=13 nreq=300 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 38, 130.54 W, 1980 MHz, 0x0000000000000000
+   cpus: server 10,11,12,13,14,66,67,68 | client 69,70 ; triton 3.7.1
+== arm pdprio_p256 10:19:55 38, 0x0000000000000000
+   env: PYTHONPATH=/work/<user>/vp/pyhook7 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=/work/<user>/vp/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_LOG=/work/<user>/vp/a0gfix_849625_g0/pdprio_p256.ctl.csv  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 31821 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path /work/<user>/vp/a0gfix_849625_g0/pdmux.yaml  --page-size 256  (taskset -c 10,11,12,13,14,66,67,68)
+   healthy=1 after ~138 s
+   pdprio_p256.warm rc=0 10:22:34 Output token throughput (tok/s)=3015.00 Median TTFT (ms)=1296.35 Median TPOT (ms)=13.82 P99 ITL (ms)=22.21 
+   pdprio_p256.solo rc=0 10:24:11 Output token throughput (tok/s)=208.17 Median TTFT (ms)=96.50 Median TPOT (ms)=4.45 P99 ITL (ms)=4.85 
+   pdprio_p256.r13 rc=0 10:24:56 Output token throughput (tok/s)=3014.57 Median TTFT (ms)=161.94 Median TPOT (ms)=16.12 P99 ITL (ms)=26.62 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"736dbc03c6f44356
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled (prefill worker thread) loop
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled (prefill worker thread) loop
+   log: [vp_pdmux] priority sharing: 3 groups, prefill prio 0, decode prio -3, no SM partition
+== arm pdpriog_p256 10:25:04 37, 0x0000000000000001
+   env: PYTHONPATH=/work/<user>/vp/pyhook8 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=/work/<user>/vp/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_PGRAPH=1 VP_PDMUX_LOG=/work/<user>/vp/a0gfix_849625_g0/pdpriog_p256.ctl.csv  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 31821 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path /work/<user>/vp/a0gfix_849625_g0/pdmux.yaml --cuda-graph-bs-prefill 128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3584 4096 4608 5120 6144 7168 8192 10240 12288 16384  --page-size 256  (taskset -c 10,11,12,13,14,66,67,68)
+   healthy=1 after ~147 s
+   pdpriog_p256.warm rc=0 10:27:53 Output token throughput (tok/s)=3060.08 Median TTFT (ms)=1290.27 Median TPOT (ms)=13.93 P99 ITL (ms)=23.31 
+   pdpriog_p256.solo rc=0 10:29:27 Output token throughput (tok/s)=216.31 Median TTFT (ms)=43.36 Median TPOT (ms)=4.47 P99 ITL (ms)=4.75 
+   pdpriog_p256.r13 rc=0 10:30:11 Output token throughput (tok/s)=3017.30 Median TTFT (ms)=132.28 Median TPOT (ms)=15.35 P99 ITL (ms)=26.27 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"11cb6b31be884531
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled (prefill worker thread) loop
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled (prefill worker thread) loop
+   log: [vp_pdmux] priority sharing: 3 groups, prefill prio 0, decode prio -3, no SM partition
+== arm pdprio_p256_r2 10:30:19 37, 0x0000000000000001
+   env: PYTHONPATH=/work/<user>/vp/pyhook7 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=/work/<user>/vp/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_LOG=/work/<user>/vp/a0gfix_849625_g0/pdprio_p256_r2.ctl.csv  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 31821 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path /work/<user>/vp/a0gfix_849625_g0/pdmux.yaml  --page-size 256  (taskset -c 10,11,12,13,14,66,67,68)
+   healthy=1 after ~138 s
+   pdprio_p256_r2.warm rc=0 10:33:00 Output token throughput (tok/s)=3034.93 Median TTFT (ms)=1267.31 Median TPOT (ms)=13.77 P99 ITL (ms)=22.60 
+   pdprio_p256_r2.solo rc=0 10:34:37 Output token throughput (tok/s)=208.27 Median TTFT (ms)=95.33 Median TPOT (ms)=4.45 P99 ITL (ms)=4.85 
+   pdprio_p256_r2.r13 rc=0 10:35:21 Output token throughput (tok/s)=3011.46 Median TTFT (ms)=162.41 Median TPOT (ms)=16.25 P99 ITL (ms)=27.42 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"b2c9f0d52e7c4bd2
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled (prefill worker thread) loop
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled (prefill worker thread) loop
+   log: [vp_pdmux] priority sharing: 3 groups, prefill prio 0, decode prio -3, no SM partition
+9.7M	/work/<user>/vp/a0gfix_849625_g0
+== done 2026-11-24T10:35:29+08:00

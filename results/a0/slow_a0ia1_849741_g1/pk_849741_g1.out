@@ -1,0 +1,22 @@
+== node 25a-hgpn141 2026-11-24T10:53:08+08:00 port 32393 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=a in=2048 out=256 arms=muxwise_p256 rates=10 11 12 13 nreq=1000 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 38, 124.44 W, 1980 MHz, 0x0000000000000000
+   cpus: server 10,11,12,13,14,15,16,17 | client 18,19 ; triton 3.7.1
+== arm muxwise_p256 10:53:08 38, 0x0000000000000000
+   env: PYTHONPATH=/work/<user>/vp/pyhook7 VP_PDMUX_FIX=1 VP_GC_LIB=/work/<user>/vp/vp_gc.so VP_PDMUX_SMIDS=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 32393 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path /work/<user>/vp/a0ia1_849741_g1/muxwise.yaml --sm-group-num 8  --page-size 256  (taskset -c 10,11,12,13,14,15,16,17)
+   healthy=1 after ~213 s
+   muxwise_p256.warm rc=0 10:56:59 Output token throughput (tok/s)=2799.30 Median TTFT (ms)=1487.00 Median TPOT (ms)=15.28 P99 ITL (ms)=30.52 
+   muxwise_p256.solo rc=0 10:58:30 Output token throughput (tok/s)=211.73 Median TTFT (ms)=83.86 Median TPOT (ms)=4.41 P99 ITL (ms)=4.56 
+   muxwise_p256.r10 rc=0 11:00:23 Output token throughput (tok/s)=2607.51 Median TTFT (ms)=143.03 Median TPOT (ms)=22.46 P99 ITL (ms)=50.08 
+   muxwise_p256.r11 rc=0 11:02:09 Output token throughput (tok/s)=2824.98 Median TTFT (ms)=148.00 Median TPOT (ms)=24.44 P99 ITL (ms)=49.98 
+   muxwise_p256.r12 rc=0 11:03:52 Output token throughput (tok/s)=2914.99 Median TTFT (ms)=157.50 Median TPOT (ms)=25.04 P99 ITL (ms)=50.61 
+   muxwise_p256.r13 rc=0 11:05:30 Output token throughput (tok/s)=3132.43 Median TTFT (ms)=177.78 Median TPOT (ms)=26.83 P99 ITL (ms)=50.71 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"7e146bfcba094798
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] default spatial streams (112,20)
+   log: [vp_pdmux] prefill stream runs on 112 SMs: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 
+   log: [vp_pdmux] decode stream runs on 20 SMs: [76, 77, 90, 91, 104, 105, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131]
+   log: [vp_pdmux] default spatial streams (104,28)
+25M	/work/<user>/vp/a0ia1_849741_g1
+== done 2026-11-24T11:05:39+08:00

@@ -1,0 +1,23 @@
+== node 25a-hgpn078 2026-11-24T10:36:20+08:00 port 32142 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=c in=8192 out=256 arms=pdpriog_p256 rates=1 2 3 4 5 nreq=300 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 39, 133.64 W, 1980 MHz, 0x0000000000000000
+   cpus: server 86,87,88,89,90,91,92,93 | client 94,95 ; triton 3.7.1
+== arm pdpriog_p256 10:36:20 39, 0x0000000000000000
+   env: PYTHONPATH=/work/<user>/vp/pyhook8 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=/work/<user>/vp/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_PGRAPH=1 VP_PDMUX_LOG=/work/<user>/vp/a0ic1_849679_g3/pdpriog_p256.ctl.csv  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 32142 --mem-fraction-static 0.80 --context-length 9216 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path /work/<user>/vp/a0ic1_849679_g3/pdmux.yaml --cuda-graph-bs-prefill 128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3584 4096 4608 5120 6144 7168 8192 10240 12288 16384  --page-size 256  (taskset -c 86,87,88,89,90,91,92,93)
+   healthy=1 after ~378 s
+   pdpriog_p256.warm rc=0 10:43:10 Output token throughput (tok/s)=1205.13 Median TTFT (ms)=4155.24 Median TPOT (ms)=20.60 P99 ITL (ms)=28.67 
+   pdpriog_p256.solo rc=0 10:44:42 Output token throughput (tok/s)=226.24 Median TTFT (ms)=173.45 Median TPOT (ms)=4.66 P99 ITL (ms)=5.01 
+   pdpriog_p256.r1 rc=0 10:49:59 Output token throughput (tok/s)=257.57 Median TTFT (ms)=195.45 Median TPOT (ms)=5.72 P99 ITL (ms)=16.45 
+   pdpriog_p256.r2 rc=0 10:52:47 Output token throughput (tok/s)=522.87 Median TTFT (ms)=215.25 Median TPOT (ms)=7.78 P99 ITL (ms)=19.73 
+   pdpriog_p256.r3 rc=0 10:54:44 Output token throughput (tok/s)=799.51 Median TTFT (ms)=270.93 Median TPOT (ms)=11.94 P99 ITL (ms)=38.12 
+   pdpriog_p256.r4 rc=0 10:56:20 Output token throughput (tok/s)=1028.47 Median TTFT (ms)=324.96 Median TPOT (ms)=14.99 P99 ITL (ms)=40.24 
+   pdpriog_p256.r5 rc=0 10:57:46 Output token throughput (tok/s)=1182.73 Median TTFT (ms)=1167.92 Median TPOT (ms)=22.55 P99 ITL (ms)=51.93 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"7186d0cff2074bf9
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled (prefill worker thread) loop
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled (prefill worker thread) loop
+   log: [vp_pdmux] priority sharing: 3 groups, prefill prio 0, decode prio -3, no SM partition
+   log: [2026-11-24 10:42:56] [http_server] Error: Requested token count exceeds the model's maximum context length of 9216 tokens. You requested a total of 9267 tokens: 9011 tokens from the input messages and 256 tokens for the completion. Please reduce the
+9.5M	/work/<user>/vp/a0ic1_849679_g3
+== done 2026-11-24T10:57:54+08:00

@@ -1,0 +1,22 @@
+== node 25a-hgpn026 2026-11-24T10:53:10+08:00 port 32947 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=b in=512 out=512 arms=pdspreadg_p256 rates=19 20 21 23 nreq=1000 moecfg=/work/<user>/vp/moecfg_gc6b_dec
+NVIDIA H200, 37, 121.27 W, 1980 MHz, 0x0000000000000000
+   cpus: server 80,81,82,83,84,85,86,87 | client 88,89 ; triton 3.7.1
+== arm pdspreadg_p256 10:53:10 37, 0x0000000000000000
+   env: PYTHONPATH=/work/<user>/vp/pyhook8 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=/work/<user>/vp/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_LAYOUT=spread VP_PDMUX_SMIDS=1 VP_PDMUX_PGRAPH=1 VP_PGRAPH_GROUP=1 VP_PDMUX_LOG=/work/<user>/vp/a0ib1_849742_g2/pdspreadg_p256.ctl.csv  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 32947 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path /work/<user>/vp/a0ib1_849742_g2/pdmux.yaml --cuda-graph-bs-prefill 128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3584 4096 4608 5120 6144 7168 8192 10240 12288 16384  --page-size 256  (taskset -c 80,81,82,83,84,85,86,87)
+   healthy=1 after ~345 s
+   pdspreadg_p256.warm rc=0 10:59:19 Output token throughput (tok/s)=5618.66 Median TTFT (ms)=476.21 Median TPOT (ms)=10.21 P99 ITL (ms)=13.79 
+   pdspreadg_p256.solo rc=0 11:02:04 Output token throughput (tok/s)=224.72 Median TTFT (ms)=26.63 Median TPOT (ms)=4.41 P99 ITL (ms)=4.72 
+   pdspreadg_p256.r19 rc=0 11:03:23 Output token throughput (tok/s)=8749.65 Median TTFT (ms)=89.05 Median TPOT (ms)=24.31 P99 ITL (ms)=38.96 
+   pdspreadg_p256.r20 rc=0 11:04:41 Output token throughput (tok/s)=8989.53 Median TTFT (ms)=192.37 Median TPOT (ms)=25.26 P99 ITL (ms)=39.89 
+   pdspreadg_p256.r21 rc=0 11:06:03 Output token throughput (tok/s)=8822.28 Median TTFT (ms)=812.15 Median TPOT (ms)=25.02 P99 ITL (ms)=38.93 
+   pdspreadg_p256.r23 rc=0 11:07:21 Output token throughput (tok/s)=9002.99 Median TTFT (ms)=1467.73 Median TPOT (ms)=24.91 P99 ITL (ms)=39.06 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"8145b820bad742f1
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_gc6b_dec/configs/triton_3_7_1/E=128
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled (prefill worker thread) loop
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled (prefill worker thread) loop
+   log: [vp_pdmux] layout=spread requested (68,64) -> prefill 68 SMs groups [8, 9, 10, 11, 12, 13, 14, 15], decode 64 SMs groups [0, 1, 2, 3, 4, 5, 6, 7]
+   log: [vp_pdmux] prefill stream runs on 68 SMs: [64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112
+47M	/work/<user>/vp/a0ib1_849742_g2
+== done 2026-11-24T11:07:31+08:00

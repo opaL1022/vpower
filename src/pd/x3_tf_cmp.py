@@ -10,7 +10,7 @@ q = lambda t, p: float(torch.quantile(t.flatten().float(), p))
 print(f"FA3 top-1 margin: median {q(margin, 0.5):.3f}  p10 {q(margin, 0.1):.3f}  p1 {q(margin, 0.01):.4f}  "
       f"share < 0.1: {float((margin < 0.1).float().mean()):.3f}")
 res = {}
-for tag in ("v3", "fi", "fa3r"):
+for tag in ("v3", "v6", "fi", "fa3r"):
     f = os.path.join(d, f"{tag}.decode.pt")
     if not os.path.exists(f): continue
     x = torch.load(f).float(); px = torch.load(os.path.join(d, f"{tag}.prefill.pt")).float()

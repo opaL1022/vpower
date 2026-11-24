@@ -1,0 +1,25 @@
+== node 25a-hgpn003 2026-11-24T14:06:03+08:00 port 32263 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl= in=2048 out=256 arms= rates= nreq=1000 moecfg=default
+NVIDIA H200, 37, 79.16 W, 345 MHz, 0x0000000000000001
+== health2: 0,0x0000000000000001,37,79.10,1.408,1455,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.373
+   60 s load clock 1455 MHz (record only)
+== build x3_v6.so 14:07:08
+   rc=0
+   DECATTN_V6 PASS
+== tf fa3 14:07:21
+   rc=0 x3_tf fa3: attn_backend=FlashAttentionBackend steps 32 bs 64 saved 
+== tf v3 14:08:21
+   rc=0 Capturing batches (bs=64 avail_mem=25.88 GB):   8%|▊         | 1/12 [00:00<00:02,  4.25it/s]Capturing batches (bs=56 avail_mem=25.88 GB):   8%|▊         | 1/12 [00:00<00:02,  4.25it/s]Capturing batches (bs=56 avail_mem=25.88 GB):  17%|█▋        | 2/12 [00:00<00:02,  4.41it/s]Capturing batches (b
+== tf v6 14:09:20
+   rc=0 Capturing batches (bs=64 avail_mem=25.88 GB):   8%|▊         | 1/12 [00:00<00:02,  4.48it/s]Capturing batches (bs=56 avail_mem=25.88 GB):   8%|▊         | 1/12 [00:00<00:02,  4.48it/s]Capturing batches (bs=56 avail_mem=25.88 GB):  17%|█▋        | 2/12 [00:00<00:02,  4.58it/s]Capturing batches (b
+== tf fi 14:11:10
+   rc=0 x3_tf fi: attn_backend=HybridAttnBackend steps 32 bs 64 saved 
+== compare 14:12:08
+   FA3 top-1 margin: median 4.750  p10 1.625  p1 0.2500  share < 0.1: 0.002
+   v3 {"prefill_bitwise": true, "maxdiff_median": 0.375, "maxdiff_p90": 0.9375, "maxdiff_p99": 1.53125, "maxdiff_max": 8.046875, "argmax_agree": 0.99951171875, "text_rows_median": 0.375, "random_rows_median": 0.375, "worst_rows": [10, 62, 29, 44, 33], "worst_row_max": [8.047, 3.164, 2.265, 2.188, 2.156], "flips_with_margin_gt_diff": 0}
+      per-step median max|diff|: [0.391, 0.375, 0.297, 0.312, 0.312, 0.375, 0.406, 0.406, 0.375, 0.375, 0.375, 0.375, 0.375, 0.438, 0.312, 0.375, 0.375, 0.375, 0.375, 0.375, 0.375, 0.344, 0.312, 0.344, 0.375, 0.344, 0.375, 0.406, 0.406, 0.406, 0.344, 0.406]
+   v6 {"prefill_bitwise": true, "maxdiff_median": 0.375, "maxdiff_p90": 0.9375, "maxdiff_p99": 1.6875, "maxdiff_max": 9.25, "argmax_agree": 0.99951171875, "text_rows_median": 0.375, "random_rows_median": 0.375, "worst_rows": [10, 29, 42, 44, 51], "worst_row_max": [9.25, 3.359, 2.5, 2.062, 2.002], "flips_with_margin_gt_diff": 0}
+      per-step median max|diff|: [0.375, 0.406, 0.312, 0.312, 0.344, 0.375, 0.438, 0.375, 0.375, 0.375, 0.375, 0.375, 0.344, 0.375, 0.344, 0.375, 0.344, 0.375, 0.375, 0.406, 0.367, 0.375, 0.344, 0.344, 0.359, 0.344, 0.375, 0.406, 0.359, 0.406, 0.375, 0.375]
+   fi {"prefill_bitwise": true, "maxdiff_median": 0.375, "maxdiff_p90": 0.9375, "maxdiff_p99": 1.7859084606170654, "maxdiff_max": 8.515625, "argmax_agree": 0.99951171875, "text_rows_median": 0.375, "random_rows_median": 0.375, "worst_rows": [10, 18, 29, 36, 35], "worst_row_max": [8.516, 3.719, 2.914, 2.188, 2.172], "flips_with_margin_gt_diff": 0}
+      per-step median max|diff|: [0.406, 0.375, 0.312, 0.312, 0.344, 0.375, 0.375, 0.375, 0.344, 0.375, 0.375, 0.344, 0.344, 0.375, 0.359, 0.375, 0.375, 0.383, 0.375, 0.438, 0.375, 0.375, 0.375, 0.375, 0.438, 0.344, 0.375, 0.406, 0.375, 0.438, 0.375, 0.375]
+1.9M	/work/<user>/vp/x3tf_850519
+== done 2026-11-24T14:12:13+08:00

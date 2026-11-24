@@ -1,4 +1,4 @@
-"""x3_v6py.py -- ctypes wrapper for x3_v6.so (vp6_decode). cfg = NW*100 + STAGES (BLOCK_N = 16*NW)."""
+"""x3_v6py.py -- ctypes wrapper for x3_v6.so (vp6_decode). cfg = TMA*1000 + NW*100 + STAGES (BLOCK_N = 16*NW); flags / pgrid -> vp6_decode2."""
 import ctypes, os, torch
 _lib = None
 def lib():
@@ -7,18 +7,23 @@ def lib():
         _lib = ctypes.CDLL(os.environ.get("VP_V6_LIB", os.path.join(os.path.dirname(os.path.abspath(__file__)), "x3_v6.so")))
         _lib.vp6_decode.restype = ctypes.c_int
         _lib.vp6_decode.argtypes = [ctypes.c_ulonglong] * 8 + [ctypes.c_int] * 6 + [ctypes.c_float, ctypes.c_int, ctypes.c_ulonglong, ctypes.c_longlong]
+        if hasattr(_lib, "vp6_decode2"):
+            _lib.vp6_decode2.restype = ctypes.c_int
+            _lib.vp6_decode2.argtypes = _lib.vp6_decode.argtypes + [ctypes.c_int, ctypes.c_int]
     return _lib
 class V6:
-    def __init__(self, bs, hq, d, splits, cfg, dev):
-        self.splits, self.cfg = splits, cfg
+    def __init__(self, bs, hq, d, splits, cfg, dev, flags=0, pgrid=0):
+        """flags: 1 = separate K / V mbarriers, 2 = persistent grid of pgrid CTAs (vp6_decode2)"""
+        self.splits, self.cfg, self.flags, self.pgrid = splits, cfg, flags, pgrid
         self.out = torch.empty(bs, hq, d, device=dev, dtype=torch.bfloat16)
         self.wo = torch.empty(bs * hq * max(1, splits) * d, device=dev, dtype=torch.float32)
         self.wl = torch.empty(bs * hq * max(1, splits), device=dev, dtype=torch.float32)
     def __call__(self, q, kp, vp, pt, sl, scale, out=None):
         o = self.out if out is None else out
         bs, hq, d = q.shape; page, hk = kp.shape[1], kp.shape[2]
-        rc = lib().vp6_decode(q.data_ptr(), kp.data_ptr(), vp.data_ptr(), pt.data_ptr(), sl.data_ptr(), o.data_ptr(),
-                              self.wo.data_ptr(), self.wl.data_ptr(), bs, hq, hk, pt.stride(0), page, self.splits,
-                              float(scale) * 1.4426950408889634, self.cfg, torch.cuda.current_stream().cuda_stream, kp.shape[0] * page)
+        args = (q.data_ptr(), kp.data_ptr(), vp.data_ptr(), pt.data_ptr(), sl.data_ptr(), o.data_ptr(),
+                self.wo.data_ptr(), self.wl.data_ptr(), bs, hq, hk, pt.stride(0), page, self.splits,
+                float(scale) * 1.4426950408889634, self.cfg, torch.cuda.current_stream().cuda_stream, kp.shape[0] * page)
+        rc = lib().vp6_decode2(*args, self.flags, self.pgrid) if self.flags else lib().vp6_decode(*args)
         if rc != 0: raise RuntimeError(f"vp6_decode rc={rc}")
         return o

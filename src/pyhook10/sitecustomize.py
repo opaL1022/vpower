@@ -13,9 +13,14 @@ _probe = os.environ.get("VP_PDMUX_SMIDS", "")
 LAYOUTS = {
     "spread": ([8, 9, 10, 11, 12, 13, 14, 15], [0, 1, 2, 3, 4, 5, 6, 7]),
     "conc": ([0, 15, 5, 12, 6, 13, 7, 14], [1, 8, 2, 9, 3, 10, 4, 11]),
+    # (same as pyhook11) decode 40 SM (TPC0-3 of GPC 0-4) | prefill 92 SM (the rest + remainder)
+    "spread40": ([5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], [0, 1, 2, 3, 4]),
 }
+# SM count of every green-context stream this hook creates or sees created (cuda_stream ptr -> SMs); read by the
+# VP_DEC_ATTN=auto dispatch below. Streams not listed are treated as whole-GPU.
+VP_STREAM_SMS = {}
 
-if _layout or _probe:
+if _layout or _probe or os.environ.get("VP_DEC_ATTN", "") == "auto":
     try:
         import ctypes
         import torch
@@ -43,10 +48,13 @@ if _layout or _probe:
                     raise RuntimeError(f"vp_gc_streams failed rc={rc}")
                 dev = torch.device(f"cuda:{device_id}")
                 sa, sb = ExternalStream(stream_ptr=out[0], device=dev), ExternalStream(stream_ptr=out[1], device=dev)
+                VP_STREAM_SMS[int(out[0])] = int(sms[0]); VP_STREAM_SMS[int(out[1])] = int(sms[1])
                 print(f"[vp_pdmux] layout={_layout} requested ({SM_a},{SM_b}) -> prefill {sms[0]} SMs groups {ga}, "
                       f"decode {sms[1]} SMs groups {gb}", file=sys.stderr, flush=True)
             else:
                 sa, sb = _orig(SM_a, SM_b, device_id)
+                for _s, _n in ((sa, SM_a), (sb, SM_b)):
+                    if _s is not None and _n: VP_STREAM_SMS[int(_s.cuda_stream)] = int(_n)
                 print(f"[vp_pdmux] default spatial streams ({SM_a},{SM_b})", file=sys.stderr, flush=True)
             if _probe:
                 for nm, s in (("prefill", sa), ("decode", sb)):
@@ -559,13 +567,40 @@ if os.environ.get("VP_PDMUX_PGRAPH"):
 # (MEASURE.md X3 cont. 4, Triton v3). Falls back to FA3 for anything the kernel does not cover (page size not a
 # multiple of VP_DEC_ATTN_BN, non-bf16 KV, sinks / descale / softcap / sliding window / cascade / q_len > 1).
 # VP_DEC_ATTN_LOG=1 prints the first fallback reasons and periodic call counts.
-if os.environ.get("VP_DEC_ATTN", "") == "v3":
+# VP_DEC_ATTN=v6 uses the CUDA v6 kernel (vp_dec_attn.decode_v6) for every covered call; VP_DEC_ATTN=auto picks per
+# call from the SM count of the CURRENT stream (the capture stream while a decode CUDA graph is being captured, so a
+# graph replays the kernel chosen for its own partition): <= VP_DEC_ATTN_V6_MAX_SM (default 64) -> v6, else v3.
+# The SM count comes from VP_STREAM_SMS (streams made by create_greenctx_stream_by_value), else pdmux_context
+# STREAM_GROUPS / SM_COUNTS, else the whole device.
+_DA_MODE = os.environ.get("VP_DEC_ATTN", "")
+if _DA_MODE in ("v3", "v6", "auto"):
     import importlib.abc
     import importlib.machinery
     import threading
 
     _da_state = threading.local()
-    _da_count = {"v3": 0, "fa3": 0}
+    _da_count = {"v3": 0, "v6": 0, "fa3": 0}
+    _da_seen = set()
+    _da_v6_max = int(os.environ.get("VP_DEC_ATTN_V6_MAX_SM", "64"))
+
+    def _da_stream_sms():
+        import torch
+        ptr = int(torch.cuda.current_stream().cuda_stream)
+        n = VP_STREAM_SMS.get(ptr)
+        if n is None:
+            try:
+                import sglang.srt.multiplex.pdmux_context as pc
+                for gi, grp in enumerate(pc.STREAM_GROUPS or []):
+                    for j, st in enumerate(grp):
+                        if st is not None and int(st.cuda_stream) == ptr and pc.SM_COUNTS:
+                            # groups 0 and -1 are ordinary streams, listed as (total, 0) / (0, total): whole GPU
+                            n = int(pc.SM_COUNTS[gi][j]) or None
+                            if n is not None: VP_STREAM_SMS[ptr] = n
+            except Exception:
+                pass
+        if n is None:
+            n = torch.cuda.get_device_properties(torch.cuda.current_device()).multi_processor_count
+        return ptr, n
     _da_reasons = {}
     _da_log = os.environ.get("VP_DEC_ATTN_LOG", "") == "1"
     # small decode batches stay on FA3 (v3 has no split-KV: bs=1 gives only kv_heads CTAs; MEASURE X3 cont. 5)
@@ -589,13 +624,24 @@ if os.environ.get("VP_DEC_ATTN", "") == "v3":
                 elif not kw.get("causal", True): reason = "noncausal"
                 elif kw["q"].shape[0] < _da_min_bs: reason = f"bs<{_da_min_bs}"
                 else:
-                    reason = _vda.supported(kw["q"], kw["k_cache"], kw["v_cache"], kw.get("page_table"), kw.get("cache_seqlens"))
+                    kern = _DA_MODE
+                    if kern == "auto":
+                        ptr, nsm = _da_stream_sms()
+                        kern = "v6" if nsm <= _da_v6_max else "v3"
+                        if _da_log and (ptr, kern) not in _da_seen:
+                            import torch
+                            _da_seen.add((ptr, kern))
+                            print(f"[vp_dec_attn] auto: stream {ptr:#x} {nsm} SM -> {kern} "
+                                  f"(capturing={torch.cuda.is_current_stream_capturing()})", file=sys.stderr, flush=True)
+                    chk = _vda.supported_v6 if kern == "v6" else _vda.supported
+                    reason = chk(kw["q"], kw["k_cache"], kw["v_cache"], kw.get("page_table"), kw.get("cache_seqlens"))
                 if reason is None:
-                    _da_count["v3"] += 1
-                    if _da_log and _da_count["v3"] in (1, 1000, 100000):
-                        print(f"[vp_dec_attn] v3 calls {_da_count['v3']} fa3 fallbacks {_da_count['fa3']}", file=sys.stderr, flush=True)
-                    return _vda.decode(kw["q"], kw["k_cache"], kw["v_cache"], kw["page_table"], kw["cache_seqlens"],
-                                       kw["softmax_scale"], out=kw.get("out"))
+                    _da_count[kern] += 1
+                    if _da_log and _da_count[kern] in (1, 1000, 100000):
+                        print(f"[vp_dec_attn] calls v3 {_da_count['v3']} v6 {_da_count['v6']} fa3 fallbacks {_da_count['fa3']}", file=sys.stderr, flush=True)
+                    fn = _vda.decode_v6 if kern == "v6" else _vda.decode
+                    return fn(kw["q"], kw["k_cache"], kw["v_cache"], kw["page_table"], kw["cache_seqlens"],
+                              kw["softmax_scale"], out=kw.get("out"))
                 _da_count["fa3"] += 1
                 if _da_log and _da_reasons.get(reason, 0) < 3:
                     _da_reasons[reason] = _da_reasons.get(reason, 0) + 1
@@ -612,7 +658,7 @@ if os.environ.get("VP_DEC_ATTN", "") == "v3":
 
         mod.flash_attn_with_kvcache = fa_dispatch
         cls.forward_decode = forward_decode
-        print(f"[vp_dec_attn] installed (BLOCK_N {_vda.BLOCK_N}, warps {_vda.NUM_WARPS}, stages {_vda.NUM_STAGES}, min bs {_da_min_bs})", file=sys.stderr, flush=True)
+        print(f"[vp_dec_attn] installed mode {_DA_MODE} v6 max SM {_da_v6_max} v6 cfg {_vda.V6_CFG} flags {_vda.V6_FLAGS} (BLOCK_N {_vda.BLOCK_N}, warps {_vda.NUM_WARPS}, stages {_vda.NUM_STAGES}, min bs {_da_min_bs})", file=sys.stderr, flush=True)
 
     class _DaLoader(importlib.abc.Loader):
         def __init__(self, inner):
@@ -635,3 +681,136 @@ if os.environ.get("VP_DEC_ATTN", "") == "v3":
             return spec
 
     sys.meta_path.insert(0, _DaFinder())
+
+
+# ------------------------------------------------------------------------------------------------------------------
+# pyhook10 addition (MEASURE X3 cont. 8 B): DeepGEMM num_sms override by exact (N, K, M).
+#   VP_DG_SMS_TABLE=1 uses the measured Qwen3-30B-A3B table: o_proj (N 2048, K 4096) M 1536 -> 128, M 2048 -> 104;
+#     qkv_proj (N 5120, K 2048) M 2048 -> 112 (bitwise identical to the default, job 850481).
+#     Any other value is an explicit list "N,K,M=SMS;N,K,M=SMS;...".
+#     Applied only while deep_gemm.get_num_sms() is the whole device (a partition-aware num_sms set by someone else
+#     is left alone), at eager call time or at CUDA-graph capture time (the graph keeps the launch it captured).
+#   VP_DG_MLOG=<path>: JSON with the token count of every model forward (= the M of o_proj / qkv_proj) by forward
+#     mode, plus DeepGEMM fp8 call counts per (N, K, M) and table hits (graph replays do not reach Python: their M is
+#     counted at the forward level, the DeepGEMM per-call counts cover eager calls and captures only). Rewritten every
+#     200 forwards and at exit.
+_DG_TAB_ENV = os.environ.get("VP_DG_SMS_TABLE", "")
+_DG_MLOG = os.environ.get("VP_DG_MLOG", "")
+if _DG_TAB_ENV or _DG_MLOG:
+    import importlib.abc
+    import importlib.machinery
+    import json as _dg_json
+    import atexit as _dg_atexit
+
+    if _DG_TAB_ENV in ("", "0"):
+        _DG_TAB = {}
+    elif _DG_TAB_ENV == "1":
+        _DG_TAB = {(2048, 4096, 1536): 128, (2048, 4096, 2048): 104, (5120, 2048, 2048): 112}
+    else:
+        _DG_TAB = {}
+        for it in _DG_TAB_ENV.split(";"):
+            if it.strip():
+                key, val = it.split("=")
+                _DG_TAB[tuple(int(x) for x in key.split(","))] = int(val)
+    _DG_ST = {"fwd": {}, "calls": {}, "hits": {}, "n_fwd": 0}
+
+    def _dg_dump():
+        if not _DG_MLOG:
+            return
+        try:
+            out = {"table": {f"{k[0]},{k[1]},{k[2]}": v for k, v in _DG_TAB.items()},
+                   "forward_tokens": {m: {str(t): c for t, c in sorted(h.items())} for m, h in _DG_ST["fwd"].items()},
+                   "dg_calls": {f"{k[0]},{k[1]},{k[2]}": c for k, c in sorted(_DG_ST["calls"].items())},
+                   "dg_table_hits": {f"{k[0]},{k[1]},{k[2]}": c for k, c in sorted(_DG_ST["hits"].items())},
+                   "n_forward": _DG_ST["n_fwd"], "pid": os.getpid()}
+            tmp = f"{_DG_MLOG}.{os.getpid()}.tmp"
+            with open(tmp, "w") as f:
+                _dg_json.dump(out, f)
+            os.replace(tmp, f"{_DG_MLOG}.{os.getpid()}.json")
+        except Exception as e:
+            print(f"[vp_dg] dump failed: {e!r}", file=sys.stderr, flush=True)
+
+    def _dg_patch_entry(mod):
+        dg = mod.deep_gemm
+        orig = dg.fp8_gemm_nt
+        dev_sms = [None]
+
+        def fp8_gemm_nt(lhs, rhs, out, *a, **kw):
+            try:
+                m, k = lhs[0].shape[0], lhs[0].shape[1]; n = rhs[0].shape[0]
+            except Exception:
+                return orig(lhs, rhs, out, *a, **kw)
+            key = (int(n), int(k), int(m))
+            _DG_ST["calls"][key] = _DG_ST["calls"].get(key, 0) + 1
+            t = _DG_TAB.get(key)
+            if t is not None:
+                if dev_sms[0] is None:
+                    import torch
+                    dev_sms[0] = torch.cuda.get_device_properties(torch.cuda.current_device()).multi_processor_count
+                cur = dg.get_num_sms()
+                if cur == dev_sms[0]:
+                    _DG_ST["hits"][key] = _DG_ST["hits"].get(key, 0) + 1
+                    dg.set_num_sms(t)
+                    try:
+                        return orig(lhs, rhs, out, *a, **kw)
+                    finally:
+                        dg.set_num_sms(cur)
+            return orig(lhs, rhs, out, *a, **kw)
+
+        dg.fp8_gemm_nt = fp8_gemm_nt
+        print(f"[vp_dg] deep_gemm.fp8_gemm_nt wrapped: table {_DG_TAB} mlog {_DG_MLOG or '-'}", file=sys.stderr, flush=True)
+
+    def _dg_patch_runner(mod):
+        cls = mod.ModelRunner
+
+        def wrap(name):
+            f0 = getattr(cls, name)
+
+            def f(self, forward_batch, *a, **kw):
+                try:
+                    t = int(forward_batch.input_ids.shape[0])
+                    md = forward_batch.forward_mode.name + ("_split" if name == "forward_split_prefill" else "")
+                    h = _DG_ST["fwd"].setdefault(md, {}); h[t] = h.get(t, 0) + 1
+                    _DG_ST["n_fwd"] += 1
+                    if _DG_ST["n_fwd"] % 200 == 0:
+                        _dg_dump()
+                except Exception:
+                    pass
+                return f0(self, forward_batch, *a, **kw)
+            setattr(cls, name, f)
+
+        for nm in ("forward", "forward_split_prefill"):
+            if hasattr(cls, nm):
+                wrap(nm)
+        _dg_atexit.register(_dg_dump)
+        print("[vp_dg] ModelRunner.forward token-count log installed", file=sys.stderr, flush=True)
+
+    _DG_TARGETS = {"sglang.srt.layers.deep_gemm_wrapper.entrypoint": _dg_patch_entry}
+    if _DG_MLOG:
+        _DG_TARGETS["sglang.srt.model_executor.model_runner"] = _dg_patch_runner
+
+    class _DgLoader(importlib.abc.Loader):
+        def __init__(self, inner, fn):
+            self.inner, self.fn = inner, fn
+
+        def create_module(self, spec):
+            return self.inner.create_module(spec)
+
+        def exec_module(self, module):
+            self.inner.exec_module(module)
+            try:
+                self.fn(module)
+            except Exception as e:
+                print(f"[vp_dg] patch of {module.__name__} failed: {e!r}", file=sys.stderr, flush=True)
+
+    class _DgFinder(importlib.abc.MetaPathFinder):
+        def find_spec(self, name, path, target=None):
+            fn = _DG_TARGETS.get(name)
+            if fn is None:
+                return None
+            spec = importlib.machinery.PathFinder.find_spec(name, path)
+            if spec is not None and spec.loader is not None:
+                spec.loader = _DgLoader(spec.loader, fn)
+            return spec
+
+    sys.meta_path.insert(0, _DgFinder())

@@ -95,3 +95,65 @@ def decode(q, k_cache, v_cache, page_table, cache_seqlens, softmax_scale, out=No
         GQA=hq // hk, D=d, BH=16, BLOCK_N=BLOCK_N, PAGE=page, NPP2=max(2, triton.next_power_of_2(npages)),
         num_warps=NUM_WARPS, num_stages=NUM_STAGES)
     return out
+
+
+# ---- v6: CUDA swap-AB mma.m16n8k16 decode kernel (src/pd/x3_v6.cu, MEASURE X3 cont. 7): the 8 GQA q heads are the
+# N=8 MMA dimension, K/V tiles by 2-D tensor TMA from a producer warp. Faster than v3 on small partitions
+# (40 SM 143 vs 157 us), slower on the whole GPU (108-112 vs 106 us) -> pyhook10 VP_DEC_ATTN=auto picks per partition.
+# Library: VP_V6_LIB (built on the compute node: nvcc -O3 -arch=sm_90a -shared -Xcompiler -fPIC x3_v6.cu -lcuda).
+# VP_V6_CFG = TMA*1000 + NW*100 + STAGES (default 1402: 4 consumer warps, BLOCK_N 64, 2 stages); VP_V6_L2PROMO (in the .so).
+V6_CFG = int(os.environ.get("VP_V6_CFG", "1402"))
+# VP_V6_FLAGS: 1 = separate K / V mbarriers (default; 40 SM 137 vs 144 us, MEASURE X3 cont. 9), 0 = single barrier
+V6_FLAGS = int(os.environ.get("VP_V6_FLAGS", "1"))
+V6_BN = 16 * ((V6_CFG // 100) % 10) * (2 if V6_CFG >= 10000 else 1)
+_V6 = [None]
+
+
+def _v6lib():
+    if _V6[0] is None:
+        import ctypes
+        lib = ctypes.CDLL(os.environ["VP_V6_LIB"])
+        lib.vp6_decode.restype = ctypes.c_int
+        lib.vp6_decode.argtypes = [ctypes.c_ulonglong] * 8 + [ctypes.c_int] * 6 + [ctypes.c_float, ctypes.c_int, ctypes.c_ulonglong, ctypes.c_longlong]
+        if V6_FLAGS:
+            lib.vp6_decode2.restype = ctypes.c_int
+            lib.vp6_decode2.argtypes = lib.vp6_decode.argtypes + [ctypes.c_int, ctypes.c_int]
+        _V6[0] = lib
+    return _V6[0]
+
+
+def supported_v6(q, k_cache, v_cache, page_table, cache_seqlens):
+    r = supported(q, k_cache, v_cache, page_table, cache_seqlens)
+    if r is not None and not r.startswith("dims"):
+        return r
+    bs, hq, d = q.shape
+    _, page, hk, dk = k_cache.shape
+    if d != 128 or dk != 128 or page % V6_BN or page < V6_BN:
+        return f"v6 dims d={d} page={page}"
+    if hq != 8 * hk:
+        return "v6 gqa!=8"
+    if page_table.stride(1) != 1:
+        return "v6 page_table stride"
+    if not os.environ.get("VP_V6_LIB"):
+        return "v6 no VP_V6_LIB"
+    return None
+
+
+def decode_v6(q, k_cache, v_cache, page_table, cache_seqlens, softmax_scale, out=None):
+    bs, hq, d = q.shape
+    pages, page, hk, _ = k_cache.shape
+    qc = q if q.is_contiguous() else q.contiguous()
+    if out is None:
+        out = torch.empty(bs, hq, d, device=q.device, dtype=q.dtype)
+    o3 = out.view(bs, hq, d)
+    oc = o3 if o3.is_contiguous() else torch.empty(bs, hq, d, device=q.device, dtype=q.dtype)
+    args = (qc.data_ptr(), k_cache.data_ptr(), v_cache.data_ptr(), page_table.data_ptr(),
+            cache_seqlens.data_ptr(), oc.data_ptr(), 0, 0, bs, hq, hk, page_table.stride(0), page, 1,
+            float(softmax_scale) * 1.4426950408889634, V6_CFG, torch.cuda.current_stream().cuda_stream, pages * page)
+    lib = _v6lib()
+    rc = lib.vp6_decode2(*args, V6_FLAGS & 1, 0) if V6_FLAGS else lib.vp6_decode(*args)
+    if rc != 0:
+        raise RuntimeError(f"vp6_decode rc={rc}")
+    if oc is not o3:
+        o3.copy_(oc)
+    return out

@@ -251,8 +251,9 @@ if __name__ == "__main__":
     def mk(c):
         if isinstance(c, str) and c.startswith("c"):
             from x3_v6py import V6
-            cfg_, sp_ = (int(x) for x in c[1:].split("_"))
-            return lambda k=V6(BS, HQ, D, sp_, cfg_, dev): k(q3, kp, vp, pt, sl, D ** -0.5)
+            f_ = [int(x) for x in c[1:].split("_")] + [0, 0]
+            cfg_, sp_, fl_, occ_ = f_[:4]            # c<cfg>_<splits>[_<flags>_<CTAs per SM>]: persistent grid = occ x nsm
+            return lambda k=V6(BS, HQ, D, sp_, cfg_, dev, fl_, occ_ * nsm): k(q3, kp, vp, pt, sl, D ** -0.5)
         if isinstance(c, str) and c.startswith("m"):
             ns, bn, sp_, w, st, tma = (int(x) for x in c[1:].split("_"))
             return lambda k=MultiStream(BS, HQ, HK, D, CTX, P, ns, bn, sp_, w, st, tma, dev): k(q3, kp, vp, pt)
@@ -290,6 +291,7 @@ if __name__ == "__main__":
     if os.environ.get("X3S_V6"):
         # v6: CUDA swap-AB mma.m16n8k16 kernel (x3_v6.so); v3 best configs in the same job as the reference
         space = [f"c{cfg}_1" for cfg in (1202, 1203, 1402, 1403, 11202)]
+        if os.environ.get("X3S_V6_SPACE"): space = os.environ["X3S_V6_SPACE"].split()
         space += [(128, 1, 4, 2, 0, 1), (64, 1, 4, 2, 0, 1)]
     elif os.environ.get("X3S_V5"):
         # v5: multi-stream CTAs (NS kv heads per CTA, block-diagonal Q), TMA when NS*D <= 256

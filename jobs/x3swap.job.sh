@@ -54,7 +54,9 @@ if [ -n "${SWAP_NCU:-}" ]; then
   NI=0
   for IT in $(echo "$SWAP_NCU" | tr ',' ' '); do
     NI=$((NI+1))
-    timeout 200 ncu --replay-mode ${NCU_REPLAY:-kernel} --nvtx --nvtx-include "x3s/" -k regex:"${NCU_K:-_stage|vp6_kernel}" --clock-control none --metrics $NM --csv --page raw --log-file $OUT/ncu_swap_$NI.csv $PY $VP_DIR/pd/x3_swap.py --out $OUT/ncu_run --ncu "$IT" > $OUT/ncu_swap_$NI.stdout 2>&1; echo "   ncu $IT rc=$?"
+    # item "cfg|nsm" or "cfg|nsm|promo" (promo -> VP_V6_L2PROMO for the v6 tensor maps)
+    PRM=$(echo "$IT" | cut -s -d'|' -f3); ITM=$(echo "$IT" | cut -d'|' -f1,2)
+    VP_V6_L2PROMO=${PRM:-3} timeout 200 ncu --replay-mode ${NCU_REPLAY:-kernel} --nvtx --nvtx-include "x3s/" -k regex:"${NCU_K:-_stage|vp6_kernel}" --clock-control none --metrics $NM${NM_EXTRA:+,$NM_EXTRA} --csv --page raw --log-file $OUT/ncu_swap_$NI.csv $PY $VP_DIR/pd/x3_swap.py --out $OUT/ncu_run --ncu "$ITM" > $OUT/ncu_swap_$NI.stdout 2>&1; echo "   ncu $IT rc=$?"
   done
 fi
 if [ -n "${FA3_NCU:-}" ]; then

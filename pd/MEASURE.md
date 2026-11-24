@@ -2194,3 +2194,72 @@ bs=64 與 prefill 512 的拆帳同樣是 MoE 與 attention 各 +25%～+40%（全
   - persistent grid：producer 在 work item 之間不停，消除每個 CTA 一開始填 pipeline 的延遲。split 2 變慢（143→165 µs）指出每個 CTA 的固定成本很高。
   - K 與 V 分開用兩個 mbarrier：S 可以先算，不用等 V 到。
   - 整卡時 promotion 用 none、40 SM 時用 256 B（目前是全域 env 開關）。
+
+## X3（續九）：v6 依分區分派接進 serving（`VP_DEC_ATTN=auto`），K／V 分開 mbarrier，persistent grid
+
+### 1. `VP_DEC_ATTN=auto`（pyhook10）
+- **檔案。**
+  - `src/pyhook10/sitecustomize.py`：`VP_DEC_ATTN=v3|v6|auto`，並加入 `spread40` layout（等同 pyhook11，所以 pyhook10 現在涵蓋 pyhook11）。
+  - `src/pyhook10/vp_dec_attn.py`：`decode_v6`／`supported_v6`。用 ctypes 呼叫 `VP_V6_LIB`（`x3_v6.so`，在計算節點編）。設定：`VP_V6_CFG` 預設 1402，`VP_V6_FLAGS` 預設 1＝K／V 分開 mbarrier。
+- **分派規則。**
+  - 每次呼叫時看「當下 stream」的 SM 數：≤`VP_DEC_ATTN_V6_MAX_SM`（預設 64）用 v6，否則用 v3。
+  - decode graph 是在各 group 自己的 decode stream 上 capture 的，所以 capture 時的當下 stream 就是那條 stream 的分區，graph 裡記下的就是該分區的 kernel。
+  - SM 數的來源，依序：
+    1. `create_greenctx_stream_by_value` 建 stream 時記下的數字（`VP_STREAM_SMS`，layout 路徑與預設路徑都會記）；
+    2. pdmux 的 `STREAM_GROUPS`／`SM_COUNTS`（其中 0 SM 的是一般 stream，視為整卡）；
+    3. 都沒有就視為整卡。
+  - bs<32 照舊走 FA3。
+- **teacher-forced（job 850519 hgpn003；強制 `VP_DEC_ATTN=v6`，bs 64，graph 開，page 256，32 步）。**
+
+| | prefill 逐位元 | max\|Δlogit\| 中位數 | p90 | p99 | 最大值 | argmax 一致率 |
+|--|--|--:|--:|--:|--:|--:|
+| v3 | 是 | 0.375 | 0.9375 | 1.53 | 8.05 | 99.95% |
+| **v6** | 是 | **0.375** | **0.9375** | **1.69** | **9.25** | **99.95%** |
+| FlashInfer | 是 | 0.375 | 0.9375 | 1.79 | 8.52 | 99.95% |
+
+  - log 確認 v6 真的有被呼叫：`calls v3 0 v6 1`，在 graph capture 期間。最大值出在同一列（row 10）。三者同量級。
+- **serving smoke（job 850563 hgpn078；pdspread40＝decode 40／prefill 92，page 256；兩臂都開 `_dgm` 記 M）。**
+
+| 負載 | 指標 | off（FA3） | auto（v6 on 40 SM） | 輸出完全相同 |
+|--|--|--:|--:|--:|
+| r13（random-ids，300） | TPOT p50 | 24.66 ms | **19.67 ms** | 258/300 |
+| | TTFT p50 | 170.6 ms | 161.7 ms | |
+| | 輸出 tok/s | 2,938 | 2,961 | |
+| t13（實際文字，300） | TPOT p50 | 13.70 ms | 13.22 ms | 33/300 |
+| | TTFT p50 | 53.1 ms | 51.0 ms | |
+| warm（64） | TPOT p50 | 15.61 ms | 15.19 ms | 52/64 |
+| solo（64，bs 1 → FA3） | TPOT p50 | 5.11 ms | 5.13 ms | 64/64 |
+
+  - **分派確實照分區走。** server log 顯示：兩條 132 SM 的一般 stream → v3，40 SM 的 green decode stream → v6。呼叫計數 v3 1,872、v6 ≥1,000，數量等於各 stream 上 decode graph 的 capture 次數。之後 graph replay 不會回到 Python。
+  - 生成探針（"List the first five prime numbers"）兩臂輸出相同；solo 與 warm 都正常。
+  - **輸出相同的比例只能當參考。**
+    - 對照組：mixed4096 的 off-vs-off 是 r13 299/300、t13 213/300；換 kernel（v3、FlashInfer）是 r13 259～266/300、t13 37～52/300。
+    - 這次 r13 258/300、t13 33/300，與「換 kernel」同量級。
+    - 但 pdspread40 自己的 off-vs-off 重跑沒有量（pdmux 並行排程本來就可能不決定），所以不能拿來判斷。數值正確性以 teacher-forced 結果為準。
+  - **r13 TPOT −20%** 是單趟、沒有重跑的結果，可能含排程雜訊。v6 在 40 SM 只快 9～14%，attention 也只是 decode step 的一部分，−20% 偏大。要等 serving agent 用正式輪次（多趟、同節點）確認。
+- **給 serving agent。**
+  - 開法：`PYTHONPATH=<pyhook10> VP_DEC_ATTN=auto VP_V6_LIB=<x3_v6.so>`。x3_v6.so 的編法見 `jobs/x3srv2.job.sh` 的「build + gate」段（nvcc，約 20 s）。
+  - smoke 用的 job 是 `jobs/x3srv2.job.sh`：pdspread40 臂，後綴 `_auto`／`_dgt`／`_dgm`。
+  - nano4 上的新版 hook 目前放在 `/work/$USER/vp/pyhook10b`（＝repo 的 `src/pyhook10`）。舊的 `pyhook10` 目錄沒有覆寫，以免影響正在跑的 job。
+
+### 2. v6：K／V 分開 mbarrier 與 persistent grid（job 850549 hgpn；同 job 有 v3 參照；40 SM，bs 128，ctx 1536）
+- **新增 `vp6_decode2`。** 參數 flags：1＝KVS（K 和 V 各自一個 full barrier，S＝K·Q^T 不用等 V 到）；2＝PERSIST（grid＝每 SM CTA 數 × 分區 SM 數，每個 CTA 依序處理多個 work item，producer 跨 item 不停）。
+  - persistent 時合併區不能借用 ring。
+  - 正確性 gate（`x3_v6_test.py`，所有 flags／pgrid 5～120）PASS。
+
+| 設定 | 40 SM µs | DRAM % | 相對原本 1402 |
+|--|--:|--:|--:|
+| 1402（原本） | 143.9 | 60.9 | — |
+| **1402 ＋ KVS** | **137.3** | **63.9** | **−4.6%** |
+| 1202 ＋ KVS ＋ PERSIST（每 SM 5 個 CTA） | 139.2 | 63.0 | −3.3% |
+| 11202 ＋ KVS ＋ PERSIST（每 SM 3 個） | 142.1 | 61.7 | −1.3% |
+| 11202 ＋ PERSIST | 150.3 | 58.3 | +4.4% |
+| 1402 ＋ KVS ＋ PERSIST（每 SM 2 個） | 156.7 | 56.0 | +8.9% |
+| v3（同 job） | 159.7 | 54.9 | +11.0% |
+
+  - 48 SM：1402＋KVS 124.8 µs（v3 138.2）。整卡：1402＋KVS＋PERSIST 110.4、1402＋KVS 115.7、v3 106.5。整卡仍然是 v3 最快，分派規則不變。
+  - **觀察。**
+    - KVS 有效：−4.6%。serving 預設已改成 KVS（`VP_V6_FLAGS=1`）。
+    - persistent 單獨用是負的；和 KVS 一起用也沒有比單用 KVS 好。
+    - 推論：每個 CTA 的固定成本（填 pipeline、epilogue）不是主要瓶頸。persistent 版因為合併區不能借用 ring，每 SM 的 CTA 數變少（1402 從 3 降到 2），在途量反而少了。
+  - **目前 40 SM 最佳：137.3 µs、DRAM 63.9%**，離 85% 還差很多。

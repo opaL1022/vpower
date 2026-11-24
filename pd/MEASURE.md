@@ -1620,7 +1620,7 @@ bs=64 與 prefill 512 的拆帳同樣是 MoE 與 attention 各 +25%～+40%（全
 
 ## X3（續三）：先試現成的替代 kernel（decode attention、decode MoE；2026-11-24 10:50～）
 
-- **job。** 849744 hgpn001（attention 主表；MoE 那段因為沒有初始化 TP group 而失敗）、849748 hgpn001（HND layout、MoE 主表、attention ncu）、849808（只跑 flashinfer CUTLASS MoE，JIT 編譯時間長，另開一個 job）。
+- **job。** 849744 hgpn001（attention 主表；MoE 那段因為沒有初始化 TP group 而失敗）、849748 hgpn001（HND layout、MoE 主表、attention ncu）、849808 hgpn001 與 849960 hgpn005（flashinfer CUTLASS MoE 的 JIT 編譯，都沒有編完；849960 已 scancel）。
 - **健康檢查。** 每個 job 開頭都有做，都過關：GEMM 與參考值相差 ≤5%（看到的最大 +3.2%），沒有 0x8／0x80。
 - **送出前查 SU。** 全帳號今天 2,049～2,188 SU，低於上限 2,900。
 - **工具。** `src/pd/x3_attn_alt.py`、`src/pd/x3_moe_alt.py`、`jobs/x3alt.job.sh`。原始資料在 `results/a0/x3alt_<job>/`。
@@ -1679,10 +1679,25 @@ bs=64 與 prefill 512 的拆帳同樣是 MoE 與 attention 各 +25%～+40%（全
 | DeepGEMM masked（`set_num_sms(n)`） | 334.7（34.4%） | 290.6 | 196.9 | 18.7／312.5／10.0 | max rel 1.7e-2 |
 | DeepGEMM compact（contiguous） | 468.3（24.6%） | 412.3 | 317.7 | 63.0／399.7／10.7 | 5.2e-3 |
 | SGLang CUTLASS（`cutlass_fused_experts_fp8`） | 395.6（29.1%） | 318.1 | 200.4 | 整個 fused | 5.2e-3 |
-| flashinfer CUTLASS block-scale | 見 849808（下面補） | | | | |
+| flashinfer CUTLASS block-scale | **沒有量到**：JIT 要編 247 個 object，4 CPU 下 33 分鐘只編了 54 個 | | | | |
 
 **觀察。【已證，microbench】**
 - 已量完的現成 MoE backend，在 40／48 SM 和整卡都比 tuned Triton 慢。
 - DeepGEMM masked 光 GEMM 部分（312 µs）就比 Triton 整層（236 µs）慢。前後處理另加約 29 µs。
 - DeepGEMM 是為 DeepEP low-latency 的大 M 情境設計的。這裡每個 expert 只有約 9 個 token，masked layout 每個 expert 補到一個 block。
 - DeepGEMM masked 的 max rel 1.7e-2 比其他高。推論是 masked 路徑中間結果的量化方式不同（SiLU 後直接量化成 FP8），沒有查證。
+
+- **flashinfer CUTLASS block-scale MoE 沒有量。** 這條在 SGLang 裡也沒有接到 FP8 block-scale 模型（SGLang 的 flashinfer_cutlass 只接 per-tensor FP8）。JIT 要 247 個 object，照 4 CPU 的速度估計還要約 2 小時，也就是約 5 個 job、約 45 SU，所以停下。要測的話，應該在一個允許多 CPU 的編譯 job 裡先把 JIT cache 編好，cache 位置設 `FLASHINFER_WORKSPACE_BASE=/work/$USER/vp/fi_ws`，目前已編 54 個。
+
+### 結論（續三）
+1. **decode attention。** 現成的候選裡最好的是 FlashInfer tensor-core decode 配 page ≥64：40 SM 199 µs（有效 44%），比現行 FA3 page 1 快 9%，整卡也快 4%。FA3 只換 page 256 就快 5%，而且逐位元一致。兩者都離 85% 很遠。不同實作都停在同一個速率，所以判斷是「補列造成的算力浪費」，不是記憶體路徑。
+2. **decode MoE。** DeepGEMM masked／compact、SGLang CUTLASS 都比 tuned Triton 慢（40 SM：335／468／396 µs 對 236 µs），整卡也比較慢。DeepGEMM 的前後處理約 29 µs（masked）～74 µs（compact）。flashinfer CUTLASS 沒有量到。
+3. **能直接用的改進。** decode 用 page 256（FA3），或換 FlashInfer tensor-core decode。後者要 SGLang 的 decode attention backend 支援這個 page size，在 serving 裡沒有驗證。兩者在 40 SM 只省 5%～9%。
+
+### 下一步（要寫新 kernel，先回報）
+1. **swap-AB 的 FA3 decode。** S^T＝K·Q^T，讓 key 當 wgmma 的 M 維（128），8 個 q head 當 N 維；PV 同理。目標是去掉約 8 倍的 tensor／exp 浪費。現成的 kernel 裡沒有不補列的 tensor-core decode。
+2. **fused_moe。** Triton `tl.range(..., warp_specialize=True)` 的 persistent 版本。現成的 grouped GEMM 在 bs=128 decode 都輸給 tuned Triton。
+3. **（記錄）** kernel 做完後，量 prefill 限 SM／限功耗能換回多少 decode 時脈與速度。
+
+### SU（續三）
+849744 1:39、849748 11:58、849808 26:04、849960 7:05，billing 都是 4。合計 4 × 2,806 s ÷ 3600 × 5 ≈ **15.6 SU**，其中 flashinfer JIT 約 11 SU 沒有產生數字。送出前全帳號今天 2,049～2,327 SU。

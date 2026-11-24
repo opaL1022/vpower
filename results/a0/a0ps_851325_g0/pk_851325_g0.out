@@ -1,0 +1,57 @@
+== node 25a-hgpn038 2026-11-24T17:29:38+08:00 port 32671 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=a in=2048 out=256 arms=mixed4096_p256_v3 pdpriogo_p256_v3 rates=13 nreq=1000 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 42, 134.27 W, 1980 MHz, 0x0000000000000000
+== health2: 0,0x0000000000000001,38,98.62,1.368,1470,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+   60 s load clock 1470 MHz (record only)
+== decode-attention gate 17:30:43
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0006613756413571537, "max_rel_graph": 0.0006613756413571537, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0005341880605556071, "max_rel_graph": 0.0005341880605556071, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0005530973430722952, "max_rel_graph": 0.0005530973430722952, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 10,11,12,13,14,15,22,23 | client 24,25 ; triton 3.7.1
+== arm mixed4096_p256_v3 17:30:50 39, 0x0000000000000000
+   env: X=1 PYTHONPATH=/work/<user>/vp/pyhook17 VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 VP_PFLOG=/work/<user>/vp/a0ps_851325_g0/mixed4096_p256_v3.pf.csv  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 32671 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size 4096 --enable-mixed-chunk  --page-size 256   (taskset -c 10,11,12,13,14,15,22,23)
+   healthy=1 after ~93 s
+   mixed4096_p256_v3.warm rc=0 17:32:44 Output token throughput (tok/s)=3618.07 Median TTFT (ms)=1023.66 Median TPOT (ms)=13.18 P99 ITL (ms)=55.62 
+   kernel:       1 [vp_dec_attn] calls v3 1000 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] calls v3 1 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] installed mode v3
+   mixed4096_p256_v3.solo rc=0 17:34:05 Output token throughput (tok/s)=265.56 Median TTFT (ms)=42.46 Median TPOT (ms)=3.62 P99 ITL (ms)=3.67 
+   mixed4096_p256_v3.r13 rc=0 17:35:42 Output token throughput (tok/s)=3378.58 Median TTFT (ms)=73.10 Median TPOT (ms)=15.42 P99 ITL (ms)=52.75 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"f78e877a41394569
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   log: [vp_dec_attn] installed mode v3 v6 max SM 64 v6 cfg 1402 flags 1 (BLOCK_N 128, warps 4, stages 2, min bs 32)
+   log:   0%|          | 0/36 [00:00<?, ?it/s]Capturing batches (bs=256 avail_mem=26.44 GB):   0%|          | 0/36 [00:00<?, ?it/s][vp_dec_attn] calls v3 1 v6 0 fa3 fallbacks 0
+   log: Capturing batches (bs=256 avail_mem=26.44 GB):   3%|▎         | 1/36 [00:00<00:09,  3.80it/s]Capturing batches (bs=248 avail_mem=26.43 GB):   3%|▎         | 1/36 [00:00<00:09,  3.80it/s]Capturing batches (bs=248 avail_mem=26.43 GB):   6%|▌        
+   log: Capturing batches (bs=208 avail_mem=26.42 GB):  19%|█▉        | 7/36 [00:01<00:06,  4.23it/s]Capturing batches (bs=200 avail_mem=26.42 GB):  19%|█▉        | 7/36 [00:01<00:06,  4.23it/s]Capturing batches (bs=200 avail_mem=26.42 GB):  22%|██▏      
+   log: [vp_dec_attn] fallback to FA3: bs<32
+   log: [vp_dec_attn] fallback to FA3: bs<32
+== arm pdpriogo_p256_v3 17:35:50 36, 0x0000000000000001
+   env: PYTHONPATH=/work/<user>/vp/pyhook17 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=/work/<user>/vp/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_PGRAPH=1 VP_PDMUX_OVERLAP=1 VP_PDMUX_LOG=/work/<user>/vp/a0ps_851325_g0/pdpriogo_p256_v3.ctl.csv VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 VP_PFLOG=/work/<user>/vp/a0ps_851325_g0/pdpriogo_p256_v3.pf.csv  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 32671 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size -1 --enable-pdmux --pdmux-config-path /work/<user>/vp/a0ps_851325_g0/pdmux.yaml --cuda-graph-bs-prefill 128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3584 4096 4608 5120 6144 7168 8192 10240 12288 16384  --page-size 256   (taskset -c 10,11,12,13,14,15,22,23)
+   healthy=1 after ~147 s
+   pdpriogo_p256_v3.warm rc=0 17:38:39 Output token throughput (tok/s)=3306.54 Median TTFT (ms)=1340.07 Median TPOT (ms)=12.29 P99 ITL (ms)=21.21 
+   kernel:       1 [vp_dec_attn] calls v3 1000 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] calls v3 1 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] installed mode v3
+   pdpriogo_p256_v3.solo rc=0 17:39:59 Output token throughput (tok/s)=265.68 Median TTFT (ms)=43.32 Median TPOT (ms)=3.61 P99 ITL (ms)=3.78 
+   pdpriogo_p256_v3.r13 rc=0 17:41:35 Output token throughput (tok/s)=3382.74 Median TTFT (ms)=148.98 Median TPOT (ms)=13.92 P99 ITL (ms)=26.22 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"9c0d0ed656274a00
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   log: [vp_pdmux] pdmux 'not compatible with overlap schedule' assertion removed
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled loop WITH decode-side overlap
+   log: [vp_pdmux] Scheduler.enable_overlap is thread-aware (prefill worker threads see False)
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled loop WITH decode-side overlap
+== compare 17:41:44
+   r13   mixed4096_p256_v3        done=1000 tpot_p50=15.42ms ttft_p50=73.1ms out_tok/s=3379
+   r13   pdpriogo_p256_v3         done=1000 tpot_p50=13.92ms ttft_p50=149.0ms out_tok/s=3383
+   r13   identical mixed4096_p256_v3 vs pdpriogo_p256_v3: 885/1000
+   solo  mixed4096_p256_v3        done=64 tpot_p50=3.62ms ttft_p50=42.5ms out_tok/s=266
+   solo  pdpriogo_p256_v3         done=64 tpot_p50=3.61ms ttft_p50=43.3ms out_tok/s=266
+   solo  identical mixed4096_p256_v3 vs pdpriogo_p256_v3: 64/64
+   warm  mixed4096_p256_v3        done=64 tpot_p50=13.18ms ttft_p50=1023.7ms out_tok/s=3618
+   warm  pdpriogo_p256_v3         done=64 tpot_p50=12.29ms ttft_p50=1340.1ms out_tok/s=3307
+   warm  identical mixed4096_p256_v3 vs pdpriogo_p256_v3: 47/64
+16M	/work/<user>/vp/a0ps_851325_g0
+== done 2026-11-24T17:41:44+08:00

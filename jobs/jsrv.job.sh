@@ -92,6 +92,12 @@ bench() {  # bench <name> <seed> <nprompts> <rate|inf> [max-concurrency]
 }
 for arm in $ARMS; do
   envp="X=1"; extra=""; base=${arm%_r2}; ov=""; v3=""
+  # prefill-share knobs (pyhook17): trailing _kBeq/_kBgt (boost), _kY<k> (yield every k decode steps), _kT<q> (trigger)
+  kn=""
+  while :; do case $base in
+    *_k[BYT]*) t=${base##*_k}; base=${base%_k*}
+      case $t in B*) kn="$kn VP_PF_BOOST=${t#B}";; Y*) kn="$kn VP_PF_YIELD_K=${t#Y}";; T*) kn="$kn VP_PF_TRIG=${t#T}";; esac;;
+    *) break;; esac; done
   fi=""
   case $base in *_v3t*) t=${base##*_v3t}; base=${base%_v3t*}; v3="VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 VP_DEC_ATTN_MIN_BS=$t";; esac
   case $base in *_v3) base=${base%_v3}; v3="VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1";; esac
@@ -123,7 +129,7 @@ for arm in $ARMS; do
              envp="PYTHONPATH=$VP_DIR/pyhook9 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=$VP_DIR/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_PGRAPH=1 VP_PDMUX_INFLIGHT=${INFLIGHT:-2} VP_PDMUX_LOG=$OUT/$arm.ctl.csv" ;;
   esac
   envp=$(echo "$envp" | sed "s#PYTHONPATH=$VP_DIR/pyhook[0-9]*#PYTHONPATH=$VP_DIR/${HOOK:-pyhook11}#"); case "$envp" in *PYTHONPATH=*) ;; *) envp="$envp PYTHONPATH=$VP_DIR/${HOOK:-pyhook11}";; esac
-  envp="$envp $v3"
+  envp="$envp $v3$kn"
   [ "${PFLOG:-0}" = 1 ] && envp="$envp VP_PFLOG=$OUT/$arm.pf.csv"
   echo "== arm $arm $(date +%T) $(nvidia-smi -i ${CUDA_VISIBLE_DEVICES:-0} --query-gpu=temperature.gpu,clocks_event_reasons.active --format=csv,noheader)"
   extra="$extra $ov $pg $fi"

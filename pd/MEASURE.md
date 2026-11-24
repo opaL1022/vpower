@@ -1880,3 +1880,27 @@ bs=64 與 prefill 512 的拆帳同樣是 MoE 與 attention 各 +25%～+40%（全
   - 40 SM：158.9 µs、有效 55.2%（FA3 page 1 是 217.1 µs、40.4%）。
   - 整卡：106.3 µs（FA3 119.3 µs）。
   - 數值 max rel 3.7e-3。
+
+### v5：一個 CTA 同時處理多條 KV 流（job 850080 hgpn013；850078 有 constexpr 錯誤，作廢）
+
+- **做法。** 一個 CTA 負責同一個 batch row 的 NS 個相鄰 kv head。這 NS×8 個 q 列對 `[BLOCK_N, NS×128]` 的 K／V tile 排成 block-diagonal（非自己 head 的欄位填 0）：
+  - S＝Q_bd·K^T 直接得到每列自己 head 的分數。NS＝2 時 16 列全部有效，沒有補列。
+  - O＝P·V 只取對角區塊。
+  - TMA box 一次讀 NS 個 head 的連續 512 B 列。
+- **代價。** NS=2 時每個 KV byte 的 MAC 數與 v3 相同（補列換成零區塊）；NS=4 時是 2 倍。
+- **掃描。** NS {2,4} × BLOCK_N {32,64,128} × split {1,2} × warps {4,8} × stages {2,3,4} × TMA {0,1}（NS=4 的 TMA 寬度超過 256，不允許），v3 的最佳設定也在同一個 job 重跑。超過 smem 的組合有 108 組。健康檢查 GEMM +1.5%。
+
+| kernel | 40 SM µs（有效 %） | 48 SM µs | 整卡 µs（有效 %） | 數值 |
+|--|--:|--:|--:|--|
+| v3（同 job 重跑；N128 S1 w4 st2 TMA） | **158.5（55.3%）** | **137.0（64.0%）** | 116.9（N128；整卡最佳仍是 N64：106.3） | 3.7e-3 |
+| v5 NS=2（最佳：N64、40 SM S2／其他 S1、w4、st2、TMA） | 174.0（50.4%） | 138.2（63.4%） | 106.9（82.0%） | 3.7e-3 |
+| v5 NS=4（最佳） | 320.4 | 263.4 | 115.4 | 3.7e-3 |
+
+- **觀察。【已證】**
+  - 多條流沒有幫助：NS=2 在 40 SM 慢 10%，48 SM 打平，整卡打平。NS=4 因為 MAC 加倍而大幅變慢。
+  - 每 SM 能駐留的 CTA 數由 smem 決定。NS=2 的 tile 大一倍，駐留的 CTA 就少一半，每 SM 的在途量沒有增加。
+- **結論。** v5 停在 <70%，依指示下一步是 CuTe 版。**v3 仍是目前的 decode attention 候選。**
+- **推論（為什麼 Triton 停在約 55%）。**
+  - v2～v5 換了 tile 大小、stage 數、TMA、WS、多條流，40 SM 時每 SM 讀入都在 60～66 GB/s 之間。
+  - 卡住的不是在途 byte 的上限，而是每個 tile 的串行成本：等 TMA、dot、softmax、dot，一個 warpgroup 依序做完，下一個 tile 的 TMA 要等這一輪的 consumer 釋放 buffer。
+  - Triton 沒辦法讓 producer 不受 consumer 牽制，而且提前好幾個 tile（WS 版在 Hopper 上反而慢）。

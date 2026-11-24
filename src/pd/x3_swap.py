@@ -90,6 +90,81 @@ def _stage2(MidO, MidL, Out, stride_mb, stride_mh, stride_ms, stride_ob, stride_
     o = tl.load(MidO + b * stride_mb + h * stride_mh + offs_s[:, None] * stride_ms + offs_d[None, :], mask=smask[:, None], other=0.0)
     tl.store(Out + b * stride_ob + h * stride_oh + offs_d, tl.sum(o * w[:, None], 0).to(Out.dtype.element_ty))
 
+
+@triton.jit
+def _stage1_ms(Q, Kp, Vp, PT, MidO, MidL, sm_scale_log2,
+               stride_qb, stride_qh, stride_kp, stride_ks, stride_ptb,
+               stride_mb, stride_mh, stride_ms, Out, stride_ob, stride_oh, KD, VD,
+               CTX: tl.constexpr, PAGE: tl.constexpr, GQA: tl.constexpr, D: tl.constexpr, NS: tl.constexpr,
+               BLOCK_N: tl.constexpr, SPLITS: tl.constexpr, NPP2: tl.constexpr, USE_TMA: tl.constexpr):
+    """v5: one CTA = NS adjacent kv heads of one batch row (NS KV streams). The q rows of the NS heads (NS*GQA rows)
+    are laid out block-diagonally against the [BLOCK_N, NS*D] K/V tile, so S = Qbd . K^T gives every row its own
+    head's scores (no padded rows when NS*GQA = 16) and O = P . V keeps the diagonal blocks."""
+    b = tl.program_id(0); hg = tl.program_id(1); sp = tl.program_id(2)
+    BH: tl.constexpr = NS * GQA
+    DW: tl.constexpr = NS * D
+    offs_r = tl.arange(0, BH); offs_c = tl.arange(0, DW); offs_n = tl.arange(0, BLOCK_N)
+    diag = (offs_c[None, :] // D) == (offs_r[:, None] // GQA)            # [BH, DW]
+    q = tl.load(Q + b * stride_qb + (hg * BH + offs_r)[:, None] * stride_qh + (offs_c % D)[None, :], mask=diag, other=0.0)
+    L = CTX // SPLITS
+    k_start = sp * L
+    offs_p = tl.arange(0, NPP2)
+    pages = tl.load(PT + b * stride_ptb + offs_p, mask=offs_p < CTX // PAGE, other=0)
+    m_i = tl.full([BH], -float("inf"), tl.float32); l_i = tl.zeros([BH], tl.float32)
+    acc = tl.zeros([BH, DW], tl.float32)
+    for n0 in range(k_start, k_start + L, BLOCK_N):
+        page = tl.sum(tl.where(offs_p == n0 // PAGE, pages, 0), 0)
+        if USE_TMA:
+            r0 = page * PAGE + (n0 % PAGE)
+            k = KD.load([r0, hg * DW]); v = VD.load([r0, hg * DW])
+        else:
+            row = page.to(tl.int64) * stride_kp + ((n0 % PAGE) + offs_n).to(tl.int64) * stride_ks + hg * DW
+            k = tl.load(Kp + row[:, None] + offs_c[None, :]); v = tl.load(Vp + row[:, None] + offs_c[None, :])
+        sc = tl.dot(q, tl.trans(k)) * sm_scale_log2                      # [BH, BLOCK_N]
+        m_new = tl.maximum(m_i, tl.max(sc, 1))
+        p = tl.exp2(sc - m_new[:, None])
+        alpha = tl.exp2(m_i - m_new)
+        l_i = l_i * alpha + tl.sum(p, 1)
+        acc = acc * alpha[:, None] + tl.dot(p.to(v.dtype), v)            # [BH, DW], only diagonal blocks are used
+        m_i = m_new
+    o = acc / l_i[:, None]
+    heads = hg * BH + offs_r
+    if SPLITS == 1:
+        tl.store(Out + b * stride_ob + heads[:, None] * stride_oh + (offs_c % D)[None, :], o.to(Out.dtype.element_ty), mask=diag)
+    else:
+        tl.store(MidO + b * stride_mb + heads[:, None] * stride_mh + sp * stride_ms + (offs_c % D)[None, :], o, mask=diag)
+        tl.store(MidL + (b * stride_mb + heads * stride_mh) // D + sp, m_i + tl.log2(l_i))
+
+class MultiStream:
+    def __init__(self, bs, hq, hk, d, ctx, page, ns, block_n, splits, warps, stages, use_tma, dev):
+        assert hk % ns == 0 and ctx % splits == 0 and (ctx // splits) % block_n == 0 and page % block_n == 0
+        assert not use_tma or ns * d <= 256, "TMA box width is limited to 256 elements"
+        self.c = dict(bs=bs, hq=hq, hk=hk, d=d, ctx=ctx, page=page, ns=ns, block_n=block_n, splits=splits, warps=warps, stages=stages, use_tma=use_tma)
+        self.mid_o = torch.empty(bs, hq, splits, d, device=dev, dtype=torch.float32)
+        self.mid_l = torch.empty(bs * hq * splits, device=dev, dtype=torch.float32)
+        self.out = torch.empty(bs, hq, d, device=dev, dtype=torch.bfloat16)
+        self.scale = (d ** -0.5) * 1.4426950408889634
+        self.desc = None
+    def __call__(self, q, kp, vp, pt):
+        c = self.c; mo = self.mid_o
+        if self.desc is None:
+            from triton.tools.tensor_descriptor import TensorDescriptor
+            triton.set_allocator(lambda size, align, stream: torch.empty(size, device=q.device, dtype=torch.int8))
+            k2 = kp.view(-1, c["hk"] * c["d"]); v2 = vp.view(-1, c["hk"] * c["d"])
+            w = min(256, c["ns"] * c["d"])
+            self.desc = (TensorDescriptor(k2, k2.shape, k2.stride(), [c["block_n"], w]),
+                         TensorDescriptor(v2, v2.shape, v2.stride(), [c["block_n"], w]))
+        _stage1_ms[(c["bs"], c["hk"] // c["ns"], c["splits"])](
+            q, kp, vp, pt, mo, self.mid_l, self.scale, q.stride(0), q.stride(1), kp.stride(0), kp.stride(1), pt.stride(0),
+            mo.stride(0), mo.stride(1), mo.stride(2), self.out, self.out.stride(0), self.out.stride(1), self.desc[0], self.desc[1],
+            CTX=c["ctx"], PAGE=c["page"], GQA=c["hq"] // c["hk"], D=c["d"], NS=c["ns"], BLOCK_N=c["block_n"], SPLITS=c["splits"],
+            NPP2=max(2, triton.next_power_of_2(c["ctx"] // c["page"])), USE_TMA=c["use_tma"], num_warps=c["warps"], num_stages=c["stages"])
+        if c["splits"] == 1: return self.out
+        _stage2[(c["bs"], c["hq"])](mo, self.mid_l, self.out, mo.stride(0), mo.stride(1), mo.stride(2),
+                                     self.out.stride(0), self.out.stride(1), D=c["d"], SPLITS=c["splits"],
+                                     SP2=max(2, triton.next_power_of_2(c["splits"])), num_warps=4)
+        return self.out
+
 class SwapDecode:
     def __init__(self, bs, hq, hk, d, ctx, page, block_n, splits, warps, stages, swap, dev, pre_pt=1, use_tma=0, ws=0):
         self.c = dict(bs=bs, hq=hq, hk=hk, d=d, ctx=ctx, page=page, block_n=block_n, splits=splits, warps=warps, stages=stages, swap=swap, pre_pt=pre_pt, use_tma=use_tma, ws=ws)
@@ -122,7 +197,9 @@ class SwapDecode:
                                      SP2=max(2, triton.next_power_of_2(c["splits"])), num_warps=4)
         return self.out
 
-def cname(c): return f"N{c[0]}_S{c[1]}_w{c[2]}_st{c[3]}_sw{c[4]}" + (f"_tma{c[5]}" if len(c) > 5 else "") + (f"_ws{c[6]}" if len(c) > 6 else "")
+def cname(c):
+    if isinstance(c, str): return c
+    return f"N{c[0]}_S{c[1]}_w{c[2]}_st{c[3]}_sw{c[4]}" + (f"_tma{c[5]}" if len(c) > 5 else "") + (f"_ws{c[6]}" if len(c) > 6 else "")
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(); ap.add_argument("--out", required=True); ap.add_argument("--reps", type=int, default=15)
@@ -172,13 +249,16 @@ if __name__ == "__main__":
                 e0.record(s); o = fn(); e1.record(s); torch.cuda.synchronize(); ts.append(e0.elapsed_time(e1) * 1e3)
         return statistics.median(ts), min(ts), max(ts), o
     def mk(c):
+        if isinstance(c, str) and c.startswith("m"):
+            ns, bn, sp_, w, st, tma = (int(x) for x in c[1:].split("_"))
+            return lambda k=MultiStream(BS, HQ, HK, D, CTX, P, ns, bn, sp_, w, st, tma, dev): k(q3, kp, vp, pt)
         c = tuple(c); tma = c[5] if len(c) > 5 else 0; ws = c[6] if len(c) > 6 else 0
         return lambda k=SwapDecode(BS, HQ, HK, D, CTX, P, *c[:5], dev, use_tma=tma, ws=ws): k(q3, kp, vp, pt)
     if not a.ncu: ref = timed(fa3(0), NSM, 3)[3].float().clone()   # (no timing kernels in ncu runs: app replay needs a fixed kernel set)
     if a.ncu:
         for item in a.ncu.split(","):
             cs, nsm = item.split("|"); nsm = int(nsm)
-            fn = fa3(0 if nsm >= NSM else NSM - nsm, 256) if cs == "fa3" else mk(tuple(int(x) for x in cs.split("_")))
+            fn = fa3(0 if nsm >= NSM else NSM - nsm, 256) if cs == "fa3" else (mk(cs) if cs.startswith("m") else mk(tuple(int(x) for x in cs.split("_"))))
             s = gc_stream(nsm)
             with torch.cuda.stream(s):
                 fn(); torch.cuda.synchronize()
@@ -191,7 +271,7 @@ if __name__ == "__main__":
             r = dict(tag=tag, nsm=nsm, us=med, us_min=lo, us_max=hi, pct=KVB / med / 1e3 / 4591 * 100,
                      max_rel=float((o - ref).abs().max() / ref.abs().max()), nan=bool(torch.isnan(o).any()))
         except Exception as ex:
-            r = dict(tag=tag, nsm=nsm, error=f"{type(ex).__name__}: {str(ex)[:250]}")
+            r = dict(tag=tag, nsm=nsm, error=f"{type(ex).__name__}: {str(ex)[-600:]}")
         if extra: r.update(extra)
         print(json.dumps(r), flush=True)
         with open(os.path.join(a.out, "x3s.jsonl"), "a") as f: f.write(json.dumps(r) + "\n")
@@ -203,7 +283,12 @@ if __name__ == "__main__":
         md = get_scheduler_metadata(BS, 1, CTX, HQ, HK, D, sl, qkv_dtype=torch.bfloat16, page_size=P, causal=True, num_splits=1, sm_margin=m)
         rec("fa3_p256_meta", lambda: flash_attn_with_kvcache(q=q, k_cache=kp, v_cache=vp, page_table=pt, cache_seqlens=sl, max_seqlen_q=1,
                 softmax_scale=D ** -0.5, causal=True, num_splits=1, sm_margin=m, scheduler_metadata=md).view(BS, HQ, D), nsm, a.reps)
-    if os.environ.get("X3S_V4"):
+    if os.environ.get("X3S_V5"):
+        # v5: multi-stream CTAs (NS kv heads per CTA, block-diagonal Q), TMA when NS*D <= 256
+        space = [f"m{ns}_{bn}_{sp_}_{w}_{st}_{tma}" for ns in (2, 4) for bn in (32, 64, 128) for sp_ in (1, 2) for w in (4, 8)
+                 for st in (2, 3, 4) for tma in (0, 1) if not (tma and ns * D > 256) and (CTX // sp_) % bn == 0]
+        space += [(128, 1, 4, 2, 0, 1)]                 # v3 best, same job
+    elif os.environ.get("X3S_V4"):
         # v4: TMA + Triton warp specialization (producer warps issue the K/V TMA ahead of the MMA warps)
         space = [c for c in itertools.product((64, 128), (1, 2), (4, 8), (2, 3, 4), (0,), (1,), (0, 1)) if (CTX // c[1]) % c[0] == 0]
     elif os.environ.get("X3S_V3"):
@@ -224,5 +309,5 @@ if __name__ == "__main__":
             if "us" in r and not r["nan"] and r["max_rel"] < 2e-2: res.append((r["us"], c))
         res.sort(); best[nsm] = [c for _, c in res[:3]]
         for c in best[nsm]: rec("swap_best", mk(c), nsm, a.reps, {"cfg": cname(c)})
-    json.dump({str(k): [list(c) for c in v] for k, v in best.items()}, open(os.path.join(a.out, "x3s_best.json"), "w"))
+    json.dump({str(k): [c if isinstance(c, str) else list(c) for c in v] for k, v in best.items()}, open(os.path.join(a.out, "x3s_best.json"), "w"))
     print("x3s done", flush=True)

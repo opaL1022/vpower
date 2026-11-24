@@ -1,0 +1,47 @@
+#!/bin/bash
+#SBATCH --partition=8gpus
+#SBATCH --account=<project>
+#SBATCH --nodes=1
+#SBATCH --gres=gpu:1
+#SBATCH --cpus-per-task=4
+#SBATCH --mem=32G
+#SBATCH --exclude=25a-hgpn010
+#SBATCH --time=00:29:00
+#SBATCH --no-requeue
+# X3 (cont. 4): split-KV GQA decode without 8x row padding (x3_swap.py, Triton). env SWAP_TO, SWAP_NCU ("cfg|nsm,...")
+umask 077
+VP_DIR="${VP_DIR:-/work/$USER/vp}"
+cd "$VP_DIR" || exit 1
+R=$(ls -d $HOME/q?ub/root); PY=$R/venv/sglang/bin/python3
+OUT="$VP_DIR/x3swap_${SLURM_JOB_ID}"; mkdir -p "$OUT/tmp"; chmod 700 "$OUT"
+export PATH=$R/venv/sglang/bin:/usr/local/cuda/bin:$PATH CUDA_HOME=/usr/local/cuda TMPDIR="$OUT/tmp"
+BIN=${X3BIN:-$VP_DIR/pd/x3bw2}
+NODE=$(hostname)
+echo "== node $NODE $(date -Is) bin $BIN"
+G=${CUDA_VISIBLE_DEVICES:-0}
+RS=$(nvidia-smi -i $G --query-gpu=clocks_event_reasons.active --format=csv,noheader | head -1)
+nvidia-smi -i $G --query-gpu=name,temperature.gpu,power.draw,clocks.sm,clocks_event_reasons.active --format=csv,noheader
+if [ $(( RS & 0x88 )) -ne 0 ]; then echo "HEALTH FAIL: clocks_event_reasons $RS has 0x8/0x80 -> exit 3"; exit 3; fi
+H=$(timeout 120 $PY $VP_DIR/pd/health.py 2>/dev/null | head -1)
+GM=$(echo "$H" | cut -d, -f5)
+REF=$(awk -F, -v n="$NODE" '$2==n && $9==1 {print $7}' $VP_DIR/x3/node_health.csv | sort -n | head -1)
+[ -z "$REF" ] && REF=1.394
+echo "== health: $H  ref_ms $REF"
+OK=$(awk -v g="$GM" -v r="$REF" 'BEGIN{ if (g=="" || g > r*1.05) print 0; else print 1 }')
+echo "$(date +%F),$NODE,$G,$RS,,,${GM},$REF,$OK,$SLURM_JOB_ID" >> $OUT/node_health_row.csv
+if [ "$OK" != 1 ]; then echo "HEALTH FAIL: GEMM $GM ms vs ref $REF (>5%) -> exit 3"; exit 3; fi
+nvidia-smi -i $G --query-gpu=timestamp,clocks.sm,power.draw,temperature.gpu,clocks_event_reasons.active --format=csv -lms 1000 > $OUT/gpu.csv 2>&1 &
+SMI=$!
+export VP_GC_LIB=$VP_DIR/vp_gc.so TRITON_CACHE_DIR=$VP_DIR/triton-cache-x3s
+if [ "${DO_SWEEP:-1}" = 1 ]; then
+  echo "== swap sweep $(date +%T)"; timeout ${SWAP_TO:-1500} $PY $VP_DIR/pd/x3_swap.py --out $OUT > $OUT/x3s.log 2>&1
+  echo "   rc=$?"; grep -E "fa3_p|swap_best|Traceback|done" $OUT/x3s.log | cut -c1-250 | sed 's/^/   /'
+fi
+if [ -n "${SWAP_NCU:-}" ]; then
+  NM=gpu__time_duration.sum,dram__throughput.avg.pct_of_peak_sustained_elapsed,dram__bytes_read.sum,launch__grid_size,sm__warps_active.avg.pct_of_peak_sustained_active,sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_active,launch__registers_per_thread,launch__occupancy_limit_shared_mem,launch__occupancy_limit_registers
+  timeout 400 ncu --replay-mode application --nvtx --nvtx-include "x3s/" --clock-control none --metrics $NM --csv --page raw --log-file $OUT/ncu_swap.csv $PY $VP_DIR/pd/x3_swap.py --out $OUT/ncu_run --ncu "$SWAP_NCU" > $OUT/ncu_swap.stdout 2>&1; echo "   ncu rc=$?"
+fi
+kill $SMI 2>/dev/null
+rm -rf $OUT/tmp $OUT/ncu_run
+du -sh $OUT
+echo "== done $(date -Is)"

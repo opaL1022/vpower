@@ -1701,3 +1701,37 @@ bs=64 與 prefill 512 的拆帳同樣是 MoE 與 attention 各 +25%～+40%（全
 
 ### SU（續三）
 849744 1:39、849748 11:58、849808 26:04、849960 7:05，billing 都是 4。合計 4 × 2,806 s ÷ 3600 × 5 ≈ **15.6 SU**，其中 flashinfer JIT 約 11 SU 沒有產生數字。送出前全帳號今天 2,049～2,327 SU。
+
+## X3（續四）：不補 64 列的 GQA split-KV decode attention，Triton 原型（2026-11-24 11:45～）
+
+- **coordinator 的估算核對過了。** KV＝128 × 1536 token × 4 kv head × 128 × 2 B ×（K＋V）＝402.7 MB。FA3 整卡 119.7 µs 換算 3.36 TB/s，是峰值 4,591 的 73%。所以整卡已接近頻寬上限，新 kernel 主要幫的是小分區。
+- **工具。** `src/pd/x3_swap.py`、`jobs/x3swap.job.sh`。
+- **job。** 849984 hgpn001（smoke）、849987 hgpn005（全掃描）。健康檢查都過關（GEMM +2.0%、+2.3%）。送出前查過：全帳號今天 2,337 SU。SU 是 4 ×（13＋107）s ÷ 3600 × 5 ≈ **0.7 SU**。
+- **kernel。**
+  - stage 1 的 grid＝（batch, kv head, split）。每個 program 處理一個 kv head 的 8 個 q head，一個 split 的 key。迴圈裡依 page table 載入 K／V tile，online softmax（fp32、exp2），P 轉 bf16 再做第二個 GEMM，最後寫出該 split 的正規化 O 與 lse。
+  - stage 2 依 lse 合併所有 split。**計時包含 stage 2。**
+  - 介面與 FA3 page 256 相同：NHD `[pages, 256, kv_heads, 128]`＋page table `[batch, 6]`。
+- **Triton 的限制。** `tl.dot` 每一維都要 ≥16，所以 q head 那一維只能是 16，8 列有效，浪費 2 倍。FA3 是 64 列裡 8 列有效，浪費 8 倍。wgmma N＝8 的版本要用 CuTe 寫，還沒做。
+- **兩種排法。**
+  - SWAP=1：S^T＝K·Q^T（M＝key）、O^T＝V^T·P^T（M＝128）。
+  - SWAP=0：S＝Q·K^T（M＝16 個 head）、O＝P·V。
+- **掃描。** BLOCK_N {32,64,128} × split {1,2,3,4,6,8,12} × warps {4,8} × stages {2,3,4} × SWAP，共 240 組，每個 SM 數各掃一次。前三名再量 15 次。
+
+| kernel | 40 SM µs（有效 %） | 48 SM µs | 整卡 µs（有效 %） | 對 FA3 page 1 |
+|--|--:|--:|--:|--|
+| FA3 page 1（現行） | 217.9（40.3%） | 189.5 | 119.5（73.4%） | 參考 |
+| FA3 page 256 | 207.0（42.4%） | 178.4 | 117.0（75.0%） | 逐位元 |
+| **x3_swap**（40／48 SM：BLOCK_N 128、split 1～2、w4、st3～4、SWAP=0；整卡：BLOCK_N 64、split 1） | **186.9（46.9%）** | **162.7（53.9%）** | **112.2（78.2%）** | max rel 3.7e-3 |
+
+（其他 kernel 對 FA3 也都是 3.7e-3：bf16 輸出加上不同的累加順序，沒有 NaN。）
+
+- **觀察。【已證，microbench】**
+  - 40 SM 時比 FA3 page 1 快 14%、比 page 256 快 10%。48 SM 快 14%／9%。
+  - 整卡 112.2 µs，比 FA3 快 4%～6%，所以整卡沒有變慢。整卡已經 78%，接近頻寬上限，收益本來就小，與 coordinator 的估算一致。
+  - Triton 裡 SWAP=1 反而比較慢（40 SM 最佳 231.7 vs 186.6 µs）。M＝key 的 tl.dot 搭配 trans(V) 時 layout 轉換比較貴（推論）。
+  - split 超過 2 就變慢（split 4：228 µs），因為 stage 2 與 partial O 的流量加上去了。
+  - 40 SM 還是只有 47%，離 85% 很遠。
+- **下一步。**
+  1. ncu 看這個版本在 40 SM 被什麼卡住（tensor／exp／long scoreboard）。
+  2. 用 CuTe 寫 wgmma N＝8 版本，連 2 倍的浪費也拿掉，K／V 改 TMA（page 256 時每個 tile 是連續的）。
+  3. 如果 ncu 顯示瓶頸不在算力，就要回頭看每 SM 的在途量（每個 program 只有一個 KV stream）。

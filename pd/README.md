@@ -23,7 +23,7 @@ mini 上的檔案：`~/vpower/pd/`（umask 077）；本機副本：本目錄，�
   但 (a) 是 prefill 綁：prefill 需求 0.3×2048/1,610 ≈ 38% GPU，並行時 prefill 變慢 ×1.75 ⇒ 有效 prefill 容量約 920 tok/s（0.45 req/s）。goodput 上限估 ~0.40–0.45 req/s，對 0.34–0.37 是 **+10–30%**（與兩次重複的差同量級）；越接近飽和越少。
 - (b) 在 0.5 req/s：baseline TPOT p50 87 ms、ITL p50 65 ms；decode 中平均 19.5 個，decode 單獨在 C≈20 約 35 ms；prefill 只佔 ~17% GPU ⇒ TPOT 可降到 ~38 ms（~2.3 倍）。goodput 現在卡在 TTFT（0.65 時 TTFT p90 4.8–5.0 s > 2.45 s），decode 單獨容量 C=32 約 622 tok/s（≈1.2 req/s）⇒ 上限估 0.8–0.9 req/s，**+45–60%**。
 - 兩邊共同：baseline 的 TBT 尾巴＝一個 `-b` chunk；chunk 越小 TBT 越好但吞吐與 TTFT 變差（篩選表）。
-- **上面的空間是上限，含一個未解釋的 llama-server 額外開銷**：decode step 在 slot 部分佔用時比全滿時慢（(a) np16 ITL p50 在 0.25–0.35 是 52 ms、≥0.45 是 34 ms；(b) np32 在 0.5 是 65 ms、≥0.65 是 49–50 ms；decode 單獨 C=8 只要 27 ms），帶 prefill 的輪次只佔少數，撐不起 p50。(c) 用 `-kvu` 消掉了同樣的症狀。這部分可能用組態就拿回，不是同卡 PD 的功勞——見「追加檢查」。
+- **（2026-11-25 已查明，見「階段 0 追加」）上面的空間是上限，含一個 llama-server 額外開銷**：decode step 在 slot 部分佔用時比全滿時慢（(a) np16 ITL p50 在 0.25–0.35 是 52 ms、≥0.45 是 34 ms；(b) np32 在 0.5 是 65 ms、≥0.65 是 49–50 ms；decode 單獨 C=8 只要 27 ms），帶 prefill 的輪次只佔少數，撐不起 p50。(c) 用 `-kvu` 消掉了同樣的症狀。這部分可能用組態就拿回，不是同卡 PD 的功勞——見「追加檢查」。
 
 **機制前提**
 | 前提 | 結論 | 主要證據 |
@@ -33,10 +33,10 @@ mini 上的檔案：`~/vpower/pd/`（umask 077）；本機副本：本目錄，�
 | KV 跨 context 搬移 | **可行**：2,048 token（72 MiB）get ~7 ms＋set ~6 ms，下一 token logits 逐位元相同；條件是兩邊 KV stream 數相同；ON_DEVICE 旗標跨 context 會 abort | `dualctx_kv2*.txt` |
 | 雙 server 行程＋HSA_CU_MASK | **無效（反而更差）**：decode 在對方 prefill 時 ×2.4（24/16）／×2.9（20/20），不切 ×2.0；prefill 吞吐也降 15–28% | `cumask_summary.txt` |
 
-**建議下一階段設計（注意：與「PD 分離＝解耦、不共用權重」的出發點衝突，見本段最後）**：單行程、兩個 llama_context 共用一份權重（prefill ctx／decode ctx 各自執行緒與 stream，**不要單執行緒鎖步**），
+**建議下一階段設計**（共用一份權重不違背解耦：解耦指兩個 phase 各自排程、各自調設定、不互等；2026-11-25 協調者釐清）：單行程、兩個 llama_context 共用一份權重（prefill ctx／decode ctx 各自執行緒與 stream，**不要單執行緒鎖步**），
 `GPU_MAX_HW_QUEUES≥8` 並在啟動時驗證兩個 context 落在不同 HSA queue；**不依賴 stream priority**，改用「prefill 端送出量控制」（限制每次送出的 ubatch 大小／每個 decode step 期間允許的 prefill token 數）來界定 decode 的膨脹；
 KV 交接用 `llama_state_seq_get/set_data`（兩個 context 同 n_stream 配置），序列在 prefill 完成後搬到 decode ctx。**不做** CU mask。
-但依「PD 分離＝解耦」的出發點，雙行程各自持有權重、不切 CU 的版本（本次 ×2.0）與雙 context（×1.35）的負載不一樣，倍數不能直接比——下一階段第一步先用同一負載對照這兩者，再定案。
+同一負載的雙 context vs 雙行程對照已做（「階段 0 追加」B）：中位數相近（雙 context 略好），但雙 context 有偶發 ~310 ms 單步停頓、雙行程沒有。
 
 **風險**
 1. 餓死的雙穩態現象機制未明（只有 HW queue 數的對照證據）；若下一階段在真實 server 迴圈裡再現，整個設計會失效。
@@ -268,10 +268,50 @@ rep2 在 0.3／0.35／0.45 補跑（0.45 是審查後追加，`plan4.txt`）。r
 推論（未證實）：長度不一的多個 prompt 同時在一個 batch 裡、且 KV 是 non-unified（每個 slot 一條 stream）時，llama.cpp 的 ubatch 切分（各序列 token 數要相等）會把一輪切成很多個小 ubatch，每個都要讀一次完整權重；slot 越多越糟。unified KV 下 ITL 回到正常，但 (a) 那種長 context 下 unified 會讓 attention 掃全部 slot 的 KV（偏離 5）。
 ⇒ (c) 的最強 baseline 要重掃（至少 `-kvu` × np × b），本階段沒做完；(c) 的數字不能拿來比。
 
+## 階段 0 追加（2026-11-25）：decode 額外開銷的來源、雙 context vs 雙行程
+
+### A. 多序列 context 只 decode 部分序列（`dualctx … subset`，`data/dualctx_subset.txt`，2 次重複）
+同一個 ctx 先把 16 條序列各 prefill 512 token，之後每步只 decode 其中一個子集（每步 `llama_synchronize`）。
+
+| KV | n_seq_max | decode 的序列 | B | step p50（r1 / r2）ms |
+|---|--:|---|--:|---|
+| non-unified | 6 | {0..5} | 6 | 19.23 / 19.33 |
+| non-unified | 16 | {0..5}（連續） | 6 | 19.26 / 19.39 |
+| non-unified | 16 | {0,3,6,9,12,15}（6 段不連續） | 6 | **100.76 / 101.34** |
+| non-unified | 16 | {1,4,7,8,13,14}（4 段） | 6 | **69.42 / 69.70** |
+| non-unified | 16 | {0..11} | 12 | 24.20 / 24.22 |
+| non-unified | 16 | 全部 16 | 16 | 24.85 / 24.78 |
+| unified | 6 | {0..5} | 6 | 21.56 / 21.55 |
+| unified | 16 | {0..5}／{0,3,..}／{1,4,7,8,13,14} | 6 | 22.46–22.80（三種無差） |
+| unified | 16 | {0..11}／全部 | 12／16 | 28.49–28.53 |
+
+觀察：non-unified KV 下，step 時間 ≈ 「序列 id 的連續段數 × 一次完整 forward（~17 ms）」（6 段 → 101 ms、4 段 → 69 ms），連續子集則沒有額外成本。unified KV 不受影響，但每步貴 10–15%。
+結論：**額外開銷在 libllama 本身**（non-unified KV 的 ubatch 依連續的序列 id／stream 段切分，每段各跑一次 forward；機制是從計時推出來的，沒讀碼確認）。
+這解釋了 llama-server 在 slot 部分佔用時 decode 變慢（佔用的 slot 不連續）、全滿時反而快，以及 (c) 混合長度的病態。
+對下一階段：decode context 必須讓活躍序列的 id 保持連續（KV 搬入時重新編號／壓實），或改用 unified KV（多 10–15%）。這也代表 baseline 有一部分損失是組態／實作造成的，同卡 PD 的收益要扣掉這塊才公平——下一階段若 decode ctx 做了壓實，baseline 也應該有一個「壓實過的」對照（例如 slot 選擇改成最低空閒 id），否則比較會偏向 PD。
+
+### B. 同一負載：雙 context 共用權重 vs 雙行程各持權重（不切 CU）（`matched.sh`、`pdmatched.py`，`data/mt_b_*`、`data/matched_b_summary.txt`）
+負載（仿 (b)）：decode 16 條序列、context 512（每步 16 token），prefill 512-token prompt 一個接一個；decode 跑 30 s，prefill 在中間 10 s。兩種排法跑同一份 `dualctx` 程式碼路徑，都設 `GPU_MAX_HW_QUEUES=16`；prefill 單獨用另一個獨立行程量。3 次重複（交錯）。
+
+| 排法 | decode step p50：單獨 → prefill 時 | decode p99：單獨 → prefill 時 | decode step >200 ms 的次數（每 10 s） | prefill 512 p50：單獨 → 並行 | G |
+|---|---|---|---|---|---|
+| 雙 context（1 份權重） | 24.70–24.78 → 56.6–57.5 ms（**×2.29–2.32**） | 25.1 → **310–313 ms** | 14 / 6 / 5 | 323.7 → 364–440 ms（×1.13–1.36） | 1.17–1.32 |
+| 雙行程（2 份權重） | 24.79–24.88 → 58.0–71.2 ms（**×2.34–2.86**） | 26.4–26.7 → 62–74 ms | 0 / 0 / 0 | 323.7 → 415–431 ms（×1.28–1.33） | 1.13–1.18 |
+
+觀察：
+- 中位數：雙 context 的 decode 膨脹略小（×2.3 vs ×2.3–2.9，3 次中 1 次無法區分），prefill 膨脹兩者同量級（×1.13–1.36 vs ×1.28–1.33）；整體重疊增益 G 雙 context 略高。
+- **尾巴：雙 context 每 10 s 有 5–14 個 decode step 等了一整個 prefill forward（~310 ms），雙行程一次都沒有。** 這是 2b 那個「餓死」現象的殘留：`GPU_MAX_HW_QUEUES=16` 消掉了持續性的餓死，但沒有消掉偶發的單步停頓。原因未查（同行程內兩個 context 共用 HIP runtime／device 狀態，某處把 decode 排到 prefill 之後）。
+- 這個負載（prefill chunk 512、decode B=16）下 decode 的膨脹（×2.3）比先前 B=8、prefill 2048 的 ×1.35 大很多：prefill 的 kernel 比較短而頻繁，decode 每步更常撞上。並行時 decode 的代價跟 prefill 的 kernel 粒度有關，下一階段要掃。
+推論：以 P99 TBT 為目標時，雙行程目前比較安全；以中位數／吞吐為目標，雙 context 略好且只要一份權重（3B 只有 3.3 GB，在 mini 上記憶體不是瓶頸）。
+
+### C. 對下一階段設計的影響
+- 單行程雙 context 方向可行（協調者確認共用權重不違背解耦）。但進入 server 迴圈前要先處理兩件事：(1) decode ctx 的序列 id 壓實（或 unified KV）；(2) 同行程偶發的 ~310 ms 單步停頓——先找出是哪個 runtime 呼叫把兩條 stream 串在一起（rocprof + hip API trace），找不到就以雙行程為後備。
+- 雙行程（不切 CU）的 decode 中位數膨脹相近、尾巴乾淨，是合理的後備；KV 搬移要跨行程（IPC／共享記憶體），成本未量。
+
 ## 追加檢查（審查後，`plan4.txt`）
 - (b) `np32 -b 512 -kvu`（unified KV）在 0.5 req/s：達標 0.88（k7.5），比 non-unified 的 0.99 差，P99 TBT 631 ms（non-unified 420）。⇒ unified KV 不是 (b) 的解；「部分佔用時 decode 變慢」的額外開銷仍未解釋。0.65 點略過。
 - (a) np12（np 8 與 16 之間）沒跑（時間）⇒ (a) 的最強 baseline 是**下界**。
-- 未做：在 `dualctx` 裡用不連續的 seq id 子集做 decode（檢查上述額外開銷是否在 libllama 本身；若是，下一階段的 decode context 也會中，×1.35 只量了連續 seq）。這是下一階段第一個要做的小實驗。
+- 已做（2026-11-25）：`dualctx` 不連續序列子集 decode ⇒ 開銷在 libllama（見「階段 0 追加」A）。
 
 ## 檔案
 - 原始資料：`data/*.jsonl`（每 request 一行；header 有 argv），GPU 監看 `data/*.mon`，server log `data/srv_*.log`，campaign 紀錄 `data/campaign.log`／`campaign.sum`，計分 JSON `data/score_*.json`，表 `data/table_*.md`。

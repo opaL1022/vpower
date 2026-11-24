@@ -106,6 +106,21 @@ static void prefill_iter(PrefillState& p) {
   p.iters.push_back((now_s() - t0) * 1e3);
 }
 
+// decode one token for each seq in `ids` (positions tracked per seq in pos[]); returns step ms
+static double decode_ids(llama_context* c, const std::vector<int>& ids, std::vector<int>& pos, int L0) {
+  for (int s : ids) if (pos[s] >= L0 + 256) { llama_memory_seq_rm(llama_get_memory(c), s, L0, -1); pos[s] = L0; }
+  llama_batch b = llama_batch_init(ids.size(), 0, 1);
+  for (size_t k = 0; k < ids.size(); k++) { int s = ids[k]; b.token[k] = 1000 + (pos[s] * 7 + s) % 20000; b.pos[k] = pos[s]; b.n_seq_id[k] = 1; b.seq_id[k][0] = s; b.logits[k] = 1; }
+  b.n_tokens = ids.size();
+  double t0 = now_s();
+  if (llama_decode(c, b) != 0) { fprintf(stderr, "decode_ids failed\n"); exit(1); }
+  llama_synchronize(c);
+  double ms = (now_s() - t0) * 1e3;
+  llama_batch_free(b);
+  for (int s : ids) pos[s]++;
+  return ms;
+}
+
 static void report(const char* name, const std::vector<double>& d, const std::vector<double>& p) {
   printf("%-34s decode step ms p50/p90/p99=%6.2f/%6.2f/%7.2f (n=%zu)  prefill ms mean/p50/max=%7.1f/%7.1f/%7.1f (n=%zu)\n",
          name, pct(d, .5), pct(d, .9), pct(d, .99), d.size(), mean(p), pct(p, .5), p.empty() ? NAN : *std::max_element(p.begin(), p.end()), p.size());
@@ -197,6 +212,57 @@ int main(int argc, char** argv) {
       }
     }
     llama_free(cP); llama_free(cD);
+  }
+  if (!strcmp(only, "subset")) {
+    // is decode slower when only a subset of a multi-seq context's sequences decode? (llama-server symptom:
+    // ITL p50 higher with slots partly occupied than with all slots busy)
+    const int NS = 16;
+    std::vector<std::pair<const char*, std::vector<int>>> sets = {
+      {"6 contiguous {0..5}", {0,1,2,3,4,5}}, {"6 strided {0,3,..,15}", {0,3,6,9,12,15}},
+      {"6 scattered {1,4,7,8,13,14}", {1,4,7,8,13,14}}, {"12 contiguous {0..11}", {0,1,2,3,4,5,6,7,8,9,10,11}},
+      {"all 16", {0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15}}};
+    for (int uni = 0; uni < 2; uni++) {
+      for (int nseq : {6, NS}) {
+        llama_context* c = make_ctx(nseq * 1088, nseq, 512, 512, uni == 1);
+        std::vector<int> pos(nseq, 0);
+        for (int q = 0; q < nseq; q++) { decode_seq(c, rand_tokens(L0, 100 + q), q, 0); pos[q] = L0; }
+        for (auto& st : sets) {
+          bool ok = true; for (int q : st.second) if (q >= nseq) ok = false;
+          if (!ok) continue;
+          for (int i = 0; i < 10; i++) decode_ids(c, st.second, pos, L0);
+          std::vector<double> v; double e = now_s() + T;
+          while (now_s() < e) v.push_back(decode_ids(c, st.second, pos, L0));
+          printf("subset %s n_seq_max=%2d %-28s B=%2zu step p50/p99 %6.2f/%6.2f ms (n=%zu)\n", uni ? "UNIFIED    " : "non-unified", nseq,
+                 st.first, st.second.size(), pct(v, .5), pct(v, .99), v.size());
+          fflush(stdout);
+        }
+        llama_free(c);
+      }
+    }
+  }
+  // timestamped logs for the matched dual-process vs dual-context comparison:
+  //  donly: decode B seqs for T s;  ponly: prefill LP repeatedly for T s;  both: same two loops in one process
+  //  (decode thread for T s, prefill thread starts after T/3 and runs T/3).  Lines: "D <t_end_s> <ms>" / "P <t_end_s> <ms>"
+  if (!strcmp(only, "donly") || !strcmp(only, "ponly") || !strcmp(only, "both")) {
+    bool wantD = strcmp(only, "ponly") != 0, wantP = strcmp(only, "donly") != 0;
+    DecodeState d{}; PrefillState p{}; d.B = B; d.L0 = L0; p.L = LP;
+    std::thread td, tp;
+    if (wantD) td = std::thread([&] { tl_name = "decode"; d.c = make_ctx(B * (L0 + 320), B, 512, 512); decode_setup(d); });
+    if (wantP) tp = std::thread([&] { tl_name = "prefill"; p.c = make_ctx(LP + 64, 1, 2048, 512); prefill_iter(p); });
+    if (td.joinable()) td.join(); if (tp.joinable()) tp.join();
+    printf("READY %.6f\n", now_s()); fflush(stdout);
+    std::mutex mu;
+    auto runD = [&](double secs) { for (int i = 0; i < 10; i++) decode_step(d); d.steps.clear(); double e = now_s() + secs;
+      while (now_s() < e) { decode_step(d); std::lock_guard<std::mutex> l(mu); printf("D %.6f %.3f\n", now_s(), d.steps.back()); } };
+    auto runP = [&](double secs) { double e = now_s() + secs;
+      while (now_s() < e) { prefill_iter(p); std::lock_guard<std::mutex> l(mu); printf("P %.6f %.3f\n", now_s(), p.iters.back()); } };
+    if (!strcmp(only, "both")) {
+      std::thread a([&] { runD(T); });
+      std::thread b([&] { std::this_thread::sleep_for(std::chrono::duration<double>(T / 3)); runP(T / 3); });
+      a.join(); b.join();
+    } else if (wantD) runD(T); else runP(T);
+    fflush(stdout);
+    if (d.c) llama_free(d.c); if (p.c) llama_free(p.c);
   }
   if (!strcmp(only, "kv2")) {
     const int nv = llama_vocab_n_tokens(llama_model_get_vocab(g_model));

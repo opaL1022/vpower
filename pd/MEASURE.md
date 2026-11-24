@@ -2902,3 +2902,39 @@ pd_prio_g_v3 解耦迴圈一步的 CPU 分段（中位數，ms）：
   - colocate 走 eager 而不是 graph，本身也慢。
   - 兩者可能讓 decode 停頓，進而造成排隊。
 - **依 coordinator 的指示停下，不再重試。**
+
+## P6 v2：整段時間互斥的模式切換（job 851655 hgpn058，3 GPU 同 job；(a) 13 req/s 1000 個 request；`src/pyhook19`）
+
+**做法（`VP_P6=1`）。**
+- 同一時間只有一種模式，拿掉了 v1 的鎖與強制 eager。
+  - **PD 模式**：pd_prio_go_v3 原樣。
+  - **COLO 模式**：完全走 SGLang mixed-chunk 的路徑。decode 迴圈用 `get_next_batch_to_run` 組 MIXED batch，chunk 4096，prefill CUDA graph 的用法和 mixed4096 相同；這段時間不會有 PD prefill 在途。
+- **切換**：
+  - 預估 head request 走 PD 的 TTFT 超過 α × 319 ms（tight 門檻）時，先停派 PD prefill（DRAIN）；在途的合併完才進 COLO。
+  - 佇列清空，或預估值連續 N＝32 步低於 β＝0.25 × 門檻，才回 PD。chunk 到一半的 request 不切。
+- 臂與它們回答的問題：
+  - α＝0.5：實際規則下兩種模式各佔多少時間、切換幾次、效果如何。
+  - α＝0（強制 colocate）：COLO 模式在這個 server 裡是否等同 mixed4096、有沒有額外停頓。
+  - mixed4096_v3：同節點基準。
+
+| arm | TTFT p50 | TTFT p90 | TPOT p50 | P99 TBT | tok/s | TTFT p50 / mixed | P99 TBT / mixed |
+|--|--:|--:|--:|--:|--:|--:|--:|
+| pdpriogo_p256_v3_kP_kA0.5 | 137 | 240 | 14.96 | 53.5 | 3380 | 1.79 | 0.96 |
+| pdpriogo_p256_v3_kP_kA0 | 75 | 121 | 16.00 | 53.8 | 3379 | 0.98 | 0.97 |
+| mixed4096_p256_v3 | 76 | 124 | 16.46 | 55.6 | 3377 | 1.00 | 1.00 |
+
+| | 模式時間 PD／DRAIN／COLO | 切換次數 | tight 達標率 | 輸出相同 |
+|--|--|--:|--:|--|
+| α＝0.5 | 94.4%／2.1%／3.5% | 105 | 98.4% | 與 pd_prio_go_v3 相比 solo 64/64、warm 48/64 |
+| α＝0（強制 colocate） | 89.3%／0／10.7%（PD 時間＝佇列空、只有 decode 的步） | 2,163 | 100% | **與 mixed4096 相比 solo 64/64、warm 64/64** |
+| mixed4096_v3 | — | — | 100% | 與 851325 的 mixed4096 相比 64/64 |
+
+**觀察。**
+- **COLO 模式＝mixed4096，smoke 判準通過【已證】**：
+  - α＝0 的 TTFT p50 75 對 76 ms、TPOT p50 16.0 對 16.5 ms、P99 TBT 53.8 對 55.6 ms。
+  - 輸出逐字相同，沒有額外停頓。
+- **α＝0.5 兩頭都沒拿到【已證】**：
+  - COLO 只佔 3.5% 的時間，但 P99 TBT 已經升到 53.5 ms，與 mixed 同級（pd_prio_go_v3 是 26 ms）。
+  - TTFT p50 137 ms 仍是 PD 的水準（mixed 的 1.79 倍）。
+  - 推論：P99 TBT 由 COLO 期間的 mixed 步決定，只要偶爾進 COLO，PD 在 TBT 上的優勢就沒了。TTFT 則由佔 94% 時間的 PD 模式決定。
+- **對判準的意義（推論）**：α＝0 就是 mixed4096，goodput 只會打平；α＝0.5 在 TTFT 與 TBT 上都不比 mixed 好。所以 P6 的模式切換在 (a) 最多只能「打平 mixed」，做不到「≥ mixed 且 TBT 更好」。依「結果不符預期就停」，沒有接著跑同 job 對照與全網格。

@@ -78,7 +78,7 @@ def num(g):
 def main(root, pre, cand="chunk+mixed"):
     os.environ["A0_CAND"] = cand
     pres = pre.split("+")
-    for wl in ("a", "b"):
+    for wl in ("a", "b", "c"):
         reps = {r: R.arms_multi(root, pres, wl, r) for r in (1, 2)}
         if not reps[1]:
             continue

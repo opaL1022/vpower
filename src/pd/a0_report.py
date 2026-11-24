@@ -48,7 +48,7 @@ def cand(arm):
 
 def main(root, pre="a0"):
     pres = pre.split("+")
-    for wl in ("a", "b"):
+    for wl in ("a", "b", "c"):
         reps = {r: arms_multi(root, pres, wl, r) for r in (1, 2)}
         if not reps[1]:
             continue
@@ -68,7 +68,7 @@ def main(root, pre="a0"):
             own[arm] = statistics.mean(vals)
         best = max(own, key=own.get)
         solo = solos[best]
-        print(f"\n## workload ({wl})  {'in 2048 / out 256' if wl == 'a' else 'in 512 / out 512'}")
+        print(f"\n## workload ({wl})  {dict(a='in 2048 / out 256', b='in 512 / out 512', c='in 8192 / out 256')[wl]}")
         print(f"strictest thresholds = component-wise min of candidate solos (chunk*, mixed*): TTFT_solo {solos[strict]['ttft']*1e3:.1f} ms, TPOT_solo {solos[strict]['tpot']*1e3:.2f} ms; ranking under them (tight 90%, mean of reps): "
               + ", ".join(f"{a} {v:.2f}" for a, v in sorted(own.items(), key=lambda x: -x[1])))
         print(f"strongest baseline: {best}")
@@ -110,7 +110,7 @@ def main(root, pre="a0"):
                 xs = [S.score_arm(reps[r][arm], base_of(arm), solos[strict]) for r in (1, 2) if arm in reps[r]]
                 print(f"| {arm} | {' / '.join(x['gp7.5_90'] for x in xs)} | {' / '.join(x['gp7.5_99'] for x in xs)} | {' / '.join(x['gp10_90'] for x in xs)} |")
         # compact table at one reference load (below saturation for most arms)
-        refr = float(os.environ.get(f"A0_REF_{wl.upper()}", "13" if wl == "a" else "15"))
+        refr = float(os.environ.get(f"A0_REF_{wl.upper()}", dict(a="13", b="15", c="2")[wl]))
         print(f"\nat the reference load {refr:g} req/s (rep 1 / rep 2): output tok/s, TTFT p50 / p99 (ms), TPOT p50 (ms), P99 TBT (ms)")
         print("| arm | tok/s | TTFT p50 | TTFT p99 | TPOT p50 | P99 TBT |")
         print("|--|--|--|--|--|--|")

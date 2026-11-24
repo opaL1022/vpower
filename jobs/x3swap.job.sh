@@ -35,10 +35,11 @@ SMI=$!
 export VP_GC_LIB=$VP_DIR/vp_gc.so TRITON_CACHE_DIR=$VP_DIR/triton-cache-x3s
 if [ "${BUILD_V6:-0}" = 1 ]; then
   echo "== build x3_v6.so $(date +%T)"
-  ( cd $VP_DIR/pd && nvcc -O3 -arch=sm_90a -std=c++17 -shared -Xcompiler -fPIC -Xptxas -v x3_v6.cu -o $OUT/x3_v6.so > $OUT/v6_build.log 2>&1 ); echo "   rc=$?"
+  ( cd $VP_DIR/pd && nvcc -O3 -arch=sm_90a -std=c++17 -shared -Xcompiler -fPIC -Xptxas -v x3_v6.cu -lcuda -o $OUT/x3_v6.so > $OUT/v6_build.log 2>&1 ); echo "   rc=$?"
   grep -E "error|spill|registers" $OUT/v6_build.log | grep -E "error|bytes spill|Used" | sort | uniq -c | head -12 | sed 's/^/   /'
   export VP_V6_LIB=$OUT/x3_v6.so PYTHONPATH=$VP_DIR/pd
-  [ -f $OUT/x3_v6.so ] && { timeout 300 $PY $VP_DIR/pd/x3_v6_test.py > $OUT/v6_test.log 2>&1; echo "   test rc=$?"; tail -14 $OUT/v6_test.log | sed 's/^/   /'; }
+  [ -f $OUT/x3_v6.so ] && { timeout 300 $PY $VP_DIR/pd/x3_v6_test.py > $OUT/v6_test.log 2>&1; TRC=$?; echo "   test rc=$TRC"; grep -E "PASS|FAIL|graph|\"cfg\": 1404|max_rel\": [0-9.]*e-0?[0-2]" $OUT/v6_test.log | tail -14 | sed 's/^/   /'; }
+  [ "${TRC:-1}" = 0 ] || DO_SWEEP=0
 fi
 if [ "${DO_SWEEP:-1}" = 1 ]; then
   echo "== swap sweep $(date +%T)"; timeout ${SWAP_TO:-1500} $PY $VP_DIR/pd/x3_swap.py --out $OUT > $OUT/x3s.log 2>&1

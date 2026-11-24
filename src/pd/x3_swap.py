@@ -289,7 +289,7 @@ if __name__ == "__main__":
                 softmax_scale=D ** -0.5, causal=True, num_splits=1, sm_margin=m, scheduler_metadata=md).view(BS, HQ, D), nsm, a.reps)
     if os.environ.get("X3S_V6"):
         # v6: CUDA swap-AB mma.m16n8k16 kernel (x3_v6.so); v3 best configs in the same job as the reference
-        space = [f"c{cfg}_{sp_}" for cfg in (204, 206, 208, 402, 403, 404, 406, 802) for sp_ in (1, 2, 3, 4)]
+        space = [f"c{cfg}_{sp_}" for cfg in (1204, 1206, 1208, 1402, 1403, 1404, 1406, 1802, 404) for sp_ in (1, 2, 3, 4)]
         space += [(128, 1, 4, 2, 0, 1), (64, 1, 4, 2, 0, 1)]
     elif os.environ.get("X3S_V5"):
         # v5: multi-stream CTAs (NS kv heads per CTA, block-diagonal Q), TMA when NS*D <= 256

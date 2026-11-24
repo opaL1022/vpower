@@ -6,7 +6,7 @@ def lib():
     if _lib is None:
         _lib = ctypes.CDLL(os.environ.get("VP_V6_LIB", os.path.join(os.path.dirname(os.path.abspath(__file__)), "x3_v6.so")))
         _lib.vp6_decode.restype = ctypes.c_int
-        _lib.vp6_decode.argtypes = [ctypes.c_ulonglong] * 8 + [ctypes.c_int] * 6 + [ctypes.c_float, ctypes.c_int, ctypes.c_ulonglong]
+        _lib.vp6_decode.argtypes = [ctypes.c_ulonglong] * 8 + [ctypes.c_int] * 6 + [ctypes.c_float, ctypes.c_int, ctypes.c_ulonglong, ctypes.c_longlong]
     return _lib
 class V6:
     def __init__(self, bs, hq, d, splits, cfg, dev):
@@ -19,6 +19,6 @@ class V6:
         bs, hq, d = q.shape; page, hk = kp.shape[1], kp.shape[2]
         rc = lib().vp6_decode(q.data_ptr(), kp.data_ptr(), vp.data_ptr(), pt.data_ptr(), sl.data_ptr(), o.data_ptr(),
                               self.wo.data_ptr(), self.wl.data_ptr(), bs, hq, hk, pt.stride(0), page, self.splits,
-                              float(scale) * 1.4426950408889634, self.cfg, torch.cuda.current_stream().cuda_stream)
+                              float(scale) * 1.4426950408889634, self.cfg, torch.cuda.current_stream().cuda_stream, kp.shape[0] * page)
         if rc != 0: raise RuntimeError(f"vp6_decode rc={rc}")
         return o

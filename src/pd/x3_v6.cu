@@ -10,6 +10,7 @@
 // normalised partial O and lse and vp6_combine merges the splits.
 // KV pool: [pages, PAGE, HK, 128] bf16 (row = 1 KB for HK=4), page_table [bs, ldpt] int32, seqlens [bs] int32.
 // Build: nvcc -O3 -arch=sm_90a -std=c++17 -shared -Xcompiler -fPIC x3_v6.cu -o x3_v6.so
+#include <cuda.h>
 #include <cuda_runtime.h>
 #include <cuda_bf16.h>
 #include <cstdint>
@@ -18,7 +19,8 @@
 #define D 128
 #define GQA 8
 #define ROWB 256          // bytes of one K/V row of one head (128 x bf16)
-#define ROWS 272          // padded smem row stride (16 B pad -> ldmatrix conflict-free)
+#define ROWS 272          // padded smem row stride (16 B pad -> ldmatrix conflict-free), bulk (per-row) loader
+// v6b: 2-D tensor TMA loader, box [BN rows x 64 dims] (128 B inner, SWIZZLE_128B), two boxes per K/V tile
 
 __device__ __forceinline__ uint32_t s32(const void* p) { return (uint32_t)__cvta_generic_to_shared(p); }
 __device__ __forceinline__ void mbar_init(uint64_t* b, int n) { asm volatile("mbarrier.init.shared.b64 [%0], %1;" :: "r"(s32(b)), "r"(n)); }
@@ -34,6 +36,9 @@ __device__ __forceinline__ void mbar_wait(uint64_t* b, uint32_t parity) {
 __device__ __forceinline__ void bulk_g2s(void* dst, const void* src, uint32_t bytes, uint64_t* bar) {
   asm volatile("cp.async.bulk.shared::cluster.global.mbarrier::complete_tx::bytes [%0], [%1], %2, [%3];"
                :: "r"(s32(dst)), "l"(src), "r"(bytes), "r"(s32(bar)) : "memory"); }
+__device__ __forceinline__ void tma2d(void* dst, const CUtensorMap* map, int x, int y, uint64_t* bar) {
+  asm volatile("cp.async.bulk.tensor.2d.shared::cluster.global.mbarrier::complete_tx::bytes [%0], [%1, {%2, %3}], [%4];"
+               :: "r"(s32(dst)), "l"(map), "r"(x), "r"(y), "r"(s32(bar)) : "memory"); }
 __device__ __forceinline__ void ldsm_x4(uint32_t& r0, uint32_t& r1, uint32_t& r2, uint32_t& r3, uint32_t addr) {
   asm volatile("ldmatrix.sync.aligned.m8n8.x4.shared.b16 {%0,%1,%2,%3}, [%4];" : "=r"(r0), "=r"(r1), "=r"(r2), "=r"(r3) : "r"(addr)); }
 __device__ __forceinline__ void ldsm_x4_t(uint32_t& r0, uint32_t& r1, uint32_t& r2, uint32_t& r3, uint32_t addr) {
@@ -46,17 +51,21 @@ __device__ __forceinline__ void mma16816(float* c, uint32_t a0, uint32_t a1, uin
 __device__ __forceinline__ uint32_t pack_bf16(float lo, float hi) {
   __nv_bfloat162 v = __floats2bfloat162_rn(lo, hi); return *reinterpret_cast<uint32_t*>(&v); }
 
-template <int NW, int STAGES>
+template <int NW, int STAGES, bool TMA>
 __global__ void __launch_bounds__(32 * (NW + 1))
-vp6_kernel(const __nv_bfloat16* __restrict__ Q, const char* __restrict__ K, const char* __restrict__ V,
+vp6_kernel(const __grid_constant__ CUtensorMap mapK, const __grid_constant__ CUtensorMap mapV,
+           const __nv_bfloat16* __restrict__ Q, const char* __restrict__ K, const char* __restrict__ V,
            const int* __restrict__ PT, const int* __restrict__ SL, __nv_bfloat16* __restrict__ Out,
            float* __restrict__ WO, float* __restrict__ WL, int hq, int hk, int ldpt, int page, int splits, float scale_log2) {
   constexpr int BN = 16 * NW;
   extern __shared__ __align__(128) unsigned char sm[];
   uint64_t* full = (uint64_t*)sm; uint64_t* empty = full + STAGES;
-  unsigned char* kbuf = sm + 128;                                  // [STAGES][BN][ROWS]
-  unsigned char* vbuf = kbuf + (size_t)STAGES * BN * ROWS;
-  float* mrg = (float*)(vbuf + (size_t)STAGES * BN * ROWS);         // [NW][(2 + D) * GQA]
+  constexpr int TILEB = TMA ? BN * ROWB : BN * ROWS;               // bytes of one K (or V) stage
+  unsigned char* kbuf = sm + 1024;                                 // [STAGES][TILEB] (1 KB aligned for SWIZZLE_128B)
+  unsigned char* vbuf = kbuf + (size_t)STAGES * TILEB;
+  // [NW][(2 + D) * GQA] merge area; aliases the K/V ring when it fits (the ring is idle once every tile is consumed)
+  constexpr bool ALIAS = (size_t)NW * (2 + D) * GQA * 4 <= 2 * (size_t)STAGES * TILEB;
+  float* mrg = ALIAS ? (float*)kbuf : (float*)(vbuf + (size_t)STAGES * TILEB);
   const int b = blockIdx.x, h = blockIdx.y, sp = blockIdx.z;
   const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
   const int seqlen = SL[b];
@@ -77,10 +86,20 @@ vp6_kernel(const __nv_bfloat16* __restrict__ Q, const char* __restrict__ K, cons
       if (lane == 0) { pg = PT[(size_t)b * ldpt + n0 / page]; mbar_expect_tx(&full[s], 2u * BN * ROWB); }
       pg = __shfl_sync(0xffffffffu, pg, 0);
       __syncwarp();
-      size_t base = ((size_t)pg * page + (n0 % page)) * rowpitch + (size_t)h * ROWB;
-      for (int r = lane; r < BN; r += 32) {
-        bulk_g2s(kbuf + ((size_t)s * BN + r) * ROWS, K + base + (size_t)r * rowpitch, ROWB, &full[s]);
-        bulk_g2s(vbuf + ((size_t)s * BN + r) * ROWS, V + base + (size_t)r * rowpitch, ROWB, &full[s]);
+      if constexpr (TMA) {
+        if (lane == 0) {
+          const int y = pg * page + (n0 % page);
+          for (int hf = 0; hf < 2; ++hf) {
+            tma2d(kbuf + (size_t)s * TILEB + hf * BN * 128, &mapK, h * D + hf * 64, y, &full[s]);
+            tma2d(vbuf + (size_t)s * TILEB + hf * BN * 128, &mapV, h * D + hf * 64, y, &full[s]);
+          }
+        }
+      } else {
+        size_t base = ((size_t)pg * page + (n0 % page)) * rowpitch + (size_t)h * ROWB;
+        for (int r = lane; r < BN; r += 32) {
+          bulk_g2s(kbuf + (size_t)s * TILEB + (size_t)r * ROWS, K + base + (size_t)r * rowpitch, ROWB, &full[s]);
+          bulk_g2s(vbuf + (size_t)s * TILEB + (size_t)r * ROWS, V + base + (size_t)r * rowpitch, ROWB, &full[s]);
+        }
       }
     }
     return;
@@ -105,13 +124,18 @@ vp6_kernel(const __nv_bfloat16* __restrict__ Q, const char* __restrict__ K, cons
     int s = i % STAGES; uint32_t ph = (i / STAGES) & 1;
     mbar_wait(&full[s], ph);
     const int key0 = warp * 16;                                    // this warp's 16 keys of the tile
-    const uint32_t kb = s32(kbuf + ((size_t)s * BN + key0) * ROWS), vb = s32(vbuf + ((size_t)s * BN + key0) * ROWS);
+    const uint32_t kst = s32(kbuf + (size_t)s * TILEB), vst = s32(vbuf + (size_t)s * TILEB);
+    // byte address of (row r of the tile, 16-B chunk c of the 256-B head row)
+    auto addr = [&](uint32_t st, int r, int c) -> uint32_t {
+      if constexpr (TMA) return st + (uint32_t)((c >> 3) * BN * 128 + r * 128 + (((c & 7) ^ (r & 7)) << 4));
+      else return st + (uint32_t)(r * ROWS + c * 16);
+    };
     float sc[4] = {0.f, 0.f, 0.f, 0.f};
     // A = K (keys x dims): mats 0: keys 0-7 dims 0-7 | 1: keys 8-15 dims 0-7 | 2: keys 0-7 dims 8-15 | 3: keys 8-15 dims 8-15
-    const uint32_t ka = kb + (uint32_t)((ri + (mi & 1) * 8) * ROWS + (mi >> 1) * 16);
+    const int krow = key0 + ri + (mi & 1) * 8, kch = mi >> 1;
 #pragma unroll
     for (int kk = 0; kk < 8; ++kk) {
-      uint32_t a0, a1, a2, a3; ldsm_x4(a0, a1, a2, a3, ka + kk * 32);
+      uint32_t a0, a1, a2, a3; ldsm_x4(a0, a1, a2, a3, addr(kst, krow, 2 * kk + kch));
       mma16816(sc, a0, a1, a2, a3, qb[kk][0], qb[kk][1]);
     }
     // S^T fragment: sc[0..1] = keys g, heads 2t,2t+1 ; sc[2..3] = keys g+8
@@ -133,10 +157,10 @@ vp6_kernel(const __nv_bfloat16* __restrict__ Q, const char* __restrict__ K, cons
     const uint32_t pb0 = movt(pack_bf16(p0, p1)), pb1 = movt(pack_bf16(p2, p3));
     // A = V^T (dims x keys) via ldmatrix.trans of V (keys x dims):
     // mats 0: keys 0-7 dims 0-7 | 1: keys 0-7 dims 8-15 | 2: keys 8-15 dims 0-7 | 3: keys 8-15 dims 8-15
-    const uint32_t va = vb + (uint32_t)((ri + (mi >> 1) * 8) * ROWS + (mi & 1) * 16);
+    const int vrow = key0 + ri + (mi >> 1) * 8, vch = mi & 1;
 #pragma unroll
     for (int dt = 0; dt < 8; ++dt) {
-      uint32_t a0, a1, a2, a3; ldsm_x4_t(a0, a1, a2, a3, va + dt * 32);
+      uint32_t a0, a1, a2, a3; ldsm_x4_t(a0, a1, a2, a3, addr(vst, vrow, 2 * dt + vch));
       mma16816(acc[dt], a0, a1, a2, a3, pb0, pb1);
     }
     __syncwarp();
@@ -146,6 +170,8 @@ vp6_kernel(const __nv_bfloat16* __restrict__ Q, const char* __restrict__ K, cons
 #pragma unroll
   for (int o = 4; o < 32; o <<= 1) { l[0] += __shfl_xor_sync(0xffffffffu, l[0], o); l[1] += __shfl_xor_sync(0xffffffffu, l[1], o); }
   // write this warp's partial state: mrg[w] = { m[8], l[8], O^T[128][8] }
+  constexpr bool ALIAS2 = ALIAS;
+  if (ALIAS2) asm volatile("bar.sync 1, %0;" :: "n"(32 * NW));       // every consumer done with the ring before reuse
   float* mw = mrg + (size_t)warp * (2 + D) * GQA;
   if (g == 0) { mw[2 * t] = m[0]; mw[2 * t + 1] = m[1]; mw[GQA + 2 * t] = l[0]; mw[GQA + 2 * t + 1] = l[1]; }
 #pragma unroll
@@ -186,30 +212,52 @@ __global__ void vp6_combine(const float* __restrict__ WO, const float* __restric
   Out[head * D + d] = __float2bfloat16(den > 0.f ? num / den : 0.f);
 }
 
-template <int NW, int STAGES>
+#include <map>
+#include <tuple>
+// tensor maps over the [rows, hk*128] bf16 view of a KV pool, box [BN, 64], SWIZZLE_128B (cached per pool and BN)
+static CUtensorMap make_map(const void* base, long long rows, int hk, int bn) {
+  static std::map<std::tuple<const void*, long long, int, int>, CUtensorMap> cache;
+  auto key = std::make_tuple(base, rows, hk, bn);
+  auto it = cache.find(key); if (it != cache.end()) return it->second;
+  CUtensorMap m;
+  cuuint64_t dims[2] = {(cuuint64_t)hk * D, (cuuint64_t)rows};
+  cuuint64_t strides[1] = {(cuuint64_t)hk * D * 2};
+  cuuint32_t box[2] = {64, (cuuint32_t)bn}, es[2] = {1, 1};
+  cuTensorMapEncodeTiled(&m, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, 2, const_cast<void*>(base), dims, strides, box, es,
+                         CU_TENSOR_MAP_INTERLEAVE_NONE, CU_TENSOR_MAP_SWIZZLE_128B, CU_TENSOR_MAP_L2_PROMOTION_L2_256B,
+                         CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE);
+  cache[key] = m; return m;
+}
+
+template <int NW, int STAGES, bool TMA>
 static int launch(const void* q, const void* k, const void* v, const int* pt, const int* sl, void* out, float* wo, float* wl,
-                  int bs, int hq, int hk, int ldpt, int page, int splits, float scale_log2, cudaStream_t st) {
+                  int bs, int hq, int hk, int ldpt, int page, int splits, float scale_log2, long long rows, cudaStream_t st) {
   constexpr int BN = 16 * NW;
-  size_t smem = 128 + 2 * (size_t)STAGES * BN * ROWS + (size_t)NW * (2 + D) * GQA * sizeof(float);
+  constexpr int TILEB = TMA ? BN * ROWB : BN * ROWS;
+  constexpr bool ALIAS = (size_t)NW * (2 + D) * GQA * 4 <= 2 * (size_t)STAGES * TILEB;
+  size_t smem = 1024 + 2 * (size_t)STAGES * TILEB + (ALIAS ? 0 : (size_t)NW * (2 + D) * GQA * sizeof(float));
   static bool attr = false;
-  if (!attr) { cudaFuncSetAttribute(vp6_kernel<NW, STAGES>, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)smem); attr = true; }
+  if (!attr) { cudaFuncSetAttribute(vp6_kernel<NW, STAGES, TMA>, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)smem); attr = true; }
+  CUtensorMap mk = {}, mv = {};
+  if (TMA) { mk = make_map(k, rows, hk, BN); mv = make_map(v, rows, hk, BN); }
   dim3 grid(bs, hk, splits);
-  vp6_kernel<NW, STAGES><<<grid, 32 * (NW + 1), smem, st>>>((const __nv_bfloat16*)q, (const char*)k, (const char*)v, pt, sl,
+  vp6_kernel<NW, STAGES, TMA><<<grid, 32 * (NW + 1), smem, st>>>(mk, mv, (const __nv_bfloat16*)q, (const char*)k, (const char*)v, pt, sl,
       (__nv_bfloat16*)out, wo, wl, hq, hk, ldpt, page, splits, scale_log2);
   if (splits > 1) vp6_combine<<<bs * hq, D, 0, st>>>(wo, wl, (__nv_bfloat16*)out, splits);
   return (int)cudaGetLastError();
 }
 
-// cfg = NW * 100 + STAGES  (BLOCK_N = 16 * NW)
+// cfg = TMA * 1000 + NW * 100 + STAGES  (BLOCK_N = 16 * NW); rows = number of token rows in the pool (pages * page)
 extern "C" int vp6_decode(unsigned long long q, unsigned long long k, unsigned long long v, unsigned long long pt,
                           unsigned long long sl, unsigned long long out, unsigned long long wo, unsigned long long wl,
                           int bs, int hq, int hk, int ldpt, int page, int splits, float scale_log2, int cfg,
-                          unsigned long long stream) {
+                          unsigned long long stream, long long rows) {
   if (hq != hk * GQA) return -1;
   auto Q = (const void*)q; auto Kp = (const void*)k; auto Vp = (const void*)v;
   auto P = (const int*)pt; auto S = (const int*)sl; auto O = (void*)out; auto st = (cudaStream_t)stream;
   switch (cfg) {
-#define C(nw, stg) case nw * 100 + stg: return launch<nw, stg>(Q, Kp, Vp, P, S, O, (float*)wo, (float*)wl, bs, hq, hk, ldpt, page, splits, scale_log2, st);
+#define C(nw, stg) case nw * 100 + stg: return launch<nw, stg, false>(Q, Kp, Vp, P, S, O, (float*)wo, (float*)wl, bs, hq, hk, ldpt, page, splits, scale_log2, rows, st); \
+                   case 1000 + nw * 100 + stg: return launch<nw, stg, true>(Q, Kp, Vp, P, S, O, (float*)wo, (float*)wl, bs, hq, hk, ldpt, page, splits, scale_log2, rows, st);
     C(2, 4) C(2, 6) C(2, 8) C(4, 2) C(4, 3) C(4, 4) C(4, 6) C(8, 2)
 #undef C
     default: return -2;

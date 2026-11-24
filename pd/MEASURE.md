@@ -3228,3 +3228,14 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
   - 不重疊時就是 solo 速度。
   - SMs Active 不變，Tensor pipe 降 21%，比較像「同樣的 SM 但被兩邊共用、每個 kernel 變慢」。這一點是推論，沒有 %smid 不能完全排除「分到的 SM 變少」。
 - **(ii)** pdspread40 下 prefill 的 MoE GEMM 只慢 7～9%，L2 hit 沒有下降。主要代價是 92 SM 本身（×1.38）。並行干擾集中在頻寬型小 kernel 和 decode 那一側。
+
+### 錯誤更正：pyhook17～21 的「prefill 在途」判斷（2026-11-24 晚發現）
+
+- **錯誤**：decode 讓出、暫停、功耗回饋這幾個旋鈕都用 worker 的 `done` 旗標判斷「prefill 在途」，但這個旗標在 worker 送出 prefill（CPU 端）後就立即設上，不是 GPU 跑完才設。
+  - 只有開 `VP_PFLOG` 時，worker 會先 sync 自己的 event，`done` 才剛好等於 GPU 完成。
+- **影響**：
+  - **有效**：「decode 讓出」取捨曲線（851325、851425）兩個 job 都開了 PFLOG，數字有效。
+  - **作廢**：
+    - 功耗回饋一臂（851778）沒開 PFLOG，只讓出 12 步。這是本錯誤造成的，不是 NVML 延遲；先前寫的兩個候選原因作廢，那一臂沒有測到機制。
+    - Pareto 的 PD 側（852074）k＝4／2／1 與「完全暫停」也沒開 PFLOG：k＝1 只讓出 18 步，暫停雖然讓出 548 次，但每次都只發生在 CPU 送出期間。這幾臂作廢，k＝∞ 不受影響（不讓出）。
+- **修正**：pyhook22 改用「`done` 已設且 prefill stream 的 event 已完成」判斷。讓出的那一步改成輪詢 GPU event，最多等一個 decode 步。PD 側在同一台節點重跑（852263）。

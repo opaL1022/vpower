@@ -106,3 +106,7 @@ queue empty 02:02:48
 21:07:55 852071 pack=pack_t2.lst gpus=4 :: total comparison stage 2 (1000 req around each arm's crossing, same node): chunk8192 / mixed4096 / muxwise_pub / pd_prio_go, all v3 page 256 max-run 256 tuned MoE, (a)(b)(c)
 21:08:12 852072 pack=pack_parA.lst gpus=4 :: TTFT-vs-P99 TBT Pareto, colocate side: mixed 1024/2048/4096/8192 + chunk8192, (a) 13 and (c) 4 req/s
 21:08:44 852074 pack=pack_parB.lst gpus=4 node=25a-hgpn011 :: Pareto PD side: pd_prio_go k=inf/4/2/1 + pause-while-prefill, (a) 13 and (c) 4
+22:24:40 852238 pack=pack_t3.lst gpus=3 node=hgpn002 :: total comparison fill-in on the same node: chunk8192 (b) below its crossing (18-24; stage-1 300 req misplaced it), pd_prio_go (a) 10-11 and mixed4096 (c) 2.5-3 for the tight 99% crossings
+22:25:51 852263 pack=pack_parB2.lst gpus=4 node=hgpn011 :: Pareto PD side rerun with pyhook22 (852074's yield/pause arms were void: the in-flight check used the worker's CPU-launch done flag)
+23:10:46 852615 pack=pack_parX.lst gpus=4 node=hgpn027 :: Pareto rerun on idle hgpn027 (852263 cancelled: hgpn011 busy for days): PD side with pyhook22 + colocate references mixed4096/mixed2048/chunk8192 on the same node
+23:10:47 852616 pack=pack_parY.lst gpus=4 node=hgpn027 :: Pareto rerun on idle hgpn027 (852263 cancelled: hgpn011 busy for days): PD side with pyhook22 + colocate references mixed4096/mixed2048/chunk8192 on the same node

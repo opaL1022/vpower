@@ -1,0 +1,19 @@
+== node 25a-hgpn016 2026-11-24T13:32:09+08:00 port 31269 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=a in=2048 out=256 arms=pdpriog2_p256 rates=13 nreq=300 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 45, 200.80 W, 1980 MHz, 0x0000000000000000
+   cpus: server 18,19,20,56 | client 57,58 ; triton 3.7.1
+== arm pdpriog2_p256 13:32:10 44, 0x0000000000000000
+   env: PYTHONPATH=/work/<user>/vp/pyhook9 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=/work/<user>/vp/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_PGRAPH=1 VP_PDMUX_INFLIGHT=2 VP_PDMUX_LOG=/work/<user>/vp/a0p5bworker_850379_g1/pdpriog2_p256.ctl.csv  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 31269 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path /work/<user>/vp/a0p5bworker_850379_g1/pdmux.yaml --cuda-graph-bs-prefill 128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3584 4096 4608 5120 6144 7168 8192 10240 12288 16384  --page-size 256  (taskset -c 18,19,20,56)
+   healthy=1 after ~225 s
+   pdpriog2_p256.warm rc=0 13:36:17 Output token throughput (tok/s)=3096.98 Median TTFT (ms)=1298.64 Median TPOT (ms)=13.92 P99 ITL (ms)=23.66 
+   pdpriog2_p256.solo rc=0 13:36:45 Output token throughput (tok/s)=214.74 Median TTFT (ms)=42.86 Median TPOT (ms)=4.51 P99 ITL (ms)=4.82 
+   pdpriog2_p256.r13 rc=0 13:37:30 Output token throughput (tok/s)=3018.34 Median TTFT (ms)=128.68 Median TPOT (ms)=15.39 P99 ITL (ms)=26.00 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"709f908dfefa402a
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled (prefill worker thread) loop
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled (prefill worker thread) loop
+   log: [vp_pdmux] priority sharing: 3 groups, prefill prio 0, decode prio -3, no SM partition
+   log: [vp_pdmux] decoupled loop with up to 2 prefill batches in flight
+2.6M	/work/<user>/vp/a0p5bworker_850379_g1
+== done 2026-11-24T13:37:38+08:00

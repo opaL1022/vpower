@@ -1,0 +1,41 @@
+== node 25a-hgpn003 2026-11-24T14:07:09+08:00 port 31657 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=a in=2048 out=256 arms=pdpriog_p256_v3 rates=1 2 3 4 5 6 nreq=300 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 45, 155.77 W, 1980 MHz, 0x0000000000000000
+== health2: 0,0x0000000000000001,40,82.02,1.378,1485,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.373
+   60 s load clock 1485 MHz (record only)
+== decode-attention gate 14:08:14
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0006281406967900693, "max_rel_graph": 0.0006281406967900693, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0006345177534967661, "max_rel_graph": 0.0006345177534967661, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0006756756920367479, "max_rel_graph": 0.00044014083687216043, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 10,11,12,13,14,15,16,17 | client 18,19 ; triton 3.7.1
+== arm pdpriog_p256_v3 14:08:20 41, 0x0000000000000000
+   env: PYTHONPATH=/work/<user>/vp/pyhook11 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=/work/<user>/vp/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_PGRAPH=1 VP_PDMUX_LOG=/work/<user>/vp/a0jla1_850518_g1/pdpriog_p256_v3.ctl.csv VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 31657 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path /work/<user>/vp/a0jla1_850518_g1/pdmux.yaml --cuda-graph-bs-prefill 128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3584 4096 4608 5120 6144 7168 8192 10240 12288 16384  --page-size 256   (taskset -c 10,11,12,13,14,15,16,17)
+   healthy=1 after ~147 s
+   pdpriog_p256_v3.warm rc=0 14:11:09 Output token throughput (tok/s)=3138.52 Median TTFT (ms)=1244.91 Median TPOT (ms)=13.83 P99 ITL (ms)=24.26 
+   pdpriog_p256_v3.solo rc=0 14:12:42 Output token throughput (tok/s)=215.48 Median TTFT (ms)=42.68 Median TPOT (ms)=4.49 P99 ITL (ms)=4.81 
+   pdpriog_p256_v3.r1 rc=0 14:17:59 Output token throughput (tok/s)=257.84 Median TTFT (ms)=52.76 Median TPOT (ms)=5.16 P99 ITL (ms)=9.90 
+   pdpriog_p256_v3.r2 rc=0 14:20:45 Output token throughput (tok/s)=523.37 Median TTFT (ms)=56.90 Median TPOT (ms)=6.09 P99 ITL (ms)=11.93 
+   pdpriog_p256_v3.r3 rc=0 14:22:40 Output token throughput (tok/s)=812.28 Median TTFT (ms)=59.83 Median TPOT (ms)=6.87 P99 ITL (ms)=13.71 
+   pdpriog_p256_v3.r4 rc=0 14:24:15 Output token throughput (tok/s)=1032.79 Median TTFT (ms)=61.25 Median TPOT (ms)=7.32 P99 ITL (ms)=14.21 
+   pdpriog_p256_v3.r5 rc=0 14:25:37 Output token throughput (tok/s)=1250.41 Median TTFT (ms)=64.06 Median TPOT (ms)=7.96 P99 ITL (ms)=16.07 
+   pdpriog_p256_v3.r6 rc=0 14:26:49 Output token throughput (tok/s)=1504.80 Median TTFT (ms)=66.72 Median TPOT (ms)=9.01 P99 ITL (ms)=16.97 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"6c4a63f66a6e4692
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled (prefill worker thread) loop
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled (prefill worker thread) loop
+   log: [vp_pdmux] priority sharing: 3 groups, prefill prio 0, decode prio -3, no SM partition
+   log: [vp_dec_attn] installed (BLOCK_N 128, warps 4, stages 2, min bs 32)
+== compare 14:26:57
+   r1    pdpriog_p256_v3          done=300 tpot_p50=5.16ms ttft_p50=52.8ms out_tok/s=258
+   r2    pdpriog_p256_v3          done=300 tpot_p50=6.09ms ttft_p50=56.9ms out_tok/s=523
+   r3    pdpriog_p256_v3          done=300 tpot_p50=6.87ms ttft_p50=59.8ms out_tok/s=812
+   r4    pdpriog_p256_v3          done=300 tpot_p50=7.32ms ttft_p50=61.3ms out_tok/s=1033
+   r5    pdpriog_p256_v3          done=300 tpot_p50=7.96ms ttft_p50=64.1ms out_tok/s=1250
+   r6    pdpriog_p256_v3          done=300 tpot_p50=9.01ms ttft_p50=66.7ms out_tok/s=1505
+   solo  pdpriog_p256_v3          done=64 tpot_p50=4.49ms ttft_p50=42.7ms out_tok/s=215
+   warm  pdpriog_p256_v3          done=64 tpot_p50=13.83ms ttft_p50=1244.9ms out_tok/s=3139
+15M	/work/<user>/vp/a0jla1_850518_g1
+== done 2026-11-24T14:26:57+08:00

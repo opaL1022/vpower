@@ -1,0 +1,33 @@
+== node 25a-hgpn078 2026-11-24T13:50:13+08:00 port 32420 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=c in=8192 out=256 arms=mixed4096_p256 rates=3.5 4 4.5 nreq=1000 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 46, 354.92 W, 1980 MHz, 0x0000000000000000
+== health2: 0,0x0000000000000001,41,123.84,1.401,1455,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+   60 s load clock 1455 MHz (record only)
+== decode-attention gate 13:51:17
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0006249999860301614, "max_rel_graph": 0.0006249999860301614, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.000735294132027775, "max_rel_graph": 0.000735294132027775, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0006157635361887515, "max_rel_graph": 0.0005319148767739534, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 20,21,22,23,24,25,26,27 | client 28,29 ; triton 3.7.1
+== arm mixed4096_p256 13:51:23 40, 0x0000000000000000
+   env: X=1 PYTHONPATH=/work/<user>/vp/pyhook11   args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 32420 --mem-fraction-static 0.80 --context-length 9216 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size 4096 --enable-mixed-chunk  --page-size 256   (taskset -c 20,21,22,23,24,25,26,27)
+   healthy=1 after ~318 s
+   mixed4096_p256.warm rc=0 13:57:11 Output token throughput (tok/s)=1321.12 Median TTFT (ms)=3420.76 Median TPOT (ms)=27.51 P99 ITL (ms)=89.20 
+   mixed4096_p256.solo rc=0 13:58:30 Output token throughput (tok/s)=272.47 Median TTFT (ms)=172.14 Median TPOT (ms)=3.75 P99 ITL (ms)=3.98 
+   mixed4096_p256.r3.5 rc=0 14:03:30 Output token throughput (tok/s)=931.05 Median TTFT (ms)=216.95 Median TPOT (ms)=14.57 P99 ITL (ms)=83.19 
+   mixed4096_p256.r4 rc=0 14:07:59 Output token throughput (tok/s)=1052.01 Median TTFT (ms)=236.27 Median TPOT (ms)=17.80 P99 ITL (ms)=85.01 
+   mixed4096_p256.r4.5 rc=0 14:12:13 Output token throughput (tok/s)=1118.03 Median TTFT (ms)=285.98 Median TPOT (ms)=24.20 P99 ITL (ms)=96.47 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"584b2d7465b54203
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   log: [2026-11-24 13:56:58] [http_server] Error: Requested token count exceeds the model's maximum context length of 9216 tokens. You requested a total of 9267 tokens: 9011 tokens from the input messages and 256 tokens for the completion. Please reduce the
+   log: [2026-11-24 13:56:59] [http_server] Error: The input (9740 tokens) is longer than the model's context length (9216 tokens).
+   log: [2026-11-24 13:56:59] [http_server] Error: The input (9515 tokens) is longer than the model's context length (9216 tokens).
+   log: [2026-11-24 13:56:59] [http_server] Error: The input (9611 tokens) is longer than the model's context length (9216 tokens).
+   log: [2026-11-24 13:56:59] [http_server] Error: The input (10203 tokens) is longer than the model's context length (9216 tokens).
+   log: [2026-11-24 13:56:59] [http_server] Error: The input (9944 tokens) is longer than the model's context length (9216 tokens).
+== compare 14:12:21
+   r4    mixed4096_p256           done=1000 tpot_p50=17.80ms ttft_p50=236.3ms out_tok/s=1052
+   solo  mixed4096_p256           done=64 tpot_p50=3.75ms ttft_p50=172.1ms out_tok/s=272
+   warm  mixed4096_p256           done=64 tpot_p50=27.51ms ttft_p50=3420.8ms out_tok/s=1321
+19M	/work/<user>/vp/a0jc1_850465_g0
+== done 2026-11-24T14:12:21+08:00

@@ -265,6 +265,11 @@ def _install_async(cls, mod):
         # FIFO. Note: in-flight batches are not in running_batch, so max-running-requests can be exceeded by their size.
         import collections
         NIF = max(1, int(os.environ.get("VP_PDMUX_INFLIGHT", "1")))
+        # P5 bisection (diagnostic only, not a fix): full device sync at a candidate point
+        #   form   : around forming a prefill batch while another is in flight (KV / req_to_token allocation)
+        #   worker : around the worker's run_batch (ForwardBatch build + prefill graph replay)
+        #   merge  : after merging a finished prefill into the running batch
+        _P5S = set(x for x in os.environ.get("VP_P5_SYNC", "").split(",") if x)
         stream_idx = get_idx()
         prefill_stream, decode_stream = self.stream_groups[stream_idx]
         nl = self.model_config.num_hidden_layers
@@ -282,7 +287,11 @@ def _install_async(cls, mod):
                     set_status(True)
                     b = j["batch"]
                     b.split_forward_count = nl - b.split_index
+                    if "worker" in _P5S:
+                        torch.cuda.synchronize()
                     j["res"] = self.run_batch(b)
+                    if "worker" in _P5S:
+                        torch.cuda.synchronize()
                     b.split_index = nl
                     b.split_prefill_finished = True
                     j["ev"] = j["stream"].record_event()
@@ -299,7 +308,16 @@ def _install_async(cls, mod):
             if len(jobs) < NIF:
                 with torch.cuda.stream(prefill_stream):
                     set_status(True)
+                    if "form" in _P5S and jobs:
+                        torch.cuda.synchronize()
+                    if ("formcpu" in _P5S or "formgpu" in _P5S) and jobs:
+                        for jj in jobs:
+                            jj["done"].wait()          # every in-flight worker has finished enqueuing (CPU)
+                        if "formgpu" in _P5S:
+                            prefill_stream.synchronize()  # ... and its GPU work is done
                     created, running_batch = self.update_split_prefill_batch(0, running_batch=running_batch)
+                    if "form" in _P5S and jobs:
+                        torch.cuda.synchronize()
                     self.running_batch = running_batch
                 if created:
                     if not jobs:
@@ -347,6 +365,8 @@ def _install_async(cls, mod):
                     self.running_batch = running_batch
                     if NIF == 1:
                         self.split_prefill_batch = None
+                if "merge" in _P5S:
+                    torch.cuda.synchronize()
                 jobs.popleft()
                 _VP_INFLIGHT[0] = len(jobs)
                 if not jobs:

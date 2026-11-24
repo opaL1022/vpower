@@ -2263,3 +2263,23 @@ bs=64 與 prefill 512 的拆帳同樣是 MoE 與 attention 各 +25%～+40%（全
     - persistent 單獨用是負的；和 KVS 一起用也沒有比單用 KVS 好。
     - 推論：每個 CTA 的固定成本（填 pipeline、epilogue）不是主要瓶頸。persistent 版因為合併區不能借用 ring，每 SM 的 CTA 數變少（1402 從 3 降到 2），在途量反而少了。
   - **目前 40 SM 最佳：137.3 µs、DRAM 63.9%**，離 85% 還差很多。
+
+#### P5 二分，第二輪（job 850603 hgpn003，3 卡；(a) 13／15 req/s，各 300 個 request；N=2）
+
+| 設定 | 13 req/s | 15 req/s | prefill batch 數 |
+|--|--|--|--:|
+| 不加同步 | 正常 | 正常 | 502 |
+| `formcpu`（組下一個 batch 前，等在途 worker 的 CPU 送出完成） | 正常 | **IMA** | 338 |
+| `formgpu`（再等 prefill stream 的 GPU 完成） | 正常 | 正常 | 517 |
+
+**觀察。【已證】**
+- **錯誤是機率性的**：同一個設定，這次「不加同步」兩點都沒錯，前幾次 (a) 13 req/s 卻都錯（849763、850012）。每格只有一個樣本，「沒出錯」不能當證據。
+- `formcpu` 仍會出錯，所以不是單純「主執行緒組 batch 與 worker 送出 kernel 在 CPU 上互搶」。
+
+**推論。**
+- 剩下的嫌疑是 GPU 端的順序：組 batch 2 時寫入的某些 GPU 狀態（req_to_token／KV 配置，或 H2D copy），與仍在跑的 batch 1 或下一個 decode 步交錯。
+- 只有 `form`／`formgpu`（等 batch 1 的 GPU 工作完成）兩次都沒錯，但樣本太少。
+- 依上限（約 30 SU）停下。P5 至今用了約 42 SU：849968、849990、850012、850379、850603，超過了上限。
+- 要繼續的話，下一步應該是：
+  - 每個設定重複 3 次以上。
+  - 對 batch 2 組裝時的每個 GPU 寫入，改成記錄 event、讓 decode stream 與 prefill stream 各自等待，逐一二分。

@@ -1312,3 +1312,166 @@ bs=64 與 prefill 512 的拆帳同樣是 MoE 與 attention 各 +25%～+40%（全
 
 ### SU
 849172 1:29、849202 2:07、849220 0:06、849221 0:04，billing 都是 4。合計 4 × 226 s ÷ 3600 × 5 ≈ **1.3 SU**。
+
+## X3（續）：把 decode kernel 推向每 SM 上限（fused_moe、FA3 decode），以及用 graph 重量 decode48／prefill84 互補（2026-11-24 上午）
+
+- **job。**
+  - kernel：849504 hgpn018（FA3 掃描＋fused_moe 掃描）、849510 hgpn008（up 的遮罩後數值比對＋fused_moe ncu）。
+  - graph 並行：849471 hgpn024（第一版 burner）、849485 hgpn022（burner 加強＋只讀記憶體的干擾臂）。
+  - 作廢：849454 是 harness NameError；849458 的 `CUDAGraph.replay()` 送到 current stream 而不是分區 stream，並行臂量到的是序列化結果，已 scancel；849484 是 .so 沒換到，已 scancel。
+- **健康檢查。** GEMM 都在各節點參考值 +2% 內，沒有 0x8／0x80。
+- **工具。** `src/pd/x3_moe.py`、`src/pd/x3_fa3.py`、`src/pd/x3_graphpd.py`、`src/pd/x3_burn.cu`、`jobs/x3c.job.sh`。原始資料在 `results/a0/x3c_<job>/`。
+- **頻寬的算法。** 以 X3 的 4,591 GB/s 為峰值。
+  - 「有效 %」＝這個 kernel 必須讀的 byte ÷ 時間 ÷ 峰值。up 是 112 個 expert 的 w13，352 MB；down 是 w2，176 MB；FA3 是 KV，403 MB。
+  - 「DRAM %」是 ncu 的 `dram__throughput`。
+  - 時間是 L2 flush＋queue-ahead 後的 CUDA event 中位數，microbench 推估。
+
+### 結論
+
+| kernel（bs=128） | 40 SM 時間 | 相對整卡 | 40 SM 有效 % | 40 SM DRAM %（ncu） | 數值 |
+|--|--:|--:|--:|--:|--|
+| fused_moe up，對照 tuned config | 137.6 µs | 1.45 倍（ncu 129／89 µs） | 55.8% | 57.7% | — |
+| fused_moe up，Triton 層級最佳 | ＝對照 | 1.45 倍 | 55.8% | 57.7% | 逐位元一致 |
+| fused_moe down，對照 | 84.5 µs | 1.54 倍（ncu 76／49 µs） | 45.4% | 50.0% | — |
+| fused_moe down，Triton 層級最佳 | ＝對照 | 1.54 倍 | 45.4% | 50.0% | 逐位元一致 |
+| FA3 decode，預設 | 231.2 µs | 1.89 倍（整卡 122.2） | 37.9% | ncu 失敗 | — |
+| FA3 decode，`sm_margin=92` | 217.2 µs | **1.78 倍** | 40.4% | ncu 失敗 | 逐位元一致 |
+
+1. **不改 kernel 原始碼，兩個 kernel 在 40 SM 都到不了 85%。【已證，microbench】**
+   - fused_moe：所有掃過的 config 都不比現有 tuned config 快。
+   - kernel 內 L2 預取讓 L2 命中變高，但 kernel 反而變慢 21%～26%。
+   - FA3 只有 `sm_margin` 有用：把 grid 縮到分區大小（40），快 6%。
+2. **限制在 kernel 本身每 SM 的在途量，離每 SM 上限還很遠。【已證：指標；推論：因果】**
+   - up 在 40 SM 每 SM 只讀 64～68 GB/s，down 約 52 GB/s，FA3 約 46 GB/s。每 SM 上限是 158。
+   - up 每 SM 只放 4 個 CTA（smem 限制），warp 活躍 24%。down 8 個 CTA，48%。
+   - 這些都是 Triton config 與 FA3 參數動不到的。
+3. **graph 重量互補：並行只比輪流用整卡快約 5%，上限是 1.37 倍。【已證】**
+   - decode 與 prefill 同時跑時，兩邊各慢約 30%。
+   - 同時功耗封頂（695 W），時脈中位數掉到 1,590～1,620 MHz。
+   - 拆分【推論】：功耗約佔這 30% 的 55%～80%，其餘是 HBM／L2 干擾（見後）。
+
+### fused_moe（Triton 層級）
+
+- **方法。** 直接呼叫 SGLang 的 `invoke_fused_moe_kernel`，A 先量化好，所以只量 Triton kernel 本身。路由是真實 topk dump（112 個 expert），BLOCK_M 固定 16（與對照相同）。
+- **掃描。** 在 40 SM 掃 BLOCK_N {32,64,128,256} × BLOCK_K {64,128} × num_warps {4,8} × num_stages {2,3,4,6,8}，TMA 開。up 另掃不開 TMA 的版本。
+  - down 不掃不開 TMA 的版本：harness 準備的 A 是 TMA 用的排序 layout。
+  - BLOCK_K 上限 128，因為 FP8 block 是 128。
+  - 有 2 個 config 超過 smem 而跳過。
+- **L2 預取。** 用 SGLang 原本的 `fused_moe_kernel` 原始碼，只插一段：CTA `pid` 開始時，用 `tl.inline_asm_elementwise` 發 `cp.async.bulk.prefetch.L2`，預取 CTA `pid+PF` 要讀的整塊權重 tile。B[e, n-tile, :] 是連續的，每個 thread 發一段。
+  - 產生的 kernel 存在 `results/a0/x3c_849504/x3_moe_pfkernel.py`。
+  - 只有 `GROUP_SIZE_M=1` 的排序（對照就是）時這樣寫才對。
+- **數值。** 和整卡對照 config 比。up 的輸出是 sorted＋padding layout，padding 列 kernel 不寫，所以只比有效列（849510）。
+  - 849504 的 up 比對把未初始化的 padding 列也算進去，結果作廢。down 的比對不受影響。
+
+**40 SM 的前幾名，與 24／48 SM（849510，各 25 次中位數，µs，有效 %）**
+
+| GEMM | config | 24 SM | 40 SM | 48 SM | 對整卡對照 |
+|--|--|--:|--:|--:|--|
+| up | **對照** N128 K128 w4 s3 TMA | 198.4（38.7%） | **137.6（55.8%）** | 121.7（63.1%） | 逐位元 |
+| up | stages 4 | 209.4 | 139.9 | 125.6 | 逐位元 |
+| up | N256 | 214.4 | 148.5 | 129.0 | max rel 1.7e-3 |
+| up | K64 | 245.9 | 157.5 | 137.8 | 3.4e-3 |
+| up | 對照＋預取 PF=16 | 240.2 | 173.5（44.2%） | 148.5 | 逐位元 |
+| up | 對照＋預取 PF=32 | 242.3 | 176.1 | 149.5 | 逐位元 |
+| down | **對照** N128 K64 w4 s3 TMA | 124.3（30.9%） | **84.5（45.4%）** | 75.0（51.1%） | 逐位元 |
+| down | stages 4 | 129.6 | 85.4 | 75.9 | 逐位元 |
+| down | N256 | 128.5 | 89.7 | 79.8 | 1.1e-3 |
+| down | K128 | 130.6 | 89.1 | 79.1 | 4.5e-3 |
+| down | 對照＋預取 PF=16 | 151.0 | 103.6（37.0%） | 92.2 | 逐位元 |
+| down | 對照＋預取 PF=32 | 151.0 | 103.4 | 92.6 | 逐位元 |
+
+- 849504 的 40 SM 全掃描裡，up 前三名是對照、stages 4、N256；down 前三名是對照、stages 4、K128。預取掃 PF ∈ {16,32,64,128,256}，越遠越慢。
+- 不同 config 的 max rel 在 1e-3 量級，是 FP32 累加順序不同，數值等價。BLOCK_N 32 慢 3 倍，不列。
+
+**ncu（849510，40 SM，`--cache-control all`）**
+
+| | 時間 µs | DRAM % | DRAM 讀 MB | grid | 每 SM CTA（smem 限制） | warp 活躍 | L2 hit |
+|--|--:|--:|--:|--:|--:|--:|--:|
+| up 對照 | 129.2 | 57.7 | 353.5 | 2,220 | 4 | 24.0% | 10.3% |
+| up＋預取 PF=16 | 168.5 | 48.4 | 387.5 | 2,220 | 4 | 24.3% | **46.2%** |
+| down 對照 | 76.2 | 50.0 | 177.8 | 2,960 | 8 | 47.7% | 43.1% |
+| down＋預取 PF=16 | 98.0 | 39.7 | 181.6 | 2,960 | 8 | 47.7% | **81.4%** |
+
+同一對照在 24／48／132 SM：up 是 190.5／112.7／89.1 µs（DRAM 39／66／84%），down 是 118.7／66.7／49.5 µs（32／57／77%）。
+
+**觀察。**
+- 預取確實讓資料先進了 L2：L2 hit up 10%→46%、down 43%→81%。DRAM 讀量只多 2%～10%，所以預取沒有被大量丟掉，也沒有大量被擠掉。
+- 但 kernel 變慢 21%～30%。推論：每個 CTA 一開始要發一整塊 tile 的預取（up 256 KB＝2,048 個 128 B line），占用 SM 的請求介面。X3 量過預取時這個介面是 100% 忙、每 cycle 1 個請求，所以 CTA 自己的 TMA 載入被延後。這點沒有用 ncu 直接驗證。
+- 每 SM 的 CTA 數由 smem 決定（up 4、down 8），stages 加大反而更慢。要讓每 SM 在途量變多，必須改 kernel 結構（見下一步），Triton config 做不到。
+
+### FA3 decode（不改原始碼）
+
+- **方法。** `flash_attn_with_kvcache`，bs=128、ctx 1536、32／4 heads、page_size 1、page table 打散。在 40 與 48 SM 掃：
+  - `sm_margin` ∈ {0, 132−n, 132−n/2, 132−2n}；
+  - `num_splits` ∈ {0,1,2,3,4,6,8}；
+  - `pack_gqa` ∈ {None, True, False}；
+  - 有沒有傳用同一組參數算的 `scheduler_metadata`。
+- 共 345 組，849504。每組 7 次，前三名再量 15 次。
+
+| SM | 預設 | 最佳 | 最佳設定 | 有效 % | 整卡 122.2 µs 的幾倍 |
+|--:|--:|--:|--|--:|--:|
+| 40 | 231.2 | **217.2** | `sm_margin=92`（＝grid 40），splits 0 或 1 | 40.4% | 1.78 |
+| 48 | 200.4 | 188.0 | `sm_margin=84` | 46.7% | 1.54 |
+
+**觀察。**
+- `sm_margin=132−n` 讓 FA3 以為只有 n 顆 SM，grid 跟著分區縮。這樣比預設快 6%，和 X3 估的「最後一波只半滿」量級相同。margin 再大（只剩一半 SM 數的 grid）時，時間翻倍。
+- num_splits、pack_gqa、scheduler_metadata 都只差 0～2%。
+- 每組都和整卡預設逐位元一致：decode 路徑本來就不切 KV。
+- ncu 在這個 harness 回報 `LaunchFailed`，沒有拿到 DRAM %。有效 % 用 KV byte 算；X3 的 ncu 量過 KV 讀量是 0.405 GB，相符。
+- 每 SM 只放 1 個 CTA（X3 的 ncu）。不改原始碼沒有辦法提高，**要改 kernel，依指示先回報，沒有動手**。
+
+### 互補重量：graph＋分區 stream（849485；849471 是同樣的設計，主臂數字差 <1%）
+
+- **方法。** 自寫的最小 harness `x3_graphpd.py`，不用 SGLang 的 graph runner。
+  - 每層的 kernel 與 X3 順便做的 `x3_phase.py` 相同。
+  - decode 20 層、prefill 10 層，各自在自己的 green-context stream 上 capture，各用自己的 graph pool，輸入與 buffer 都不共用，權重唯讀。
+  - CPU 每條 stream 最多排 3 個 replay。replay 之間的 GPU 空檔中位數是 3.3 µs，所以 GPU 沒有在等 CPU。
+  - 每臂 12 秒，nvidia-smi 每 100 ms 取樣。
+- **兩種干擾臂。**
+  - burn：只做暫存器內的 bf16 `mma.sync`，沒有記憶體流量，用來單獨產生功耗。
+  - stream：每 SM 128 KB 在途的串流讀，用來單獨產生 HBM 流量。
+
+| 臂 | decode 每層 ms | prefill 每層 ms | 功耗 W | SM MHz 中位數 | reasons |
+|--|--:|--:|--:|--:|--|
+| decode 48 單跑（兩次） | 0.451／0.446 | — | 511／517 | 1,980 | 0 |
+| prefill 84 單跑 | — | 0.868 | 658 | 1,980 | 0 |
+| **同時（兩次）** | **0.586／0.581** | **1.129／1.128** | **695** | **1,605／1,590** | 0x4 |
+| decode 132 | 0.290 | — | 695 | 1,920 | 部分 0x4 |
+| prefill 132 | — | 0.634 | 692 | 1,725 | 0x4 |
+| decode 48＋burn 84 | 0.457（+1.8%） | — | 693 | 1,950 | 部分 0x4 |
+| prefill 84＋burn 48 | — | 0.896（+3.2%） | 691 | 1,890 | 0x4 |
+| decode 48＋stream 84 | 1.132（+152%） | — | 592 | 1,980 | 0 |
+| prefill 84＋stream 48 | — | 1.538（+77%） | 696 | 1,890 | 部分 0x4 |
+
+（burn 單跑：84 SM 304 W、48 SM 227 W。stream 單跑：84 SM 480 W、48 SM 498 W。）
+
+**互補。【已證】**
+- 同時跑時，1.129 ms 內完成 1 個 prefill 層＋1.93 個 decode 層。整卡輪流做同樣的量要 0.634＋1.93×0.290＝1.19 ms，所以並行**快約 5.6%**（849471：5.4%）。
+- 上限：如果兩邊都能保住分區單跑的速度，0.868 ms 內完成同樣的量，是**1.37 倍**。實際只拿到上限的約 15%。
+- 前一節 X3 的「並行慢 18%」是 CPU launch 造成的，作廢。
+
+**拆分。【推論】**
+- 只產生功耗的 burn 臂也會封頂，但時脈只掉到 1,890～1,950 MHz，造成 decode +1.8%、prefill +3.2%。由此估的時脈敏感度約 0.7～1.0。
+- 真正並行時時脈掉到約 1,600 MHz（−19%），用同樣的敏感度外推，功耗約造成 +16%～23%。
+- 觀測到的是 +30%，所以功耗約佔 55%～80%，其餘是 HBM／L2 干擾。
+- 這是線性外推：burn 沒能把時脈壓到 1,600，所以沒有直接驗證。
+- 只讀記憶體的 stream 臂顯示 decode 對 HBM 干擾非常敏感：另一邊全速串流時 +152%，而且沒有封頂。prefill 實際的 HBM 用量只有約 25%（X3），所以真實並行時的干擾比這個小。
+
+### 限制
+- fused_moe 與 FA3 只用隨機權重／KV 加一層的真實路由，不是 serving 中的整步。
+- 預取變慢的原因（請求介面被佔）是推論。
+- FA3 沒有 ncu 數字。
+- 功耗佔比是外推。
+
+### 下一步（要改 kernel，先回報）
+1. **fused_moe。** 要在 40 SM 到 85%，每 SM 在途量要約 2.4 倍。Triton config 動不到，要改 kernel 結構，候選如下：
+   - 每個 CTA 處理多個 N-tile 或做 split-K，讓 smem 裡同時有更多 TMA 在途；
+   - warp specialization：1 個 producer warp 帶深的 TMA pipeline；
+   - 預取改成分散在 K 迴圈裡、每次一小段，不要在 CTA 開頭一次發完。
+2. **FA3 decode。** 已用 `sm_margin=132−n` 拿到 grid 對齊（−6%）。剩下要改 kernel：
+   - 每 SM 放 2 個 CTA（減少 smem stage，或改用小一點的 tile）；
+   - 或讓 decode 每個 CTA 有更多 outstanding 的 KV 載入。
+3. **互補。** 真實並行時，功耗是主要瓶頸。值得量 prefill 降 SM 或降功耗，看能不能換回 decode 的時脈。
+
+### SU
+849454 0:30、849458 4:16、849471 2:48、849484 0:06、849485 3:37、849504 1:23、849510 0:45，billing 都是 4。合計 4 × 805 s ÷ 3600 × 5 ≈ **4.5 SU**，其中作廢的 job 約 1.3 SU。

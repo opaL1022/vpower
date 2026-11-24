@@ -18,6 +18,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--out", required=True)
 ap.add_argument("--ncu", default="")
 ap.add_argument("--reps", type=int, default=25)
+ap.add_argument("--verify", action="store_true", help="only: masked up / full down comparisons of the finalists at 24/40/48 SM")
 a = ap.parse_args()
 os.makedirs(a.out, exist_ok=True)
 dev = torch.device("cuda")
@@ -164,6 +165,30 @@ def rec(gemm, cfg, nsm, ref, reps=a.reps):
     print(json.dumps({k: v for k, v in r.items() if k != "raw"}), flush=True)
     with open(os.path.join(a.out, "x3m.jsonl"), "a") as f: f.write(json.dumps(r) + "\n")
     return C
+
+VALID = (sorted_ids < M * TOP)        # up output (c_sorted) rows that the kernel writes; padding rows stay garbage
+def same(gemm, C, ref):
+    if gemm == "up": C, ref = C[:VALID.numel()][VALID], ref[:VALID.numel()][VALID]
+    return bool(torch.equal(C, ref)), float((C.float() - ref.float()).abs().max() / ref.float().abs().max().clamp_min(1e-30))
+if a.verify:
+    fin = json.load(open(os.path.join(os.path.dirname(a.out.rstrip("/")), "x3m_finalists.json"))) if os.path.exists(
+        os.path.join(os.path.dirname(a.out.rstrip("/")), "x3m_finalists.json")) else None
+    for gemm in ("up", "down"):
+        ref = timed(gemm, BASE[gemm], 132, 3)[3].clone()
+        cfgs = [BASE[gemm], dict(BASE[gemm], num_stages=4), dict(BASE[gemm], PF=16), dict(BASE[gemm], PF=32),
+                dict(BASE[gemm], BLOCK_SIZE_N=256), dict(BASE[gemm], BLOCK_SIZE_K=128 if gemm == "down" else 64),
+                dict(BASE[gemm], BLOCK_SIZE_N=32, BLOCK_SIZE_K=64, num_stages=3)]
+        for c in cfgs:
+            for nsm in (24, 40, 48):
+                med, lo, hi, C = timed(gemm, c, nsm, a.reps)
+                eq, rel = same(gemm, C, ref)
+                r = dict(gemm=gemm, cfg=cname(c), nsm=nsm, us=med, us_min=lo, us_max=hi, gbps=BYTES[gemm] / (med * 1e-6) / 1e9,
+                         pct=BYTES[gemm] / (med * 1e-6) / 1e9 / 4591 * 100, bitwise=eq, max_rel=rel, raw=c)
+                print(json.dumps({k: v for k, v in r.items() if k != "raw"}), flush=True)
+                with open(os.path.join(a.out, "x3m_verify.jsonl"), "a") as f: f.write(json.dumps(r) + "\n")
+    json.dump([[g_, c, 40] for g_ in ("up", "down") for c in (BASE[g_], dict(BASE[g_], PF=16))] + [[g_, BASE[g_], n] for g_ in ("up", "down") for n in (24, 48, 132)],
+              open(os.path.join(a.out, "x3m_ncu_list.json"), "w"))
+    print("x3m verify done", flush=True); sys.exit(0)
 
 t0 = time.time()
 REF = {}

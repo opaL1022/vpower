@@ -217,7 +217,7 @@ if __name__ == "__main__":
             out = (ctypes.c_ulonglong * 2)(); sms = (ctypes.c_int * 2)()
             if lib.vp_gc_streams(A, len(gp), B, len(gd), out, sms) == 0: break
         STREAMS[nsm] = ExternalStream(stream_ptr=out[1], device=dev); return STREAMS[nsm]
-    BS, CTX, HQ, HK, D, P = 128, 1536, 32, 4, 128, 256
+    BS, CTX, HQ, HK, D, P = int(os.environ.get("X3S_BS", "128")), 1536, 8 * int(os.environ.get("X3S_HK", "4")), int(os.environ.get("X3S_HK", "4")), 128, 256
     g = torch.Generator(device=dev); g.manual_seed(3)
     kc = torch.randn(BS * CTX + 8, 1, HK, D, device=dev, dtype=torch.bfloat16, generator=g); vc = torch.randn(kc.shape, device=dev, dtype=torch.bfloat16, generator=g)
     pt1 = torch.randperm(BS * CTX, device=dev, generator=g).to(torch.int32).view(BS, CTX)

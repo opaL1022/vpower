@@ -1,0 +1,14 @@
+routing: 112 distinct experts; unique weight bytes up 352.3 MB, down 176.2 MB; sorted 2959 rows, total_tokens 2959
+valid rows 1024 of 2959, unique weight bytes 352.3 MB
+{"kernel": "triton_up", "nsm": 40, "us": 137.05599308013916, "us_min": 135.6479972600937, "us_max": 137.95199990272522, "gbps_per_sm": 64.26598503321033, "pct_hbm": 55.99301680088027}
+{"kernel": "gemv_100405_occ2", "nsm": 40, "us": 886.6239786148071, "us_min": 880.9599876403809, "us_max": 891.3599848747253, "gbps_per_sm": 9.934356178547077, "pct_hbm": 8.65550527427321, "max_rel": 0.003401360474526882, "rel_p999": 0.020246334373950958, "nan": false}
+{"kernel": "gemv_110405_occ2", "nsm": 40, "error": "AcceleratorError: for `cudaErrorLaunchFailure' in https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__TYPES.html for more information.\nCUDA kernel errors might be asynchronously reported at some other API call, so the stacktrace below might be incorrect.\nFor debugging consider passing CUDA_LAUNCH_BLOCKING=1\n"}
+Traceback (most recent call last):
+  File "/work/<user>/vp/pd/x3_moegemv.py", line 47, in <module>
+    C2 = torch.zeros(TOT, N, device=dev, dtype=torch.bfloat16)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+torch.AcceleratorError: CUDA error: unspecified launch failure
+Search for `cudaErrorLaunchFailure' in https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__TYPES.html for more information.
+CUDA kernel errors might be asynchronously reported at some other API call, so the stacktrace below might be incorrect.
+For debugging consider passing CUDA_LAUNCH_BLOCKING=1
+

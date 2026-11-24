@@ -2833,3 +2833,37 @@ pd_prio_g_v3 解耦迴圈一步的 CPU 分段（中位數，ms）：
   - 最接近的點是 k=1：TTFT 1.24～1.26 倍、TBT 0.86～0.87 倍。
   - 照曲線外推，TTFT 到 1.2 倍時 TBT 約 0.9 倍，已經不算明顯優於。
 - **結論**：「拉高 prefill 份額」這條線不成立。依 coordinator 的指示停下，改做 P6（依 SLO 自動切模式）。沒有跑 (a)(b)(c) 全網格。
+
+### 2. v6 loader 84 對比微基準 97 的差距（jobs 851335、851340、851346）
+| 假設 | 測法 | 結果 | 結論 |
+|--|--|--|--|
+| page id 間接讀取是串行依賴 | producer 一次把整個 item 的 page id 讀進暫存器（flags&64），之後 tile 不再等 global load | 40 SM 不計算：125.0→125.7 µs；有計算：146.4→146.7 | **不是**【已證】 |
+| 每列只讀 256 B 的交錯存取（4 個 kv head 交錯） | HK＝1（每列 256 B 連續），bs 512，總位元組相同 | 不計算 125.3 µs（80.4 GB/s/SM），和 HK＝4 一樣 | **不是**【已證】。ncu：DRAM 讀＝KV 位元組，沒有多讀 |
+| 最後一個 wave 的尾段 | bs 120（480 個 CTA＝每 SM 3 個時剛好 4 個 wave） | 有計算：**74.8 GB/s/SM（65.1% HBM）**，bs 128 是 69.5（60.6%），每位元組快 7.6%。不計算：82.1 vs 80.4，只快 2% | 尾段解釋了有計算時約 7% 的損失【已證】，但 loader 的落差不是它造成的 |
+| op 大小與在途量 | 對照 x3pf：v6 1402 每 CTA 8 個 8 KB op 在途、每 SM 3 個 CTA | 對應的微基準組態（每 SM 3 個 CTA、8 KB、S＝8）正好是 79.9 GB/s/SM，等於 v6 不計算的 80～82 | **v6 的 loader 和同樣 op 大小、同樣在途量的微基準一致**【已證，數字吻合】。微基準的 97 要用 16～32 KB 的 op，或每 SM 4 個 CTA |
+| 換成 16 KB op（B3）為什麼沒有變快 | 850743／850829 | B3 不計算 121～126 µs，和 2-D 相同 | 推論：v6 每個 CTA 的生命週期短（768 KB，約 28 µs），每 SM 要輪 4 個 CTA，每個 CTA 開頭都有 pipeline 填充的延遲。微基準是每 SM 1 個 CTA 連續讀 5 MB。這是剩下的差距，尚未直接驗證 |
+
+### 3. decode MoE up：grouped GEMV kernel（`src/pd/x3_moegemv.cu`；jobs 851355、851403、851479、851483、851522）
+- **問題設定（與 x3_moe 相同）。** bs 128，top-8，第 3 層路由；1,024 個有效 slot，排在 2,959 個 sorted 列中；權重唯一位元組 352.3 MB；FP8 W8A8，block scale 128。參照是 Triton tuned 版（BLOCK_M 16、N 128、K 128、w4、s3、TMA）。
+- **三版設計（swap-AB：權重列當 MMA M，expert block 的 16 個 slot 當 N；用 `mma.sync.m16n8k32.e4m3`）。**
+  - moe_up：每個 2-D box 是 128 B×BN 列，producer 由兩個 lane 發 op。
+  - moe_up2：一個 3-D box 取 16 列完整的 2 KB 列（32 KB 連續）；consumer warp 切 K，每個 unit 結束時經 smem 做 reduction。
+  - moe_up3：每個 warp 獨自處理一個 unit，沒有 split-K、也沒有每 unit 的 barrier；activation 雙緩衝。
+- **數值。** 對 Triton 的 max |Δ|／max |ref| 是 3.4e-3；|Δ|／|ref| 的 99.9 百分位是 2.0e-2（FP8 block-scale 的累加順序不同），沒有 NaN。
+- **結果（40 SM）。** 括號內是每 SM GB/s／% HBM。
+
+| kernel | 有計算 | 只量 loader（不計算） |
+|--|--|--|
+| **Triton tuned** | **137 µs（64.3／56.0%）** | — |
+| moe_up NW4 S3，每 SM 2 個 CTA | 264～274 µs（32～33／28～29%） | 145 µs（60.9／53.0%） |
+| moe_up NW8 S3，每 SM 1 個 CTA | 263～275 µs（32～33） | 149 µs（59.0） |
+| moe_up2 NW4 S2，每 SM 2 個 CTA | 352 µs（25.0） | **121 µs（73.0／63.6%）** |
+| moe_up2 NW8 S5 | 452 µs（19.5） | 146 µs（60.3） |
+| moe_up3 NW4 S5，每 SM 2 個 CTA | 887 µs（9.9） | launch failure（沒追） |
+
+  - 48 SM 與整卡結論相同：Triton 120／99 µs，最佳 GEMV 220～229／111～125 µs。
+- **判讀。【已證】**
+  - (a) 這個權重配置下，loader 本身最好只到 73 GB/s/SM（63.6% HBM）。即使計算完全免費，也只比 Triton 的總時間快約 14%，達不到 ≥15% 的門檻。
+  - (b) 有計算時都慢了 2 倍以上：每個 warp 的 FP8 mma 鏈只有 1～2 個 warp 在跑、被延遲綁住；moe_up2 每個 unit 的 reduction 加 barrier 等固定成本更重。
+- **依門檻，這一項到此停止**，不做 down，也不接 serving。
+- **若要重啟。** 需要能讓 loader 接近 97 GB/s/SM 的權重讀法，例如每 SM 4 個以上 issuer 的長串流、每個 CTA 一次領多個 expert，再搭配 wgmma（M≥64，把多個 expert 的權重列併成一個 warpgroup tile）。這比較像 DeepGEMM 或 CUTLASS 的 grouped GEMM，不是 GEMV 小 kernel。

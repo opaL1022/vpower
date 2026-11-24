@@ -1,0 +1,24 @@
+"""x3_v6py.py -- ctypes wrapper for x3_v6.so (vp6_decode). cfg = NW*100 + STAGES (BLOCK_N = 16*NW)."""
+import ctypes, os, torch
+_lib = None
+def lib():
+    global _lib
+    if _lib is None:
+        _lib = ctypes.CDLL(os.environ.get("VP_V6_LIB", os.path.join(os.path.dirname(os.path.abspath(__file__)), "x3_v6.so")))
+        _lib.vp6_decode.restype = ctypes.c_int
+        _lib.vp6_decode.argtypes = [ctypes.c_ulonglong] * 8 + [ctypes.c_int] * 6 + [ctypes.c_float, ctypes.c_int, ctypes.c_ulonglong]
+    return _lib
+class V6:
+    def __init__(self, bs, hq, d, splits, cfg, dev):
+        self.splits, self.cfg = splits, cfg
+        self.out = torch.empty(bs, hq, d, device=dev, dtype=torch.bfloat16)
+        self.wo = torch.empty(bs * hq * max(1, splits) * d, device=dev, dtype=torch.float32)
+        self.wl = torch.empty(bs * hq * max(1, splits), device=dev, dtype=torch.float32)
+    def __call__(self, q, kp, vp, pt, sl, scale, out=None):
+        o = self.out if out is None else out
+        bs, hq, d = q.shape; page, hk = kp.shape[1], kp.shape[2]
+        rc = lib().vp6_decode(q.data_ptr(), kp.data_ptr(), vp.data_ptr(), pt.data_ptr(), sl.data_ptr(), o.data_ptr(),
+                              self.wo.data_ptr(), self.wl.data_ptr(), bs, hq, hk, pt.stride(0), page, self.splits,
+                              float(scale) * 1.4426950408889634, self.cfg, torch.cuda.current_stream().cuda_stream)
+        if rc != 0: raise RuntimeError(f"vp6_decode rc={rc}")
+        return o

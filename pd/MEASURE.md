@@ -2026,3 +2026,26 @@ bs=64 與 prefill 512 的拆帳同樣是 MoE 與 attention 各 +25%～+40%（全
   - 而且 WS 本身就是負的。
   - 要做的話，建議直接用 DeepGEMM／CUTLASS 的 persistent grouped GEMM。不過 X3（續三）量到現成的 DeepGEMM masked 在 decode bs=128 時比 tuned Triton 慢。
 - **SU。** 1.6 分 × billing 4 ≈ 0.5 SU。
+
+## X3（續七）：CUDA swap-AB decode attention v6
+
+### 里程碑 1：能編、數值對（job 850306 hgpn005；850303 是測試腳本呼叫 FA3 的參數錯，作廢）
+- **檔案。** `src/pd/x3_v6.cu`（kernel）、`x3_v6py.py`（ctypes）、`x3_v6_test.py`（正確性）。在計算節點用 nvcc 編（`jobs/x3swap.job.sh` 的 `BUILD_V6=1`）。
+- **與計畫的差異。** 計畫寫的是改 FA3 的 CuTe 骨架。實作時改成獨立的 CUDA kernel，原因如下：
+  - swap-AB 要重寫 mainloop 的兩個 GEMM、softmax（沿 M 歸約）與 epilogue，FA3 的模板能留的只有 TMA／pipeline 類別。
+  - wgmma 的 M 至少 64、B 只能從 smem 讀；`mma.sync.m16n8k16` 的 N 本來就是 8，K／Q／V／P 都可以直接用 ldmatrix 與暫存器。
+  - producer／consumer 的 mbarrier pipeline 沿用 X3 microbench（x3bw）已驗證的寫法。
+- **kernel 結構。**
+  - 一個 CTA 對應（request, kv head, split）。warp 0 是 producer：每個 tile 查一次 page，再用每列 256 B 的 `cp.async.bulk` 把 K／V 列送進 STAGES 層的 smem 環（列距 272 B，ldmatrix 不衝突）。
+  - NW 個 consumer warp 各負責 tile 裡的 16 個 key：
+    - S^T＝K·Q^T：8 個 m16n8k16，Q^T 放在暫存器；
+    - 每個 head 欄的 online softmax 用 warp shuffle；
+    - O^T＋＝V^T·P^T：V 用 ldmatrix.trans，P^T 由 S^T 的累加器經 `movmatrix.trans` 得到。
+  - 結束時 NW 份部分結果經 smem 合併。split＞1 時寫出 lse，再由 combine kernel 合併。
+  - **沒有任何補列**：8 個 q head 就是 MMA 的 N＝8。
+- **ptxas。** 78 個暫存器，0 spill。
+- **正確性（對 FA3）。** 可變長度 1～4096、page 256、page 打散、bs 1／7／64／128，8 組 cfg × split {1,2,4}：
+  - 全部 max rel ≤1.2e-3，沒有 NaN；
+  - CUDA graph replay（改過長度後）≤1.1e-3；
+  - **PASS**。
+- **健康檢查。** GEMM +1.0%～3.3%，load clock 1,425 MHz（只記錄）。

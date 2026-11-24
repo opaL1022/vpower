@@ -5,7 +5,7 @@
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=32G
-#SBATCH --exclude=25a-hgpn010
+#SBATCH --exclude=25a-hgpn010,25a-hgpn004,25a-hgpn[101-177]
 #SBATCH --time=00:29:00
 #SBATCH --no-requeue
 # X3 (cont. 4): split-KV GQA decode without 8x row padding (x3_swap.py, Triton). env SWAP_TO, SWAP_NCU ("cfg|nsm,...")
@@ -22,17 +22,24 @@ G=${CUDA_VISIBLE_DEVICES:-0}
 RS=$(nvidia-smi -i $G --query-gpu=clocks_event_reasons.active --format=csv,noheader | head -1)
 nvidia-smi -i $G --query-gpu=name,temperature.gpu,power.draw,clocks.sm,clocks_event_reasons.active --format=csv,noheader
 if [ $(( RS & 0x88 )) -ne 0 ]; then echo "HEALTH FAIL: clocks_event_reasons $RS has 0x8/0x80 -> exit 3"; exit 3; fi
-H=$(timeout 120 $PY $VP_DIR/pd/health.py 2>/dev/null | head -1)
-GM=$(echo "$H" | cut -d, -f5)
+H=$(timeout 200 $PY $VP_DIR/pd/health2.py 2>/dev/null | head -1)
+GM=$(echo "$H" | cut -d, -f5); CK=$(echo "$H" | cut -d, -f6)
 REF=$(awk -F, -v n="$NODE" '$2==n && $9==1 {print $7}' $VP_DIR/x3/node_health.csv | sort -n | head -1)
 [ -z "$REF" ] && REF=1.394
-echo "== health: $H  ref_ms $REF"
+echo "== health2: $H  ref_ms $REF  (60 s load clock ${CK} MHz, record only)"
 OK=$(awk -v g="$GM" -v r="$REF" 'BEGIN{ if (g=="" || g > r*1.05) print 0; else print 1 }')
 echo "$(date +%F),$NODE,$G,$RS,,,${GM},$REF,$OK,$SLURM_JOB_ID" >> $OUT/node_health_row.csv
 if [ "$OK" != 1 ]; then echo "HEALTH FAIL: GEMM $GM ms vs ref $REF (>5%) -> exit 3"; exit 3; fi
 nvidia-smi -i $G --query-gpu=timestamp,clocks.sm,power.draw,temperature.gpu,clocks_event_reasons.active --format=csv -lms 1000 > $OUT/gpu.csv 2>&1 &
 SMI=$!
 export VP_GC_LIB=$VP_DIR/vp_gc.so TRITON_CACHE_DIR=$VP_DIR/triton-cache-x3s
+if [ "${BUILD_V6:-0}" = 1 ]; then
+  echo "== build x3_v6.so $(date +%T)"
+  ( cd $VP_DIR/pd && nvcc -O3 -arch=sm_90a -std=c++17 -shared -Xcompiler -fPIC -Xptxas -v x3_v6.cu -o $OUT/x3_v6.so > $OUT/v6_build.log 2>&1 ); echo "   rc=$?"
+  grep -E "error|spill|registers" $OUT/v6_build.log | grep -E "error|bytes spill|Used" | sort | uniq -c | head -12 | sed 's/^/   /'
+  export VP_V6_LIB=$OUT/x3_v6.so PYTHONPATH=$VP_DIR/pd
+  [ -f $OUT/x3_v6.so ] && { timeout 300 $PY $VP_DIR/pd/x3_v6_test.py > $OUT/v6_test.log 2>&1; echo "   test rc=$?"; tail -14 $OUT/v6_test.log | sed 's/^/   /'; }
+fi
 if [ "${DO_SWEEP:-1}" = 1 ]; then
   echo "== swap sweep $(date +%T)"; timeout ${SWAP_TO:-1500} $PY $VP_DIR/pd/x3_swap.py --out $OUT > $OUT/x3s.log 2>&1
   echo "   rc=$?"; grep -E "fa3_p|swap_best|Traceback|done" $OUT/x3s.log | cut -c1-250 | sed 's/^/   /'

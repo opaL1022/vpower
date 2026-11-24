@@ -249,6 +249,10 @@ if __name__ == "__main__":
                 e0.record(s); o = fn(); e1.record(s); torch.cuda.synchronize(); ts.append(e0.elapsed_time(e1) * 1e3)
         return statistics.median(ts), min(ts), max(ts), o
     def mk(c):
+        if isinstance(c, str) and c.startswith("c"):
+            from x3_v6py import V6
+            cfg_, sp_ = (int(x) for x in c[1:].split("_"))
+            return lambda k=V6(BS, HQ, D, sp_, cfg_, dev): k(q3, kp, vp, pt, sl, D ** -0.5)
         if isinstance(c, str) and c.startswith("m"):
             ns, bn, sp_, w, st, tma = (int(x) for x in c[1:].split("_"))
             return lambda k=MultiStream(BS, HQ, HK, D, CTX, P, ns, bn, sp_, w, st, tma, dev): k(q3, kp, vp, pt)
@@ -258,7 +262,7 @@ if __name__ == "__main__":
     if a.ncu:
         for item in a.ncu.split(","):
             cs, nsm = item.split("|"); nsm = int(nsm)
-            fn = fa3(0 if nsm >= NSM else NSM - nsm, 256) if cs == "fa3" else (mk(cs) if cs.startswith("m") else mk(tuple(int(x) for x in cs.split("_"))))
+            fn = fa3(0 if nsm >= NSM else NSM - nsm, 256) if cs == "fa3" else (mk(cs) if cs[0] in "mc" else mk(tuple(int(x) for x in cs.split("_"))))
             s = gc_stream(nsm)
             with torch.cuda.stream(s):
                 fn(); torch.cuda.synchronize()
@@ -283,7 +287,11 @@ if __name__ == "__main__":
         md = get_scheduler_metadata(BS, 1, CTX, HQ, HK, D, sl, qkv_dtype=torch.bfloat16, page_size=P, causal=True, num_splits=1, sm_margin=m)
         rec("fa3_p256_meta", lambda: flash_attn_with_kvcache(q=q, k_cache=kp, v_cache=vp, page_table=pt, cache_seqlens=sl, max_seqlen_q=1,
                 softmax_scale=D ** -0.5, causal=True, num_splits=1, sm_margin=m, scheduler_metadata=md).view(BS, HQ, D), nsm, a.reps)
-    if os.environ.get("X3S_V5"):
+    if os.environ.get("X3S_V6"):
+        # v6: CUDA swap-AB mma.m16n8k16 kernel (x3_v6.so); v3 best configs in the same job as the reference
+        space = [f"c{cfg}_{sp_}" for cfg in (204, 206, 208, 402, 403, 404, 406, 802) for sp_ in (1, 2, 3, 4)]
+        space += [(128, 1, 4, 2, 0, 1), (64, 1, 4, 2, 0, 1)]
+    elif os.environ.get("X3S_V5"):
         # v5: multi-stream CTAs (NS kv heads per CTA, block-diagonal Q), TMA when NS*D <= 256
         space = [f"m{ns}_{bn}_{sp_}_{w}_{st}_{tma}" for ns in (2, 4) for bn in (32, 64, 128) for sp_ in (1, 2) for w in (4, 8)
                  for st in (2, 3, 4) for tma in (0, 1) if not (tma and ns * D > 256) and (CTX // sp_) % bn == 0]

@@ -287,6 +287,8 @@
   - MoE／GEMM 的 kernel 設定依 batch 的 token 數而定，batch 不同，數值就不同。
   - 判定為「非錯誤」並進入全套；這是我的判斷，依據是 solo 逐 token 相同，以及 warm 的差異可以由批次組成解釋。
 
+> [!warning] 2026-11-24 10:00：pd_prio_g、pd_spread_g 的 prefill graph 與 decode graph 共用 SGLang 的 `GraphSharedOutput` logits buffer。並行時 decode 第 0～k 列可能拿到 prefill 的 logit，輸出 token 可能有錯（見 MEASURE「共用狀態損壞的區分」）。下面兩輪這兩臂的延遲與 goodput 數字仍有效，因為 kernel 工作量相同；輸出正確性要等修正版（pyhook8 已改成 prefill 用 eager logits）重新 smoke。
+
 ## 同卡 PD 之間的比較（job 849099 (a)、849100 (b)、849101＋849147 (c)；每 job 四臂同節點，一卡一臂；tuned MoE；max-running 128）
 
 **臂。**
@@ -296,6 +298,7 @@
   - 分區用 MuxWise `slo_config/sharegpt.yml` 的六組 (prefill SM, decode SM)：112/20、104/28、96/36、80/52、64/68、56/76。實測 SM 數與表相同（`VP_PDMUX_SMIDS`）。
   - **門檻換算**：MuxWise 的 decode_bs 門檻是 1、5、10、15、20、25，它的自動切分在 `decode_bs_divisor`＝36 時飽和。我把 36 對應到我們的 `--max-running-requests` 128，第 2～6 個門檻乘以 128/36，得到 1、18、36、53、71、89。
   - 第一個門檻必須留 1：上游 `adjust_stream_groups` 在 decode_bs 小於第一個門檻時不會設定 stream_idx。
+  - **max-running 256 版（coordinator 決定，下一個 serving round 起用）**：依同一規則乘以 256/36，門檻是 1、36、71、107、142、178。round H 仍用 128 的那一版（1、18、36、53、71、89）。
 - **pd_spread_g**：解耦迴圈＋green ctx 固定 68｜64 spread layout＋prefill graph（P1＋P2＋P4 的固定切分版）。
   - 沒有用 MuxWise 的查表換組：prefill graph 只錄在 68 SM 那組，換到別組就會碰到 graph 陷阱。
 - **pd_prio_g**：解耦迴圈＋整卡＋decode 高優先權＋prefill graph（P1＋P2＋P3）。

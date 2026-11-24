@@ -1475,3 +1475,52 @@ bs=64 與 prefill 512 的拆帳同樣是 MoE 與 attention 各 +25%～+40%（全
 
 ### SU
 849454 0:30、849458 4:16、849471 2:48、849484 0:06、849485 3:37、849504 1:23、849510 0:45，billing 都是 4。合計 4 × 805 s ÷ 3600 × 5 ≈ **4.5 SU**，其中作廢的 job 約 1.3 SU。
+
+### 共用狀態損壞的區分（coordinator 決定 1；job 849505 hgpn013、849521；整卡臂，每組 300 步）
+
+| 組態 | decode 不一致步數／300（四組 bs×prefill） | 特徵 |
+|--|--|--|
+| top-2 結果每步新配置（849159，上一節） | 81、79、25、26 | 整個 batch 都錯，連續好幾步 |
+| `PYTORCH_NO_CUDA_MEMORY_CACHING=1`（849505 g0） | — | **跑不起來**：CUDA graph capture 需要 caching allocator（`operation failed due to a previous error during capture`） |
+| top-2 寫進迴圈前預先配置的固定 buffer（849505 g1） | 6、4、6、5 | **幾乎都是第 0 列**：logit 全為 0，或固定是 33.5／28.0（就是 prefill 那條序列的 logit） |
+| ＋prefill 不用共用 logits buffer（`ISO=logits`），固定 buffer（849521 g0） | 1、2、0、0 | 不同的列；ref token 都是第二名，差 0～0.25 |
+| ＋`ISO=logits`，每步新配置（849521 g1） | 2、2、0、0 | 同上，另有一例差 0.625、ref 不在前二 |
+
+單跑對單跑在每一組都是 0 不一致。prefill 在每一組也都是 0 不一致。
+
+**找到的共用狀態。【已證：讀碼＋上表】**
+- SGLang 0.5.19 的 `GraphSharedOutput` 是「每個 cuda-graph runner 共用的 (max_rows, vocab) logits buffer」（`model_executor/graph_shared_output.py:17`）。
+  - decode graph runner 用它當 `next_token_logits_buffer`（`decode_cuda_graph_runner.py:416`）。
+  - prefill graph runner 的 `_next_token_logits_buffer` 也從同一個 buffer 取（`prefill_cuda_graph_runner.py:611-620`）。
+- 兩者並行時，prefill 把自己那幾列 logit 寫進第 0 列起的位置，decode 從同一塊 sample，第 0 列就被蓋掉。固定 buffer 那組看到的「第 0 列是 prefill 的 logit」就是這件事。
+- **修法**：prefill graph runner 改用 eager logits（`_next_token_logits_buffer` 回傳 None，這是 SGLang 原本就有的退路）。pdm.py 是 `VP_ASYNC_ISO=...,logits`，pyhook8 在 `VP_PDMUX_PGRAPH=1` 時一律套用。
+- 修完之後，第 0 列的錯誤消失，剩下每 300 步 0～2 步。
+
+**剩下的不一致。**
+- 【已證】在不同的列、不會延續，ref token 幾乎都是第二名，差 0～0.25。bf16 在 logit≈28 附近的解析度是 0.125，所以這是 0～2 個 ulp 的近平手。
+  - coordinator 判準是差 <1e-2，比 bf16 能表示的最小差還小，用在這裡不太合適。這些個案依實質判為數值不決定性：並行時某個 kernel 的結果不是逐位元固定。
+- 【推論】每步新配置那組多一例差 0.625、ref 不在前二，同一列在別的步 logit 差到 3.5。這仍像 caching allocator 跨 stream 重用造成的損壞，只出現在 pdm.py「每步在 decode stream 上配置 graph 外 tensor」的寫法。no-caching 對照因 graph capture 跑不起來，無法直接證明。
+
+**serving（pyhook8）會不會中招。**
+- **共用 logits buffer：會。【推論，強；機制已證】**
+  - pd_prio_g 與 pd_spread_g 的 prefill graph，與 decode graph 走同一個 `GraphSharedOutput`。serving 的 decode 是「replay → sample → synchronize」，prefill 同時在另一個 thread、另一條 stream 上 replay。
+  - prefill 寫入的時間點只要落在 decode replay 與 sample 之間，第 0～k 列 decode 請求的 token 就會錯。
+  - 所以 round G／H 的 pd_prio_g、pd_spread_g 輸出可能有錯 token。延遲數字不受影響，因為 kernel 工作量相同。
+  - pd_prio、muxwise_pub 沒有 prefill graph，不受影響。mixed、chunk 不並行，也不受影響。
+  - 修正已放進 `src/pyhook8/sitecustomize.py`，還沒跑 serving 驗證。
+- **caching allocator 跨 stream 重用：機會低。【推論】**
+  - serving 的解耦迴圈每個 decode 步之後都 `decode_stream.synchronize()`；prefill 結果只在 completion event 完成後才合併，合併後兩條 stream 都 synchronize。
+  - prefill 在 prefill stream 上配置、交給 decode 用的 tensor（新 token id、合併後的 batch 欄位），等到被釋放時，decode stream 上已沒有排隊的工作。
+  - 這是讀碼結論。逐一檢查每個 tensor 有沒有 `record_stream` 沒有做。
+
+### 同一個 decode-only config 套在 mixed4096（coordinator 決定 2；job 849505 g2／g3，hgpn013）
+
+| 對照（warm＝64 個同時送出） | solo 相同 | warm 相同 |
+|--|--|--|
+| mixed4096_p256 預設 tuned vs 套 `moecfg_gc6b_dec` | 64/64 | **55/64** |
+| 參考：mixed4096 page 1 vs page 256（849147） | 64/64 | 64/64 |
+
+- 不分 PD、單純換 config，batch 跑起來的輸出就有 14% 不同，與 pd_spread_g 的 89%～92% 同一量級。所以主要是 config 的數值差異，K 方向的累加順序（BLOCK_K 64 對 128）不同。**依決定留用。**【已證】
+- pd_spread_g 同時也受共用 logits buffer 影響，round H 那約 10% 裡兩個原因都有，分不開。
+
+**SU。** 849505：billing 28 × 3.4 分 × 5 ≈ 7.9。849521：billing 8 × 2.4 分 × 5 ≈ 1.6。合計約 9.5 SU。

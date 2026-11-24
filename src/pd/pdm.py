@@ -1196,6 +1196,7 @@ def dgsms(mr, reps, ns):
 _ASYNC_MARGIN = [0]
 _ASYNC = {}
 TOP2 = []
+TOP2_BUF = []
 
 
 def _gc_streams(K):
@@ -1263,6 +1264,10 @@ def async_preload():
             finally:
                 _ASYNC["owner"][0] = prev
         cls.capture = capture
+    if "logits" in iso:
+        # GraphSharedOutput: one (max_rows, vocab) logits buffer shared by every cuda-graph runner; the prefill graph
+        # writes its rows 0..n-1 into the buffer the decode graph samples from. Prefill falls back to eager logits.
+        pcr.PrefillCudaGraphRunner._next_token_logits_buffer = lambda self, rows: None
     owned(dcr.DecodeCudaGraphRunner, "decode")
     owned(pcr.PrefillCudaGraphRunner, "prefill")
     # graph memory pools: record which pool each backend gets; optionally a private one for the breakable graph
@@ -1352,8 +1357,17 @@ def asyncbench(mr, T, corpus, dec_all, pctx, off, bss, pcfg, nsteps):
             if rec is not None:
                 lg = o.logits_output.next_token_logits
                 if os.environ.get("VP_ASYNC_TOP2") == "1":
-                    tv, ti = lg.float().topk(2, dim=-1)
-                    rec.append(ti[:, 0].clone()); TOP2.append((tv.clone(), ti.clone()))
+                    if TOP2_BUF:
+                        # outputs into buffers preallocated before the loop (no caching-allocator traffic per step)
+                        k_ = len(TOP2)
+                        if k_ >= len(TOP2_BUF) or TOP2_BUF[k_][0].shape[0] != lg.shape[0]:
+                            raise RuntimeError("TOP2 fixed buffers exhausted / wrong bs")
+                        tv, ti, a0 = TOP2_BUF[k_]
+                        torch.topk(lg.float(), 2, dim=-1, out=(tv, ti)); a0.copy_(ti[:, 0])
+                        rec.append(a0); TOP2.append((tv, ti))
+                    else:
+                        tv, ti = lg.float().topk(2, dim=-1)
+                        rec.append(ti[:, 0].clone()); TOP2.append((tv.clone(), ti.clone()))
                 else:
                     rec.append(lg.argmax(-1))
 
@@ -1490,6 +1504,7 @@ def asyncbench(mr, T, corpus, dec_all, pctx, off, bss, pcfg, nsteps):
         return len(bad), sum(int((xs[i] != ref).sum()) for i in bad), bad[:10]
     for bs in bss:
         for k in P:
+            TOP2_BUF.clear()
             rd, rp = [], []
             dstep(D[bs], sD, rd); torch.cuda.synchronize()
             pstep(P[k], sP, margin, rp); torch.cuda.synchronize()
@@ -1505,6 +1520,11 @@ def asyncbench(mr, T, corpus, dec_all, pctx, off, bss, pcfg, nsteps):
                                       prefills=len(ap), prefill_mismatch=bp))
             cd, cp = [], []
             TOP2.clear()
+            if os.environ.get("VP_ASYNC_TOP2_FIXED") == "1":
+                with torch.cuda.stream(sD):
+                    TOP2_BUF[:] = [(torch.empty(bs, 2, device="cuda"), torch.empty(bs, 2, device="cuda", dtype=torch.int64),
+                                    torch.empty(bs, device="cuda", dtype=torch.int64)) for _ in range(VS + 8)]
+                torch.cuda.synchronize()
             r = loop(D[bs], P[k], VS, sD, sP, margin, drec=cd, prec=cp)
             bad_d, ntok_d, wd = cnt(cd, ref_d)
             diag = []

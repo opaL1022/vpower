@@ -496,6 +496,10 @@ if os.environ.get("VP_PDMUX_PGRAPH"):
                 finally:
                     _PG_OWNER[0] = prev
             setattr(cls, meth, w)
+        # GraphSharedOutput is one logits buffer shared by every cuda-graph runner: the prefill graph would write its
+        # rows into the buffer the concurrently running decode graph samples from. Prefill uses eager logits instead.
+        cls._next_token_logits_buffer = lambda self, rows: None
+        print("[vp_pgraph] prefill graph: private (eager) logits, not the shared decode logits buffer", file=sys.stderr, flush=True)
         og = mod.get_or_create_global_graph_capture_stream
 
         def cap_stream():

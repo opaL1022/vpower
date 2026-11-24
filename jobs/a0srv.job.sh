@@ -52,7 +52,8 @@ echo "   cpus: server $SRV | client $CLI ; triton $($PY -c 'import triton; print
 printf 'sm_group_num: 3\nmanual_divisions:\n  - [68, 64, 0]\n' > $OUT/pdmux.yaml
 # MuxWise slo_config sharegpt.yml splits (prefill SM, decode SM, decode_bs threshold), thresholds rescaled from
 # MuxWise's saturation point decode_bs_divisor=36 to our --max-running-requests 128 (x128/36; the first stays 1)
-printf 'sm_group_num: 8\nmanual_divisions:\n  - [112, 20, 1]\n  - [104, 28, 18]\n  - [96, 36, 36]\n  - [80, 52, 53]\n  - [64, 68, 71]\n  - [56, 76, 89]\nsplit_forward_token_budget: 65536\ndecode_bs_divisor: 36\n' > $OUT/muxwise.yaml
+if [ "${MAXRUN:-128}" = 256 ]; then MWT="36 71 107 142 178"; else MWT="18 36 53 71 89"; fi; set -- $MWT
+printf "sm_group_num: 8\nmanual_divisions:\n  - [112, 20, 1]\n  - [104, 28, $1]\n  - [96, 36, $2]\n  - [80, 52, $3]\n  - [64, 68, $4]\n  - [56, 76, $5]\nsplit_forward_token_budget: 65536\ndecode_bs_divisor: 36\n" > $OUT/muxwise.yaml
 BASE="--model-path $M --host 127.0.0.1 --port $PORT --mem-fraction-static 0.80 --context-length ${CTXLEN:-4096} --max-running-requests ${MAXRUN:-128} --disable-radix-cache"
 bench() {  # bench <name> <seed> <nprompts> <rate|inf> [max-concurrency]
   local mc=""; [ -n "$5" ] && mc="--max-concurrency $5"

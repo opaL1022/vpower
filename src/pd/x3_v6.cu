@@ -256,9 +256,10 @@ __global__ void vp6_combine(const float* __restrict__ WO, const float* __restric
 #include <tuple>
 // tensor maps over the [rows, hk*128] bf16 view of a KV pool, box [BN, 64], SWIZZLE_128B (cached per pool and BN)
 #include <cstdlib>
-// VP_V6_L2PROMO = 0 none / 1 64B / 2 128B / 3 256B (default 3)
+// VP_V6_L2PROMO = 0 none / 1 64B / 2 128B / 3 256B (default 0: 256B promotion re-requests the other half of a
+// 256-B head row that the second 128-B box fetches anyway, +25% L2 read sectors, ncu job 850676)
 static CUtensorMapL2promotion l2promo() {
-  const char* e = getenv("VP_V6_L2PROMO"); int v = e ? atoi(e) : 3;
+  const char* e = getenv("VP_V6_L2PROMO"); int v = e ? atoi(e) : 0;
   return v == 0 ? CU_TENSOR_MAP_L2_PROMOTION_NONE : v == 1 ? CU_TENSOR_MAP_L2_PROMOTION_L2_64B :
          v == 2 ? CU_TENSOR_MAP_L2_PROMOTION_L2_128B : CU_TENSOR_MAP_L2_PROMOTION_L2_256B;
 }

@@ -1824,11 +1824,34 @@ bs=64 與 prefill 512 的拆帳同樣是 MoE 與 attention 各 +25%～+40%（全
 
 **結論。**
 - **【已證】** 兩邊讀的 KV 量相同（403.7～403.8 MB），所以快不是因為少讀。
+> [!superseded] 850045 更正：帶預先算好 `scheduler_metadata` 的 FA3（不跑 prepare kernel），整卡 116.7 µs，只比 117.0 快 0.3 µs。所以 prepare kernel 在 event 時間裡幾乎都被重疊掉了（推論是 PDL），**不是**差距的來源。下面兩點保留原紀錄。
 - **【已證】** event 時間差 10.7 µs（117.2→106.5）裡：
   - 約 5.8 µs 是 FA3 在沒有 `scheduler_metadata` 時另外跑的 `prepare_varlen_num_blocks` kernel；
   - 約 5.9 µs 是主 kernel 本身（DRAM 81.9%→87.3%）。
+- **【更正後】**
+  - 【已證】ncu 的主 kernel 差 5.9 µs，FA3 是 102.8，x3_swap 是 96.9。
+  - 【推論，未驗證】event 差距其餘約 4.6 µs，可能來自 FA3 呼叫本身的額外開銷（PDL 等待、launch）。
 - **【推論】** 主 kernel 的差距來自 FA3 的 persistent 排程：每 CTA 3.88 個 tile，最後一輪不滿，加上每個 tile 的起動成本。x3_swap 是一次駐留完的單一 wave。
 - **注意。**
-  - serving 時 SGLang 的 FA3 backend 每個 batch 會預先算一次 `scheduler_metadata`，各層共用，所以那 5.8 µs 在 serving 裡大多不存在。serving 中整卡的實際收益估計只有約 5%（主 kernel 那一半）。
-  - 帶 `scheduler_metadata` 時 FA3 的時間還沒有直接量（40 SM 的舊掃描裡，帶與不帶只差 <1%）。
+  - 帶 `scheduler_metadata` 的 FA3 量過了（850045）：40／48／132 SM 分別是 206.0／177.7／116.7 µs，與不帶幾乎相同。所以 serving 裡整卡的收益應該與這裡量到的相近（約 9%），不會因為預先算 metadata 而消失。
   - colocate 臂也應該換成這個 kernel（見前面「colocate 公平性」）。
+
+### v3：K／V 改用 TMA（Triton tensor descriptor；job 850045 hgpn013）
+
+- **改法。** page 256 時，一個 kv head 在一頁裡的 BLOCK_N 列，正好是 `[pages×256, kv_heads×128]` 這個 view 的一個 2-D box。所以 K／V 改成 `TensorDescriptor.load`，讓 TMA＋mbarrier 載入，其餘不變。
+- **掃描。** BLOCK_N {64,128} × split {1,2} × warps {4,8} × stages {2～5} × TMA {0,1}。stages ≥4（BLOCK_N 128）會超過 smem，共 24 組跳過。健康檢查 GEMM +1.2%。
+
+| kernel | 40 SM µs（有效 %） | 48 SM µs | 整卡 µs（有效 %） | 數值 |
+|--|--:|--:|--:|--|
+| FA3 page 1 | 217.1（40.4%） | 188.9 | 119.3（73.5%） | 參考 |
+| FA3 page 256 | 206.1（42.6%） | 177.6 | 117.0（75.0%） | 逐位元 |
+| FA3 page 256＋scheduler_metadata | 206.0（42.6%） | 177.7 | 116.7（75.1%） | 逐位元 |
+| x3_swap v2（pointer load） | 173.8（50.5%） | 149.5 | 107.3（81.7%） | 3.7e-3 |
+| **x3_swap v3（TMA；N128 S1 w4 st2，整卡 N64）** | **159.5（55.0%）** | **137.5（63.8%）** | **106.2（82.6%）** | 3.7e-3 |
+
+- **40 SM。** 比 FA3 page 1 快 27%、比 page 256 快 23%。TMA 比 pointer load 快 8%。
+- **整卡。** 比 FA3 快 9%～11%，所以整卡沒有變慢。整卡時 TMA 與 pointer load 只差 1%，因為已經是頻寬綁。
+- **距目標。** 40 SM 還差很多（55% 對 85%）。
+- **下一步。**
+  1. Triton `tl.range(..., warp_specialize=True)`，讓 producer warp 獨立地提前發 TMA。
+  2. 如果不夠，CuTe 版的 wgmma N=8＋warp-specialized TMA pipeline。

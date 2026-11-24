@@ -1958,3 +1958,24 @@ bs=64 與 prefill 512 的拆帳同樣是 MoE 與 attention 各 +25%～+40%（全
   - 另外再加一個真實文字 prompt 的 workload，random-ids 太容易平手。
 - **bs=1 變慢。【已證】** solo 的 TPOT +31%：bs=1 時 grid 只有 4 個 CTA（1 × 4 個 kv head）。FA3 會切 split-KV 來填滿 SM。v3 要對小 bs 加 split-KV（combine 也要計時），或小 bs 時退回 FA3。
 - **SU。** 850100 與 850104 被健康檢查擋下，各約 1～2 分鐘；850114 跑 13.6 分。billing 4（4 CPU、200G），合計約 5 SU。
+
+### teacher-forced logit 比對（job 850175 hgpn008）
+
+- **方法。** `src/pd/x3_tf.py`：不起 server，用 one_batch 的 load_model／extend／decode。
+  - bs=64：32 條真實文字（`x3/x3_textset.json`，由 `src/pd/x3_textset.py` 從 venv 內的英文文本切出）＋32 條 random ids，各 1,024 token。page 256，decode 走 CUDA graph。
+  - FA3 先用 greedy 生成 32 步，存下 token 串。FA3 重跑、v3、FlashInfer decode 三個都餵同一串 token，記錄每一步的完整 logits。prefill 一律是 FA3。
+  - 比較用 `src/pd/x3_tf_cmp.py`。
+- **健康檢查。** GEMM +0%，load clock 1,485 MHz（只記錄）。
+
+| 對 FA3 | prefill logits | 每步每列 max\|Δlogit\| 中位數 | p90 | p99 | 最大 | argmax 一致 | 最差的列 |
+|--|--|--:|--:|--:|--:|--:|--|
+| FA3 重跑 | 逐位元 | 0 | 0 | 0 | 0 | 100% | — |
+| **v3** | 逐位元 | **0.375** | 0.94 | 1.53 | 8.05 | **99.95%** | 10, 62, 29, 44, 33 |
+| FlashInfer decode | 逐位元 | **0.375** | 0.94 | 1.79 | 8.52 | **99.95%** | 10, 18, 29, 36, 35 |
+
+- FA3 的 top-1 margin：中位數 4.75、p10 1.63、p1 0.25，<0.1 的佔 0.2%。
+- v3 與 FlashInfer 的差異是**同一量級**，逐步看都在 0.30～0.44 之間，沒有特定步驟偏大。最差的列一樣是第 10 列（兩者都約 8）。文字列與 random 列的中位數相同。
+- 兩者的 argmax 不一致都是 0.05%（2048 個位置裡 1 個），而且都是在 margin 小於差值的地方翻轉（`flips_with_margin_gt_diff`＝0）。
+- **判定（依 coordinator 的判準）。【已證】** v3 的差和另一個正規 backend（FlashInfer）同一量級，**是平手翻轉，不是 bug，v3 可以用**。
+- 先前 smoke 的 87% greedy 一致率，是 random-ids 長輸出上的翻轉累積：只要翻一次，後面整串都不同。
+- **小 bs 處理。** hook 加了 `VP_DEC_ATTN_MIN_BS`（預設 32）：bs<32 的 decode 退回 FA3（log：`fallback to FA3: bs<32`）。

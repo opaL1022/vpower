@@ -568,6 +568,8 @@ if os.environ.get("VP_DEC_ATTN", "") == "v3":
     _da_count = {"v3": 0, "fa3": 0}
     _da_reasons = {}
     _da_log = os.environ.get("VP_DEC_ATTN_LOG", "") == "1"
+    # small decode batches stay on FA3 (v3 has no split-KV: bs=1 gives only kv_heads CTAs; MEASURE X3 cont. 5)
+    _da_min_bs = int(os.environ.get("VP_DEC_ATTN_MIN_BS", "32"))
 
     def _da_patch(mod):
         import vp_dec_attn as _vda
@@ -585,6 +587,7 @@ if os.environ.get("VP_DEC_ATTN", "") == "v3":
                 elif kw.get("ver", 3) != 3: reason = "ver"
                 elif any(kw.get(x) is not None for x in ("sinks", "k_descale", "v_descale", "q_descale", "score_mod", "qv", "k", "v")): reason = "extra"
                 elif not kw.get("causal", True): reason = "noncausal"
+                elif kw["q"].shape[0] < _da_min_bs: reason = f"bs<{_da_min_bs}"
                 else:
                     reason = _vda.supported(kw["q"], kw["k_cache"], kw["v_cache"], kw.get("page_table"), kw.get("cache_seqlens"))
                 if reason is None:
@@ -609,7 +612,7 @@ if os.environ.get("VP_DEC_ATTN", "") == "v3":
 
         mod.flash_attn_with_kvcache = fa_dispatch
         cls.forward_decode = forward_decode
-        print(f"[vp_dec_attn] installed (BLOCK_N {_vda.BLOCK_N}, warps {_vda.NUM_WARPS}, stages {_vda.NUM_STAGES})", file=sys.stderr, flush=True)
+        print(f"[vp_dec_attn] installed (BLOCK_N {_vda.BLOCK_N}, warps {_vda.NUM_WARPS}, stages {_vda.NUM_STAGES}, min bs {_da_min_bs})", file=sys.stderr, flush=True)
 
     class _DaLoader(importlib.abc.Loader):
         def __init__(self, inner):

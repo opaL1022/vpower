@@ -69,6 +69,12 @@ printf 'sm_group_num: 3\nmanual_divisions:\n  - [68, 64, 0]\n' > $OUT/pdmux.yaml
 if [ "${MAXRUN:-128}" = 256 ]; then MWT="36 71 107 142 178"; else MWT="18 36 53 71 89"; fi; set -- $MWT
 printf "sm_group_num: 8\nmanual_divisions:\n  - [112, 20, 1]\n  - [104, 28, $1]\n  - [96, 36, $2]\n  - [80, 52, $3]\n  - [64, 68, $4]\n  - [56, 76, $5]\nsplit_forward_token_budget: 65536\ndecode_bs_divisor: 36\n" > $OUT/muxwise.yaml
 BASE="--model-path $M --host 127.0.0.1 --port $PORT --mem-fraction-static 0.80 --context-length ${CTXLEN:-4096} --max-running-requests ${MAXRUN:-128} --disable-radix-cache"
+bench_txt() {  # bench_txt <name> <seed> <nprompts> <rate>: real-text prompts (x3_textset.json, ShareGPT format), output 256
+  timeout ${BTO:-900} taskset -c $CLI $PY -m sglang.bench_serving --backend sglang --host 127.0.0.1 --port $PORT --dataset-name sharegpt \
+    --dataset-path $VP_DIR/x3/x3_textset.json --sharegpt-output-len $OL --num-prompts $3 --request-rate $4 --seed $2 \
+    --tokenizer $M --disable-tqdm --output-file $OUT/$1.json --output-details > $OUT/$1.bench.log 2>&1
+  echo "   $1 rc=$? $(date +%T) $(grep -E "Output token throughput|Median TTFT|Median TPOT|P99 ITL" $OUT/$1.bench.log | awk -F: '{gsub(/ /,"",$2); printf "%s=%s ", $1, $2}')"
+}
 bench() {  # bench <name> <seed> <nprompts> <rate|inf> [max-concurrency]
   local mc=""; [ -n "$5" ] && mc="--max-concurrency $5"
   timeout ${BTO:-900} taskset -c $CLI $PY -m sglang.bench_serving --backend sglang --host 127.0.0.1 --port $PORT --dataset-name random-ids \
@@ -78,7 +84,10 @@ bench() {  # bench <name> <seed> <nprompts> <rate|inf> [max-concurrency]
 }
 for arm in $ARMS; do
   envp="X=1"; extra=""; base=${arm%_r2}; ov=""; v3=""
+  fi=""
+  case $base in *_v3t*) t=${base##*_v3t}; base=${base%_v3t*}; v3="VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 VP_DEC_ATTN_MIN_BS=$t";; esac
   case $base in *_v3) base=${base%_v3}; v3="VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1";; esac
+  case $base in *_fi) base=${base%_fi}; fi="--decode-attention-backend flashinfer";; esac
   pg=""; case $base in *_p256) base=${base%_p256}; pg="--page-size 256";; esac
   case $base in *_noov) base=${base%_noov}; ov="--disable-overlap-schedule";; esac
   case $base in
@@ -101,7 +110,7 @@ for arm in $ARMS; do
   envp=$(echo "$envp" | sed "s#PYTHONPATH=$VP_DIR/pyhook[0-9]*#PYTHONPATH=$VP_DIR/pyhook10#"); case "$envp" in *PYTHONPATH=*) ;; *) envp="$envp PYTHONPATH=$VP_DIR/pyhook10";; esac
   envp="$envp $v3"
   echo "== arm $arm $(date +%T) $(nvidia-smi -i ${CUDA_VISIBLE_DEVICES:-0} --query-gpu=temperature.gpu,clocks_event_reasons.active --format=csv,noheader)"
-  extra="$extra $ov $pg"
+  extra="$extra $ov $pg $fi"
   echo "   env: $envp  args: $BASE $extra  (taskset -c $SRV)" | sed "s#$HOME#~#g"
   env $envp timeout 1700 taskset -c $SRV $PY -m sglang.launch_server $BASE $extra > $OUT/$arm.server.log 2>&1 &
   sp=$! ok=0
@@ -118,6 +127,7 @@ for arm in $ARMS; do
     for r in $RATES; do
       bench $arm.r$r $((1000 + j)) ${NREQ:-1000} $r; j=$((j + 1))
     done
+    for r in ${TXTRATES:-}; do bench_txt $arm.t$r 2000 ${NTXT:-300} $r; done
     curl -s -m 30 http://127.0.0.1:$PORT/generate -H "Content-Type: application/json" \
       -d '{"text":"List the first five prime numbers:","sampling_params":{"temperature":0,"max_new_tokens":24}}' | head -c 200 | sed 's/^/   gen: /'; echo
   fi

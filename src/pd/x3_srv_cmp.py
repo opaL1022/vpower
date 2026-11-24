@@ -2,7 +2,7 @@
 pairs of arms, and TPOT / TTFT medians.  usage: python x3_srv_cmp.py <dir> <armA> <armB> [<armA_r2>]"""
 import json, os, sys
 d = sys.argv[1]; arms = sys.argv[2:]
-phases = sorted({f.split(".")[1] for f in os.listdir(d) if f.startswith(arms[0] + ".") and f.endswith(".json") and f.count(".") == 2})
+phases = sorted({f.split(".")[1] for f in os.listdir(d) if f.startswith(arms[0] + ".") and f.endswith(".json") and f.count(".") == 2 and "server_info" not in f})
 def load(a, ph):
     p = os.path.join(d, f"{a}.{ph}.json")
     return json.load(open(p)) if os.path.exists(p) else None
@@ -14,7 +14,7 @@ for ph in phases:
     for i in range(len(arms)):
         for k in range(i + 1, len(arms)):
             A, B = J[arms[i]], J[arms[k]]
-            if not A or not B: continue
+            if not A or not B or "generated_texts" not in A or "generated_texts" not in B: continue
             ta, tb = A["generated_texts"], B["generated_texts"]
             same = sum(1 for x, y in zip(ta, tb) if x == y)
             print(f"{ph:5s} identical {arms[i]} vs {arms[k]}: {same}/{min(len(ta), len(tb))}")

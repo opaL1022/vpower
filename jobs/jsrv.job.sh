@@ -73,6 +73,7 @@ print(','.join(map(str,s[:-2])), ','.join(map(str,s[-2:])))")
 echo "   cpus: server $SRV | client $CLI ; triton $($PY -c 'import triton; print(triton.__version__)' 2>/dev/null)"
 printf 'sm_group_num: 3\nmanual_divisions:\n  - [68, 64, 0]\n' > $OUT/pdmux.yaml
 printf 'sm_group_num: 3\nmanual_divisions:\n  - [92, 40, 0]\n' > $OUT/pdmux40.yaml
+printf 'sm_group_num: 6\nmanual_divisions:\n  - [108, 24, 0]\n  - [92, 40, 0]\n  - [68, 64, 0]\n  - [44, 88, 0]\n' > $OUT/pdmuxdyn.yaml
 # MuxWise slo_config sharegpt.yml splits (prefill SM, decode SM, decode_bs threshold), thresholds rescaled from
 # MuxWise's saturation point decode_bs_divisor=36 to our --max-running-requests 128 (x128/36; the first stays 1)
 if [ "${MAXRUN:-128}" = 256 ]; then MWT="36 71 107 142 178"; else MWT="18 36 53 71 89"; fi; set -- $MWT
@@ -93,25 +94,39 @@ nswin() {  # nswin <phase name>: if NSYS=1 and the phase is in NSYS_PHASES, capt
       || nsys start --session=$NSS -o $OUT/$1 >> $OUT/$1.nsys.log 2>&1
     sleep ${NSYS_WIN:-8}; nsys stop --session=$NSS >> $OUT/$1.nsys.log 2>&1 ) &
 }
+spywin() {  # spywin <phase name>: if PYSPY=1 and the phase is in PYSPY_PHASES, record the scheduler process with py-spy
+  # (raw collapsed stacks, per thread): A = all threads incl. idle, with native frames (who waits on the GIL, take_gil),
+  # B = only the thread holding the GIL at each sample (--gil). Each PYSPY_SECS s, A then B, starting PYSPY_DELAY s in.
+  [ "${PYSPY:-0}" = 1 ] || return 0
+  case " ${PYSPY_PHASES:-} " in *" ${1##*.} "*) ;; *) return 0;; esac
+  ( sleep ${PYSPY_DELAY:-12}
+    pid=$(pgrep -u $USER -f "sglang::scheduler" | head -1)
+    [ -n "$pid" ] || { echo "no scheduler pid" > $OUT/$1.spy.log; exit 0; }
+    SPY=$(dirname $PY)/py-spy
+    timeout $(( ${PYSPY_SECS:-12} + 20 )) $SPY record -p $pid -r ${PYSPY_RATE:-200} -d ${PYSPY_SECS:-12} --threads --idle --native --nonblocking -f raw -o $OUT/$1.spyA.txt > $OUT/$1.spy.log 2>&1
+    timeout $(( ${PYSPY_SECS:-12} + 20 )) $SPY record -p $pid -r ${PYSPY_RATE:-200} -d ${PYSPY_SECS:-12} --threads --gil --nonblocking -f raw -o $OUT/$1.spyB.txt >> $OUT/$1.spy.log 2>&1 ) &
+}
 bench_e() {  # bench_e <name> <seed> <conc>: decode-heavy reference (in 256 / out 1024) at fixed concurrency
   local IN=256 OL=1024; bench $1 $2 $3 inf $3
 }
 bench() {  # bench <name> <seed> <nprompts> <rate|inf> [max-concurrency]
   local mc=""; [ -n "$5" ] && mc="--max-concurrency $5"
   nswin $1
+  spywin $1
   timeout ${BTO:-900} taskset -c $CLI $PY -m sglang.bench_serving --backend sglang --host 127.0.0.1 --port $PORT --dataset-name random-ids \
     --random-input-len $IN --random-output-len $OL --random-range-ratio 1.0 --num-prompts $3 --request-rate $4 $mc --seed $2 \
     --tokenizer $M --disable-tqdm --output-file $OUT/$1.json --output-details > $OUT/$1.bench.log 2>&1
   echo "   $1 rc=$? $(date +%T) $(grep -E "Output token throughput|Median TTFT|Median TPOT|P99 ITL" $OUT/$1.bench.log | awk -F: '{gsub(/ /,"",$2); printf "%s=%s ", $1, $2}')"
 }
+PGBS_DENSE="128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3328 3584 3840 4096 4608 5120 5632 6144 6656 7168 7680 8192 8704 9216 9728 10240 10752 11264 11776 12288 12800 13312 13824 14336 14848 15360 15872 16384"
 for arm in $ARMS; do
   envp="X=1"; extra=""; base=${arm%_r2}; ov=""; v3=""
   # prefill-share knobs (pyhook17): trailing _kBeq/_kBgt (boost), _kY<k> (yield every k decode steps), _kT<q> (trigger);
   # P6 (pyhook18): _kP (on), _kA<alpha>, _kS1 (shrink chunk to the TBT budget); thresholds from VP_P6_TTFT_MS / VP_P6_TBT_MS (pack line)
-  kn=""
+  kn=""; PGBS_ARM=""
   while :; do case $base in
-    *_k[BYTPASDWZ]*) t=${base##*_k}; base=${base%_k*}
-      case $t in Z) kn="$kn VP_PF_PAUSE=1";; D) kn="$kn VP_PDMUX_DEC_PIN=1";; W*) kn="$kn VP_PF_PWR_W=${t#W}";; P) kn="$kn VP_P6=1";; A*) kn="$kn VP_P6_ALPHA=${t#A}";; S*) kn="$kn VP_P6_SHRINK=${t#S}";; B*) kn="$kn VP_PF_BOOST=${t#B}";; Y*) kn="$kn VP_PF_YIELD_K=${t#Y}";; T*) kn="$kn VP_PF_TRIG=${t#T}";; esac;;
+    *_k[BYTPASDWZGEFM]*) t=${base##*_k}; base=${base%_k*}
+      case $t in F*) kn="$kn VP_DYN_FORCE=${t#F}";; M*) kn="$kn VP_DYN_TARGET_MS=${t#M}";; G*) kn="$kn VP_SWITCH_US=${t#G}";; E) PGBS_ARM="$PGBS_DENSE";; Z) kn="$kn VP_PF_PAUSE=1";; D) kn="$kn VP_PDMUX_DEC_PIN=1";; W*) kn="$kn VP_PF_PWR_W=${t#W}";; P) kn="$kn VP_P6=1";; A*) kn="$kn VP_P6_ALPHA=${t#A}";; S*) kn="$kn VP_P6_SHRINK=${t#S}";; B*) kn="$kn VP_PF_BOOST=${t#B}";; Y*) kn="$kn VP_PF_YIELD_K=${t#Y}";; T*) kn="$kn VP_PF_TRIG=${t#T}";; esac;;
     *) break;; esac; done
   fi=""
   case $base in *_v3t*) t=${base##*_v3t}; base=${base%_v3t*}; v3="VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 VP_DEC_ATTN_MIN_BS=$t";; esac
@@ -128,19 +143,21 @@ for arm in $ARMS; do
              envp="PYTHONPATH=$VP_DIR/pyhook7 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=$VP_DIR/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_LOG=$OUT/$arm.ctl.csv" ;;
     pdspread) extra="--chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path $OUT/pdmux.yaml"
              envp="PYTHONPATH=$VP_DIR/pyhook7 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=$VP_DIR/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_LAYOUT=spread VP_PDMUX_SMIDS=1 VP_PDMUX_LOG=$OUT/$arm.ctl.csv" ;;
-    pdspreadg) extra="--chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path $OUT/pdmux.yaml --cuda-graph-bs-prefill ${PGBS:-128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3584 4096 4608 5120 6144 7168 8192 10240 12288 16384}"
+    pdspreadg) extra="--chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path $OUT/pdmux.yaml --cuda-graph-bs-prefill ${PGBS_ARM:-${PGBS:-128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3584 4096 4608 5120 6144 7168 8192 10240 12288 16384}}"
              envp="PYTHONPATH=$VP_DIR/pyhook8 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=$VP_DIR/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_LAYOUT=spread VP_PDMUX_SMIDS=1 VP_PDMUX_PGRAPH=1 VP_PGRAPH_GROUP=1 VP_PDMUX_LOG=$OUT/$arm.ctl.csv" ;;
     muxwise) extra="--chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path $OUT/muxwise.yaml --sm-group-num 8"
              envp="PYTHONPATH=$VP_DIR/pyhook7 VP_PDMUX_FIX=1 VP_GC_LIB=$VP_DIR/vp_gc.so VP_PDMUX_SMIDS=1" ;;
-    pdspread40) extra="--chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path $OUT/pdmux40.yaml --cuda-graph-bs-prefill ${PGBS:-128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3584 4096 4608 5120 6144 7168 8192 10240 12288 16384}"
+    pdspread40) extra="--chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path $OUT/pdmux40.yaml --cuda-graph-bs-prefill ${PGBS_ARM:-${PGBS:-128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3584 4096 4608 5120 6144 7168 8192 10240 12288 16384}}"
              envp="PYTHONPATH=$VP_DIR/pyhook8 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=$VP_DIR/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_LAYOUT=spread40 VP_PDMUX_SMIDS=1 VP_PDMUX_PGRAPH=1 VP_PGRAPH_GROUP=1 VP_PDMUX_LOG=$OUT/$arm.ctl.csv" ;;
-    pdspread40go) extra="--chunked-prefill-size -1 --enable-pdmux --pdmux-config-path $OUT/pdmux40.yaml --cuda-graph-bs-prefill ${PGBS:-128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3584 4096 4608 5120 6144 7168 8192 10240 12288 16384}"
+    pdspread40go) extra="--chunked-prefill-size -1 --enable-pdmux --pdmux-config-path $OUT/pdmux40.yaml --cuda-graph-bs-prefill ${PGBS_ARM:-${PGBS:-128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3584 4096 4608 5120 6144 7168 8192 10240 12288 16384}}"
              envp="PYTHONPATH=$VP_DIR/pyhook8 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=$VP_DIR/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_LAYOUT=spread40 VP_PDMUX_SMIDS=1 VP_PDMUX_PGRAPH=1 VP_PDMUX_OVERLAP=1 VP_PGRAPH_GROUP=1 VP_PDMUX_LOG=$OUT/$arm.ctl.csv" ;;
-    pdpriog) extra="--chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path $OUT/pdmux.yaml --cuda-graph-bs-prefill ${PGBS:-128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3584 4096 4608 5120 6144 7168 8192 10240 12288 16384}"
+    pddyn) extra="--chunked-prefill-size -1 --enable-pdmux --pdmux-config-path $OUT/pdmuxdyn.yaml --cuda-graph-bs-prefill ${PGBS_ARM:-${PGBS:-128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3584 4096 4608 5120 6144 7168 8192 10240 12288 16384}}"
+             envp="PYTHONPATH=$VP_DIR/pyhook8 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=$VP_DIR/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_LAYOUT=dyn VP_DYN=1 VP_PDMUX_SMIDS=1 VP_PDMUX_PGRAPH=1 VP_PDMUX_OVERLAP=1 VP_PGRAPH_GROUP=1 VP_PDMUX_LOG=$OUT/$arm.ctl.csv" ;;
+    pdpriog) extra="--chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path $OUT/pdmux.yaml --cuda-graph-bs-prefill ${PGBS_ARM:-${PGBS:-128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3584 4096 4608 5120 6144 7168 8192 10240 12288 16384}}"
              envp="PYTHONPATH=$VP_DIR/pyhook8 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=$VP_DIR/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_PGRAPH=1 VP_PDMUX_LOG=$OUT/$arm.ctl.csv" ;;
-    pdpriogo) extra="--chunked-prefill-size -1 --enable-pdmux --pdmux-config-path $OUT/pdmux.yaml --cuda-graph-bs-prefill ${PGBS:-128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3584 4096 4608 5120 6144 7168 8192 10240 12288 16384}"
+    pdpriogo) extra="--chunked-prefill-size -1 --enable-pdmux --pdmux-config-path $OUT/pdmux.yaml --cuda-graph-bs-prefill ${PGBS_ARM:-${PGBS:-128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3584 4096 4608 5120 6144 7168 8192 10240 12288 16384}}"
              envp="PYTHONPATH=$VP_DIR/pyhook8 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=$VP_DIR/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_PGRAPH=1 VP_PDMUX_OVERLAP=1 VP_PDMUX_LOG=$OUT/$arm.ctl.csv" ;;
-    pdpriog2) extra="--chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path $OUT/pdmux.yaml --cuda-graph-bs-prefill ${PGBS:-128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3584 4096 4608 5120 6144 7168 8192 10240 12288 16384}"
+    pdpriog2) extra="--chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path $OUT/pdmux.yaml --cuda-graph-bs-prefill ${PGBS_ARM:-${PGBS:-128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3584 4096 4608 5120 6144 7168 8192 10240 12288 16384}}"
              envp="PYTHONPATH=$VP_DIR/pyhook9 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=$VP_DIR/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_PGRAPH=1 VP_PDMUX_INFLIGHT=${INFLIGHT:-2} VP_PDMUX_LOG=$OUT/$arm.ctl.csv" ;;
   esac
   envp=$(echo "$envp" | sed "s#PYTHONPATH=$VP_DIR/pyhook[0-9]*#PYTHONPATH=$VP_DIR/${HOOK:-pyhook11}#"); case "$envp" in *PYTHONPATH=*) ;; *) envp="$envp PYTHONPATH=$VP_DIR/${HOOK:-pyhook11}";; esac
@@ -177,6 +194,7 @@ for arm in $ARMS; do
       -d '{"text":"List the first five prime numbers:","sampling_params":{"temperature":0,"max_new_tokens":24}}' | head -c 200 | sed 's/^/   gen: /'; echo
   fi
   [ "${NSYS:-0}" = 1 ] && sleep $(( ${NSYS_DELAY:-15} + ${NSYS_WIN:-8} + 5 ))
+  [ "${PYSPY:-0}" = 1 ] && sleep $(( ${PYSPY_DELAY:-12} + 2 * ${PYSPY_SECS:-12} + 10 ))
   kill $sp 2>/dev/null; sleep 5; kill -9 $sp 2>/dev/null; wait $sp 2>/dev/null
   if [ "${NSYS:-0}" = 1 ]; then
     nsys shutdown --session=$NSS --kill none > /dev/null 2>&1

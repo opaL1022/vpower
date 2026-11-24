@@ -3239,3 +3239,100 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
     - 功耗回饋一臂（851778）沒開 PFLOG，只讓出 12 步。這是本錯誤造成的，不是 NVML 延遲；先前寫的兩個候選原因作廢，那一臂沒有測到機制。
     - Pareto 的 PD 側（852074）k＝4／2／1 與「完全暫停」也沒開 PFLOG：k＝1 只讓出 18 步，暫停雖然讓出 548 次，但每次都只發生在 CPU 送出期間。這幾臂作廢，k＝∞ 不受影響（不讓出）。
 - **修正**：pyhook22 改用「`done` 已設且 prefill stream 的 event 已完成」判斷。讓出的那一步改成輪詢 GPU event，最多等一個 decode 步。PD 側在同一台節點重跑（852263）。
+
+## CPU 端（GIL）(i)：誰持有、誰在等（job 852831 hgpn？，單卡；pd_prio_go_v3，(a)；`src/pd/gil_split.py`）
+
+**方法。**
+- `py-spy record` 掛在 scheduler process 上，每秒取樣 200 次，各 12 秒，分 solo 與 13 req/s 兩個階段。
+  - A：`--threads --idle --native`，每條 thread 都記，含 native frame。
+  - B：`--threads --gil`，只記當下持有 GIL 的 thread。
+- 依 Python frame 把 thread 分成 prefill worker（解耦迴圈的 `worker`）、decode 迴圈、其他。
+- 等 GIL 的判斷：native stack 是 `gil_scoped_release::~gil_scoped_release`、或 C 函式在釋放後重新取得 GIL 時的 `pthread_cond_timedwait → futex`。CPython 3.11 的 `take_gil` 被 inline，看不到符號，所以用這個路徑判斷。
+
+| | solo | 13 req/s |
+|--|--:|--:|
+| prefill worker 持有 GIL（占牆鐘時間） | 0.3% | 8.2% |
+| decode 迴圈持有 GIL（占牆鐘時間） | 27.7% | 10.9% |
+| prefill worker 存活時間裡在 futex 等待（大多是重新取得 GIL） | 3/29 個樣本 | **381/801＝47.6%** |
+| decode 迴圈在 futex 等待 | 1.2%（多半是 `threading.Event.wait`） | **15.0%**（多半是 event record、kernel launch、tensor 建立之後重新取得 GIL） |
+
+**觀察。【已證】**
+- 13 req/s 時，prefill worker 存活期間有將近一半的時間在等 GIL；decode 迴圈也有 15% 的時間在等。solo 時兩者幾乎都不等。
+- worker 持有 GIL 時，在做 eager 的 kernel 送出：`deep_gemm.fp8_fp4_gemm_nt`、`per_token_group_quant`、triton `jit.run`、FA3 `forward_extend`。
+- **推論**：有兩種 CPU 工作。
+  - breakable prefill graph 每層都要回到 Python 送 attention，48 層就 48 次。
+  - 有一部分 prefill 完全沒走 graph：整趟統計 graph 83 次、eager 17 次。0.5.19 的 `can_replay_locally` 在 token 數補齊到 bucket 後超過 1.25 倍時，就改走 eager；我們的 bucket 在 8192 以上只有 10240、12288、16384，間距太大。
+  - 這兩段都要搶 GIL，和 decode 迴圈互相等待，造成 prefill kernel 之間的空檔，也讓 decode 迴圈慢下來。
+
+**(ii) 先試便宜的修法（job 852887，同 job 同節點）。**
+- `_kE`：prefill graph bucket 加密（128～1024 每 128、到 4096 每 256、到 16384 每 512，共 44 個），讓每個 prefill 都走 graph。
+- `_kG500`：`sys.setswitchinterval(0.0005)`，把 GIL 交接間隔從 5 ms 縮短到 0.5 ms。
+- 兩者合用。
+- 對照：pd_prio_go_v3 與 mixed4096_v3。
+
+**(ii)／(iii) 便宜修法的結果（852887 作廢，852950 重跑，同 job 同節點 hgpn024，(a) 13 req/s）**
+- 852887 的延遲不可用。py-spy 預設每次取樣都會暫停整個 process：
+  - 852831（只掛 py-spy）的 r13 TTFT p50 是 236 ms，不掛時約 150～160 ms；solo 的 P99 ITL 也從 3.8 ms 變成 15 ms。
+  - 852887 各臂受影響程度不一（例如兩種修法合用那臂 TTFT 5.8 s）。
+  - 已改成 `--nonblocking`。852831 的 GIL 等待比例是在被暫停的情況下量的，只能看相對大小。
+- 852950（不掛 py-spy，開 PFLOG）：
+
+| 臂 | TTFT p50／p90 | TPOT p50 | P99 TBT | 單一 request prefill ms/1k | 排隊 平均 | 相對 mixed（TTFT p50） |
+|--|--:|--:|--:|--:|--:|--:|
+| mixed4096_v3 | 75／121 | 16.31 | 54.4 | — | — | 1.00 |
+| pd_prio_go_v3 | 159／320 | 14.70 | 26.0 | 25.06 | 44.8 | 2.12 |
+| ＋bucket 加密（`_kE`） | **148**／277 | 14.19 | 25.8 | 25.04 | 37.8 | 1.96 |
+| ＋GIL 交接 0.5 ms（`_kG500`） | 158／316 | 14.39 | 27.3 | 24.99 | 42.0 | 2.10 |
+| 兩者 | 152／283 | 14.12 | 26.8 | 25.09 | 38.9 | 2.03 |
+
+- **觀察【已證】**：
+  - bucket 加密讓 eager prefill 從約 18% 降到 6%，平均排隊少 7 ms，TTFT p50 −7%（159 → 148）。
+  - GIL 交接間隔沒有效果。
+  - 每個 prefill 的 GPU 跨度（ms/1k）都沒有變（約 25），也就是並行時 prefill kernel 之間的空檔沒有回到 solo 的水準。
+- **推論**：
+  - nsys 量到空檔只占 prefill span 的 7.6%（solo）到 14.3%（並行），而 kernel 本身被拉長 ×1.5（和 decode 重疊）才是大頭。
+  - 即使把 prefill 搬到獨立 process（semi-PD 式）完全消除 GIL 等待，上限也只是那 7 個百分點的空檔；kernel 重疊造成的拉長不會變。
+  - 所以不建議投入大改。`_kE`（bucket 加密）值得保留，成本只有多錄幾個 graph。
+
+## pd_dyn：每顆 SM 同一時間只屬於一個 phase，分配隨負載變（`src/pyhook24`，layout `dyn`）
+
+**實作（v1）。**
+- stream group：
+  - 0：整卡 prefill。
+  - 1～4：decode 用 24、40、64、88 SM，prefill 用剩下的 108、92、68、44 SM，巢狀，decode 用的是前 d/8 個 8-SM 組。
+  - 5：整卡 decode。
+  - 92 SM 不是 8 的倍數，改用 88。
+- 每組各自 capture：decode graph 由 pdmux 在每組的 decode stream 上錄；prefill graph 由 pyhook24 在每組的 prefill stream 上各錄一份，各用獨立 pool，共 5 份。
+  - 記憶體夠用，沒有減少組數。server 啟動多 1～3 分鐘。
+- decode attention 依分區自動選：≤ 64 SM 用 v6，其他用 v3。
+- **選擇規則（v1 的簡化）**：
+  - 每次送出 PD prefill 時選一次 d，整個 prefill 期間不變：取讓查表的 decode 步時間 ≤ 目標的最小 d。
+  - 表是實測的（852903，decode 固定在各分區，bs 16／32／64／128；`results/a0/a0dt_852903_g0/dyn_table.json`）。
+  - prefill 合併後，decode 回到整卡；沒有 decode 時，prefill 用整卡。
+  - 和指示的差別：指示要「每個 decode 步選 d、prefill 在層與層之間換分區」，v1 是每個 prefill 換一次。
+- **互斥保證**：
+  - 各組的 decode 與 prefill SM 集合互斥、合起來剛好 132。SM 探針印出的清單已檢查：重疊 0，聯集 132。【已證】
+  - 換組時，新的 prefill stream 先等舊的 decode stream 跑完，新的 decode stream 也等舊的 decode stream，所以不同分區的 kernel 不會在同一顆 SM 上重疊。
+  - 這部分是靠 stream 等待的建構來保證，沒有用 %smid 直接驗證。
+  - 每次換手等待的 GPU 時間用 timed event 記錄。
+
+**smoke（852957，同 job 同節點 hgpn016；(a) 13 req/s，1000 個 request）**
+
+| 臂 | TTFT p50／p90 | TPOT p50 | P99 TBT | d 分布（每個 prefill 用的 decode SM 數） | 換手等待 p50／p90 |
+|--|--:|--:|--:|--|--|
+| pd_prio_go_v3（參照） | **160**／323 | 14.58 | **26.1** | — | — |
+| pd_dyn，目標 16.2 ms（0.6×TPOT 門檻） | 187／361 | 17.37 | 30.0 | 0:69、24:100、40:431 | 8.6／10.4 ms |
+| pd_dyn，目標 10.8 ms（0.4×） | 284／615 | 12.84 | 22.2 | 0:69、40:92、64:239 | 7.8／8.8 ms |
+| pd_dyn，目標 21.7 ms（0.8×） | 195／350 | 21.77 | 38.0 | 0:69、24:375、40:156 | 10.0／11.3 ms |
+
+- 輸出與 pd_prio_go_v3 相比：solo 64/64 相同；warm 56～57/64、13 req/s 879～883/1000 相同。差異來自 decode 在 v6 與 v3 之間切換，和先前 spread40 auto 的情形一致。
+- 群組切換：每個 prefill 2 次（進、出）。
+- **結果不符預期，停下【已證】**：
+  - 三個目標都不比 pd_prio_go 好。目標 0.6 時，TTFT +17%、P99 TBT +15%、TPOT +19%。
+  - 目標 0.4 的 TPOT 與 TBT 較低，但 TTFT 是 1.8 倍。
+- **推論（未證）**：
+  - 每次換手，prefill 平均要等 8～10 ms，也就是舊分區上整卡 decode 那一步跑完，直接加在每個 prefill 前面。
+  - prefill 只拿到 92～108 SM，solo 時就比整卡慢 26% 以上（干擾階段的 ×1.38）。
+  - decode 被擠到 24～40 SM，步時間變長，追不上目標。
+  - 要改善需要指示裡的「prefill 層邊界換分區」與「decode 每步換 d」，讓換手不必等一整個 decode 步。這需要 layer-wise 的 prefill graph，改動大，先回報。
+- 沒有跑 (a)(b)(c) 全網格。

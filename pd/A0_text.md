@@ -203,6 +203,90 @@
 - **8B（a8*）也一樣。** CPU 每次 32～37 ms，S−P0 在高負載時 +25～+44 ms（佔比高於 30B）。8B 的 prefill GPU 時間短，被 decode 擠的比例較大。(a) 的 solo TTFT 與 chunk 相同（47 對 48 ms），(b) 是 44 對 18 ms。
 - **這只是診斷，沒有開新的調參 sweep。** 可能的改法（讓 pd_prio 的 prefill 走 graph、允許多個 prefill 在路上、prefill 完成改事件驅動）都還沒有做。
 
+## SLO 嚴格度 vs 誰贏（DistServe 式 SLO Scale；只用現有逐 request 資料，0 SU）
+
+**方法。** `src/pd/a0_sloscale.py`，全表在 `results/a0/A0_sloscale.md`。
+- TTFT 與 TPOT 門檻同乘 s（0.25／0.4／0.5／0.75／1.0）。s=1 就是主比較的 tight 門檻（7.5×最強 baseline 的 solo）。
+- 每個 s 取 90% 達標的最大 rate，在網格上線性內插。網格最低點就不達標時寫「<最低點」，不外插。
+- Sarathi 規則另算：P99 TBT ≤ m·T_iter（m＝2、3、5），而且排隊中位數 <2 s。這是逐點判斷，寫最後一個通過的網格點，不內插。
+- 三組資料分開算，各自用自己的最強 baseline solo（候選含 mixed）：
+  - 30B tuned MoE（主比較，a0t＋a0tm）。
+  - 30B 預設 MoE（a0）：唯一有 chunk512／1024 與 `_noov` 臂的那組。
+  - 8B（a8）。
+
+**30B tuned（主比較），goodput req/s，rep1／rep2**
+
+| 臂 | s=0.25 | 0.4 | 0.5 | 0.75 | 1.0 | TBT m=2 | m=3 | m=5 |
+|--|--|--|--|--|--|--|--|--|
+| (a) chunk8192 | <6 | 6.36／6.36 | 7.92／8.00 | 11.31／11.37 | 13.42／13.46 | <6 | <6 | <6 |
+| (a) mixed2048 | <6 | 6.52／6.53 | 9.13／9.15 | 13.08／13.09 | 13.68／13.69 | <6 | <6 | <6 |
+| (a) **mixed4096** | <6 | **6.78／6.76** | **9.61／9.57** | **13.46／13.44** | **17.20／17.20** | <6 | <6 | <6 |
+| (a) pd_prio | <6 | <6 | <6 | 11.12／11.56 | 13.80／13.95 | <6 | <6 | **6／6** |
+| (b) chunk8192 | <6 | 10.33／10.25 | 13.83／13.60 | 15.74／15.66 | 15.78／15.71 | <6 | <6 | <6 |
+| (b) mixed2048 | <6 | 11.69／13.08 | 17.28／17.40 | 17.38／17.44 | 17.39／17.47 | <6 | <6 | 10／10 |
+| (b) mixed4096 | <6 | 11.97 | 17.38 | 17.40 | 17.43 | <6 | <6 | 10 |
+| (b) pd_prio | <6 | <6 | <6 | <6 | <6 | <6 | <6 | 6／10 |
+
+**觀察。【已證，在 A0 的網格範圍內】**
+- **30B 在每一個量得到的 s（0.4～1.0），最強的都是 mixed-chunk**：(a) 是 mixed4096，(b) 是 mixed2048／4096／8192。chunked 與 pd_prio 都沒有贏過。
+- **pd_prio 唯一贏的地方是 (a) 的 Sarathi TBT m=5**：P99 TBT ≤18 ms 時，它在 6 req/s 通過，其餘臂在 6 就不通過。這是「decode 高優先權保住 TBT」的直接證據。(b) 的 m=5 則是 mixed 較好（10 對 6／10）。
+- **s=0.25 與 TBT m=2、3 時，每個臂都在網格最低點（30B 是 6 req/s）以下。** A0 的網格太高，這幾欄的勝負無法判斷。要知道 SLO 很嚴時誰贏，需要 1～5 req/s 的網格。
+- **找到的交叉點只有兩個：**
+  - 8B (b) s=0.25（TTFT ≤34 ms、TPOT ≤7.5 ms）：不混批次的 chunk2048／4096（約 12.1）**贏過** mixed2048（9.36／<8）。在很嚴的 TPOT 下，把 prefill 併進 decode 步會撐長 TPOT，colocate 混批次因此輸。
+  - 30B 預設 MoE (a) s=1：pd_prio 13.58／13.48 與 mixfix2048 13.52 打平；s≤0.75 時 mixed 領先。這組沒有 mixed4096。
+- 30B 預設 MoE 的小 chunk 臂（chunk512／1024）在每個 s 都比大 chunk 差，`_noov` 臂也一樣，沒有出現「SLO 嚴時小 chunk 反而贏」的情形。全表見 `results/a0/A0_sloscale.md`。
+
+**推論。**
+- 在這兩種負載、這組網格內，「同卡 PD 贏 colocate」的區間只有「TBT 尾巴很嚴」這一種（pd_prio 的 m=5）。goodput 的 TTFT＋TPOT 門檻下，同卡 PD 都沒贏。原因是 prefill 本身慢（見 pd_prio 的拆解），這正是 prefill graph（pd_prio_g）要修的。
+- 嚴 SLO 那一端還沒量，結論不能延伸到網格以下。
+
+## (b) 的 `--max-running-requests` 256（job 849013 hgpn001，兩臂同 job 同節點）
+
+依 coordinator 指示，只對 (b) 的最強 baseline mixed4096 與 pd_prio 各加一組 256，rate 網格延伸到 26。門檻同主比較（mixed4096 128 的 solo：TTFT 148 ms、TPOT 26.5 ms）。
+
+| 臂 | max-running | tight 90% | loose 90% | tight 99% | cap m=25 |
+|--|--:|--:|--:|--:|--:|
+| mixed4096 | 128（848415，hgpn040） | 17.43 | 17.46 | 17.00 | ≥20 |
+| mixed4096 | **256** | **23.78** | 23.85 | 23.08 | ≥26 |
+| pd_prio | 128（848049，hgpn028） | <6 | <6 | <6 | 15 |
+| pd_prio | 256 | <6 | 19.42 | <6 | 23 |
+
+- **mixed4096 從 17.43 升到 23.78（+36%）。** 128 時在 20 req/s 已有 63% 的時間槽位全滿，TTFT 隨之暴增；256 時到 23 req/s 仍 100% 達標，26 req/s 才掉到 61.5%。所以 (b) 先前的 17.43 是被槽位上限截住的。【已證】
+- **pd_prio 在 256 下 tight 仍 <6，但 loose 90% 從 <6 升到 19.42。** TTFT 本身的下限（solo 約 100 ms，加上排隊）仍然過不了 148 ms 的 tight 門檻。【已證】
+- 128 與 256 的數字來自不同 job、不同節點。從 chunk 臂看，跨節點散布 ≤0.2 req/s，遠小於這裡的差距。
+- **待決定：** (b) 的主比較要不要改成 256（SCOREBOARD 沒有規定這個旗標）。目前主表仍是 128。
+
+## pd_prio_g／pd_spread_g：把 prefill CUDA graph 接進 pdmux serving（smoke：job 849018、849056）
+
+**做法（`src/pyhook8/sitecustomize.py`，`VP_PDMUX_PGRAPH=1`；pdm.py 驗證過的三項全部帶上）。**
+- pdmux 把每次 prefill 當成 SPLIT_PREFILL，走 `tp_worker.forward_batch_split_prefill` → `forward_split_prefill`，是 eager、逐層送出。
+  - 解耦迴圈（pyhook7 ASYNC）本來就是一次送完整個 prefill。這裡把那次呼叫的 ForwardBatch 改標成 EXTEND，`model_runner.forward` 就會走 breakable prefill graph。
+  - token 數超過最大錄製檔位（16384）時退回 eager。
+- pdmux 會把 prefill graph 的錄製檔位清空（log：`Disable prefill CUDA graph because the capture size is not set`），所以用 `--cuda-graph-bs-prefill` 明列 26 個檔位（128～16384）。
+- breakable prefill graph 改用私有的 graph memory pool。
+- prefill runner 的 graph input buffer 改用自己的名字，不再與 decode 共用 `num_token_non_padded`。
+- prefill graph 在 prefill stream 上錄製：
+  - pd_prio_g：stream group 0 的 prefill stream，整卡。
+  - pd_spread_g：group 1，也就是 68／64 切分組的 68 SM prefill stream，讓 graph 遵守分區。
+  - decode graph 本來就是在各組的 decode stream 上錄。
+- decode 本來就用 pdmux 每組各自的 decode attention backend，prefill 用 `model_runner.attn_backend`，兩者不共用。
+
+**smoke：逐 token 對照（temperature 0；warm＝64 個同時送出，solo＝64 個逐一送出；(a) 負載）**
+
+| 對照 | solo 相同 | warm 相同 | solo TTFT 中位數（ms） |
+|--|--|--|--|
+| pd_prio vs pd_prio_g | **64/64** | 60/64 | 96.5 → **44.7** |
+| pd_prio vs pd_prio（重跑） | 64/64 | 62/64 | 96.5／97.4 |
+| pd_spread vs pd_spread_g | **64/64** | 59/64 | 96.9 → **56.6** |
+| pd_spread vs pd_spread（重跑） | 64/64 | 63/64 | 96.9／99.0 |
+
+- **solo 逐 token 完全相同，而且 prefill 確實走 graph**（log：`cuda graph: True`）。solo TTFT 減半，pd_prio_g 已和 mixed4096 的 42 ms 同一量級。【已證】
+- **warm 有 4～5 條不同，原版自己重跑也有 1～2 條不同。** 差異的原因是批次組成不同：graph 版的 prefill 比較快，同時送出的 64 個請求被分成不同的 batch。【已證】
+  - pd_spread 與它的重跑：前 12 個 prefill batch 的 (#seq:#token) 完全一樣（1:2151、1:2151、8:16900、8:17442…）。
+  - pd_spread_g：分組是 4:8534、8:16900、8:17482…，3:6325。
+  - MoE／GEMM 的 kernel 設定依 batch 的 token 數而定，batch 不同，數值就不同。
+  - 判定為「非錯誤」並進入全套；這是我的判斷，依據是 solo 逐 token 相同，以及 warm 的差異可以由批次組成解釋。
+
 ## 限制
 
 - 每個 rate 點 1,000 request，丟前後 10% 後各 800 筆；goodput 是 rate 網格上線性內插，網格間距 2～4 req/s。標「>=」或「<」的是落在網格外。

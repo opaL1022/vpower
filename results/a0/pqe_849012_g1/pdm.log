@@ -1,0 +1,20 @@
+async preload: K=6 decode 48 SMs, prefill 84 SMs, GCCAP=1, ISO=['inbuf', 'pool'], graph-pool borrow env=(default off)
+model loaded in 73 s; max_total_num_tokens=971593; attn_backend=FlashAttentionBackend; gpu={'sm': 1980, 'pw': 130.756, 'tc': 38, 'rs': 0}
+corpus: 403471 tokens from 1492975 bytes of md/rst/txt (need 401728)
+contexts built in 2.4 s: 128 x 1536 decode ctx, prefill ctx 4096
+correctness: extend-1 vs DECODE argmax agree 16/16  (sample [702, 3425, 9077, 220] vs [702, 3425, 9077, 220])
+async arm gc48_lim_iso-inbuf+pool: decode 48 SMs, prefill 84 SMs, prefill sm_margin 48, prefill graph True
+async sharing: 24 share_input_buffer registrations; aliased across decode/prefill: 0 -> []
+async sharing: graph pools decode=(0, 2) prefill=(0, 1) same=False
+async ptr map: 28 tensors written to async_ptrmap.jsonl
+async warmup ok: decode bs=64 on sD
+async warmup ok: decode bs=128 on sD
+async warmup ok: prefill (0, 512) on sP (margin 48)
+async warmup ok: prefill (0, 2048) on sP (margin 48)
+async validation (time, ms; graph replay vs eager on the same stream): {"dec_bs64": {"graph_ms": 15.531840324401855, "eager_ms": 18.16464614868164, "eager_qa_ok": 3}, "dec_bs128": {"graph_ms": 22.435680389404297, "eager_ms": 25.09192657470703, "eager_qa_ok": 3}, "pre_0_512": {"graph_ms": 15.547355651855469, "eager_ms": 18.415145874023438, "eager_qa_ok": 3}, "pre_0_2048": {"graph_ms": 44.88739013671875, "eager_ms": 47.647579193115234, "eager_qa_ok": 3}}
+async validation argmax bs=64 (0, 512): {"bs": 64, "c": 0, "n": 512, "dec_steps": 300, "dec_steps_mismatch": 1, "dec_tokens_mismatch": 1, "dec_bad_idx": [231], "prefills": 320, "prefill_mismatch": 0, "overlap_prefills_in_dec_window": 318, "alone": [{"dec_steps": 300, "dec_steps_mismatch": 0, "dec_tokens_mismatch": 0, "dec_bad_idx": [], "prefills": 41, "prefill_mismatch": 0}, {"dec_steps": 300, "dec_steps_mismatch": 0, "dec_tokens_mismatch": 0, "dec_bad_idx": [], "prefills": 41, "prefill_mismatch": 0}], "alone_rate_dec": 0.0, "alone_rate_pre": 0.0, "ok": false}
+async validation argmax bs=64 (0, 2048): {"bs": 64, "c": 0, "n": 2048, "dec_steps": 300, "dec_steps_mismatch": 0, "dec_tokens_mismatch": 0, "dec_bad_idx": [], "prefills": 106, "prefill_mismatch": 0, "overlap_prefills_in_dec_window": 104, "alone": [{"dec_steps": 300, "dec_steps_mismatch": 0, "dec_tokens_mismatch": 0, "dec_bad_idx": [], "prefills": 41, "prefill_mismatch": 0}, {"dec_steps": 300, "dec_steps_mismatch": 0, "dec_tokens_mismatch": 0, "dec_bad_idx": [], "prefills": 41, "prefill_mismatch": 0}], "alone_rate_dec": 0.0, "alone_rate_pre": 0.0, "ok": true}
+async validation argmax bs=128 (0, 512): {"bs": 128, "c": 0, "n": 512, "dec_steps": 300, "dec_steps_mismatch": 2, "dec_tokens_mismatch": 2, "dec_bad_idx": [28, 260], "prefills": 468, "prefill_mismatch": 0, "overlap_prefills_in_dec_window": 466, "alone": [{"dec_steps": 300, "dec_steps_mismatch": 0, "dec_tokens_mismatch": 0, "dec_bad_idx": [], "prefills": 41, "prefill_mismatch": 0}, {"dec_steps": 300, "dec_steps_mismatch": 0, "dec_tokens_mismatch": 0, "dec_bad_idx": [], "prefills": 41, "prefill_mismatch": 0}], "alone_rate_dec": 0.0, "alone_rate_pre": 0.0, "ok": false}
+async validation argmax bs=128 (0, 2048): {"bs": 128, "c": 0, "n": 2048, "dec_steps": 300, "dec_steps_mismatch": 0, "dec_tokens_mismatch": 0, "dec_bad_idx": [], "prefills": 154, "prefill_mismatch": 0, "overlap_prefills_in_dec_window": 152, "alone": [{"dec_steps": 300, "dec_steps_mismatch": 0, "dec_tokens_mismatch": 0, "dec_bad_idx": [], "prefills": 41, "prefill_mismatch": 0}, {"dec_steps": 300, "dec_steps_mismatch": 0, "dec_tokens_mismatch": 0, "dec_bad_idx": [], "prefills": 41, "prefill_mismatch": 0}], "alone_rate_dec": 0.0, "alone_rate_pre": 0.0, "ok": true}
+async: validation FAILED; concurrent measurement skipped
+done; total 175 s

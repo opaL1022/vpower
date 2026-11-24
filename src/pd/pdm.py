@@ -1474,22 +1474,47 @@ def asyncbench(mr, T, corpus, dec_all, pctx, off, bss, pcfg, nsteps):
         val[f"pre_{k[0]}_{k[1]}"] = dict(graph_ms=g, eager_ms=e, eager_qa_ok=nok)
     log("async validation (time, ms; graph replay vs eager on the same stream): " + json.dumps(val))
     # ---- validation 2: outputs (argmax) of every concurrent step equal the single-run reference
+    # VP_ASYNC_DETCHECK=1: also two alone-vs-alone runs (same partition, no concurrency) to measure the run-to-run
+    # non-determinism; the gate then becomes "concurrent mismatch rate <= alone mismatch rate" (if alone is 0, any
+    # concurrent mismatch fails). VP_ASYNC_VSTEPS: decode steps per validation run (default 60).
+    VS = int(os.environ.get("VP_ASYNC_VSTEPS", "60")); DET = os.environ.get("VP_ASYNC_DETCHECK") == "1"
     ok_all = True
+    def cnt(xs, ref):
+        bad = [i for i, x in enumerate(xs) if not torch.equal(x, ref)]
+        return len(bad), sum(int((xs[i] != ref).sum()) for i in bad), bad[:10]
     for bs in bss:
         for k in P:
             rd, rp = [], []
             dstep(D[bs], sD, rd); torch.cuda.synchronize()
             pstep(P[k], sP, margin, rp); torch.cuda.synchronize()
             ref_d, ref_p = rd[0].clone(), rp[0].clone()
+            alone = []
+            if DET:
+                for rep in range(2):
+                    ad, ap = [], []
+                    loop(D[bs], None, VS, sD, None, 0, drec=ad)
+                    loop(None, P[k], VS, None, sP, margin, prec=ap)
+                    bd, td, wd = cnt(ad, ref_d); bp, _, wp = cnt(ap, ref_p)
+                    alone.append(dict(dec_steps=len(ad), dec_steps_mismatch=bd, dec_tokens_mismatch=td, dec_bad_idx=wd,
+                                      prefills=len(ap), prefill_mismatch=bp))
             cd, cp = [], []
-            r = loop(D[bs], P[k], 60, sD, sP, margin, drec=cd, prec=cp)
-            bad_d = sum(int(not torch.equal(x, ref_d)) for x in cd)
-            bad_p = sum(int(not torch.equal(x, ref_p)) for x in cp)
-            ntok_d = sum(int((x != ref_d).sum()) for x in cd)
+            r = loop(D[bs], P[k], VS, sD, sP, margin, drec=cd, prec=cp)
+            bad_d, ntok_d, wd = cnt(cd, ref_d)
+            bad_p, _, _ = cnt(cp, ref_p)
             v = dict(bs=bs, c=k[0], n=k[1], dec_steps=len(cd), dec_steps_mismatch=bad_d, dec_tokens_mismatch=ntok_d,
-                     prefills=len(cp), prefill_mismatch=bad_p, overlap_prefills_in_dec_window=sum(1 for t in r["ptimes"] if t <= (r["dec_window_ms"] or 0)))
+                     dec_bad_idx=wd, prefills=len(cp), prefill_mismatch=bad_p,
+                     overlap_prefills_in_dec_window=sum(1 for t in r["ptimes"] if t <= (r["dec_window_ms"] or 0)),
+                     alone=alone)
+            if DET:
+                ar_d = max(a["dec_steps_mismatch"] / max(1, a["dec_steps"]) for a in alone)
+                ar_p = max(a["prefill_mismatch"] / max(1, a["prefills"]) for a in alone)
+                ok = (bad_d / max(1, len(cd)) <= ar_d) and (bad_p / max(1, len(cp)) <= ar_p) and len(cp) > 0
+                v["alone_rate_dec"] = ar_d; v["alone_rate_pre"] = ar_p
+            else:
+                ok = (bad_d == 0 and bad_p == 0 and len(cp) > 0)
+            v["ok"] = ok
             val[f"argmax_bs{bs}_{k[0]}_{k[1]}"] = v
-            ok_all &= (bad_d == 0 and bad_p == 0 and len(cp) > 0)
+            ok_all &= ok
             log(f"async validation argmax bs={bs} {k}: " + json.dumps(v))
     dump("async_validation.jsonl", dict(arm=arm, dec_sms=dsm, pre_sms=psm, margin=margin, val=val, ok=ok_all, gpu=gpu_state()))
     if not ok_all or os.environ.get("VP_ASYNC_VALIDATE_ONLY") == "1":

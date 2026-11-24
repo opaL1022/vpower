@@ -22,6 +22,7 @@ R=$(ls -d $HOME/q?ub/root); PY=$R/venv/sglang/bin/python3
 export PATH=$R/venv/sglang/bin:/usr/local/cuda/bin:$PATH CUDA_HOME=/usr/local/cuda TMPDIR="$OUT/tmp"
 export HF_HOME="$HOME/hfh" HF_HUB_OFFLINE=1 FLASHINFER_WORKSPACE_BASE=$R/flashinfer-cache TRITON_CACHE_DIR=$R/cache/triton
 export DG_JIT_CACHE_DIR="$VP_DIR/dgcache"
+# MAXRUN=<n>: --max-running-requests (default 128)
 # MOECFG=<dir>: use locally tuned fused_moe configs (<dir>/configs/triton_<ver>/..., up + _down) for every arm
 [ -n "$MOECFG" ] && export SGLANG_MOE_CONFIG_DIR=$MOECFG
 case "${MODEL:-30b}" in
@@ -31,6 +32,7 @@ esac
 case "${WL:-a}" in
   a) IN=2048; OL=256 ;;
   b) IN=512; OL=512 ;;
+  c) IN=8192; OL=256; CTXLEN=${CTXLEN:-9216} ;;
 esac
 PORT=$((31000 + RANDOM % 2000))
 echo "== node $(hostname) $(date -Is) port $PORT model $M wl=$WL in=$IN out=$OL arms=$ARMS rates=$RATES nreq=${NREQ:-1000} moecfg=${MOECFG:-default}"
@@ -48,7 +50,10 @@ for p in sys.stdin.read().strip().split(','):
 print(','.join(map(str,s[:-2])), ','.join(map(str,s[-2:])))")
 echo "   cpus: server $SRV | client $CLI ; triton $($PY -c 'import triton; print(triton.__version__)' 2>/dev/null)"
 printf 'sm_group_num: 3\nmanual_divisions:\n  - [68, 64, 0]\n' > $OUT/pdmux.yaml
-BASE="--model-path $M --host 127.0.0.1 --port $PORT --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 128 --disable-radix-cache"
+# MuxWise slo_config sharegpt.yml splits (prefill SM, decode SM, decode_bs threshold), thresholds rescaled from
+# MuxWise's saturation point decode_bs_divisor=36 to our --max-running-requests 128 (x128/36; the first stays 1)
+printf 'sm_group_num: 8\nmanual_divisions:\n  - [112, 20, 1]\n  - [104, 28, 18]\n  - [96, 36, 36]\n  - [80, 52, 53]\n  - [64, 68, 71]\n  - [56, 76, 89]\nsplit_forward_token_budget: 65536\ndecode_bs_divisor: 36\n' > $OUT/muxwise.yaml
+BASE="--model-path $M --host 127.0.0.1 --port $PORT --mem-fraction-static 0.80 --context-length ${CTXLEN:-4096} --max-running-requests ${MAXRUN:-128} --disable-radix-cache"
 bench() {  # bench <name> <seed> <nprompts> <rate|inf> [max-concurrency]
   local mc=""; [ -n "$5" ] && mc="--max-concurrency $5"
   timeout ${BTO:-900} taskset -c $CLI $PY -m sglang.bench_serving --backend sglang --host 127.0.0.1 --port $PORT --dataset-name random-ids \
@@ -65,6 +70,14 @@ for arm in $ARMS; do
     mixfix*) extra="--chunked-prefill-size ${base#mixfix} --enable-mixed-chunk"; envp="PYTHONPATH=$VP_DIR/pd/fa3fix VP_FA3_MIXED_SPLITS=1" ;;
     pdprio)  extra="--chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path $OUT/pdmux.yaml"
              envp="PYTHONPATH=$VP_DIR/pyhook7 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=$VP_DIR/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_LOG=$OUT/$arm.ctl.csv" ;;
+    pdspread) extra="--chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path $OUT/pdmux.yaml"
+             envp="PYTHONPATH=$VP_DIR/pyhook7 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=$VP_DIR/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_LAYOUT=spread VP_PDMUX_SMIDS=1 VP_PDMUX_LOG=$OUT/$arm.ctl.csv" ;;
+    pdspreadg) extra="--chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path $OUT/pdmux.yaml --cuda-graph-bs-prefill ${PGBS:-128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3584 4096 4608 5120 6144 7168 8192 10240 12288 16384}"
+             envp="PYTHONPATH=$VP_DIR/pyhook8 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=$VP_DIR/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_LAYOUT=spread VP_PDMUX_SMIDS=1 VP_PDMUX_PGRAPH=1 VP_PGRAPH_GROUP=1 VP_PDMUX_LOG=$OUT/$arm.ctl.csv" ;;
+    muxwise) extra="--chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path $OUT/muxwise.yaml --sm-group-num 8"
+             envp="PYTHONPATH=$VP_DIR/pyhook7 VP_PDMUX_FIX=1 VP_GC_LIB=$VP_DIR/vp_gc.so VP_PDMUX_SMIDS=1" ;;
+    pdpriog) extra="--chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path $OUT/pdmux.yaml --cuda-graph-bs-prefill ${PGBS:-128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3584 4096 4608 5120 6144 7168 8192 10240 12288 16384}"
+             envp="PYTHONPATH=$VP_DIR/pyhook8 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=$VP_DIR/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_PGRAPH=1 VP_PDMUX_LOG=$OUT/$arm.ctl.csv" ;;
   esac
   echo "== arm $arm $(date +%T) $(nvidia-smi -i ${CUDA_VISIBLE_DEVICES:-0} --query-gpu=temperature.gpu,clocks_event_reasons.active --format=csv,noheader)"
   extra="$extra $ov"

@@ -249,6 +249,10 @@ if __name__ == "__main__":
                 e0.record(s); o = fn(); e1.record(s); torch.cuda.synchronize(); ts.append(e0.elapsed_time(e1) * 1e3)
         return statistics.median(ts), min(ts), max(ts), o
     def mk(c):
+        if isinstance(c, str) and c.startswith("e"):
+            from x3_v6py import V8
+            cfg_, sp_ = (int(x) for x in c[1:].split("_")[:2])       # e<cfg>_<splits> -> vp8
+            return lambda k=V8(BS, HQ, D, sp_, cfg_, dev): k(q3, kp, vp, pt, sl, D ** -0.5)
         if isinstance(c, str) and c.startswith("d"):
             from x3_v6py import V7
             f_ = [int(x) for x in c[1:].split("_")] + [0, 0]
@@ -268,7 +272,7 @@ if __name__ == "__main__":
     if a.ncu:
         for item in a.ncu.split(","):
             cs, nsm = item.split("|"); nsm = int(nsm)
-            fn = fa3(0 if nsm >= NSM else NSM - nsm, 256) if cs == "fa3" else (mk(cs) if cs[0] in "mcd" else mk(tuple(int(x) for x in cs.split("_"))))
+            fn = fa3(0 if nsm >= NSM else NSM - nsm, 256) if cs == "fa3" else (mk(cs) if cs[0] in "mcde" else mk(tuple(int(x) for x in cs.split("_"))))
             s = gc_stream(nsm)
             with torch.cuda.stream(s):
                 fn(); torch.cuda.synchronize()

@@ -42,3 +42,16 @@ class V7(V6):
                           self.flags, self.pgrid)
         if rc != 0: raise RuntimeError(f"vp7_decode rc={rc}")
         return o
+class V8(V6):
+    """vp8: K by per-warp LDG into registers, V by TMA. cfg = MINB*1000 + NW*100 + STAGES"""
+    def __call__(self, q, kp, vp, pt, sl, scale, out=None):
+        o = self.out if out is None else out
+        bs, hq, d = q.shape; page, hk = kp.shape[1], kp.shape[2]
+        L = lib()
+        if not hasattr(L, "_v8"):
+            L.vp8_decode.restype = ctypes.c_int; L.vp8_decode.argtypes = L.vp6_decode.argtypes; L._v8 = True
+        rc = L.vp8_decode(q.data_ptr(), kp.data_ptr(), vp.data_ptr(), pt.data_ptr(), sl.data_ptr(), o.data_ptr(),
+                          self.wo.data_ptr(), self.wl.data_ptr(), bs, hq, hk, pt.stride(0), page, self.splits,
+                          float(scale) * 1.4426950408889634, self.cfg, torch.cuda.current_stream().cuda_stream, kp.shape[0] * page)
+        if rc != 0: raise RuntimeError(f"vp8_decode rc={rc}")
+        return o

@@ -1,4 +1,4 @@
-# 同卡 PD 分離：收斂報告（草稿，三項補證進行中；H200，Qwen3-30B-A3B FP8，2026-11-24）
+# 同卡 PD 分離：收斂報告（H200，Qwen3-30B-A3B FP8，2026-11-24）
 
 - 依據：`pd/A0.md`（serving）、`pd/MEASURE.md`（microbench 與機制）、`pd/ENERGY_MODEL.md`（能量）、`pd/PORT_SPEC.md`（既有系統）、`pd/ARCH_PLAN.md`（決策紀錄）。本頁只做彙整，數字以原頁為準。
 - 標記：【已證】＝直接量到；【推論】＝由量到的數字推出、沒有獨立驗證。
@@ -6,24 +6,29 @@
 
 ## 1. 一句話結論
 
-- **長 prompt、或 SLO 看 TBT 尾巴時：** 同卡 PD 贏 colocate。
-  - (c) 8192/256：goodput 多 3～7%，三輪都贏；1,000 request 的確認輪是 +6.7%。
-  - P99 TBT 約是 colocate 的一半。
-- **短 prompt、SLO 看 TTFT 與平均 TPOT 時：** colocate（mixed-chunk）贏。PD 在 (a) 約 0.8 倍，(b) 約 0.92 倍。
-- **同樣的到達率下，兩邊平均功耗相近**（PD 多 1～5%）【已證】。
-  - 「飽和容量也相同」**還沒證**：ENERGY_MODEL 的 completed req/s 是 open-loop 跑完全部 request 的結果，反映的是到達排程，不是容量。overload 點正在補量。
-  - 目前的解讀【推論】：差別在哪條 SLO 先破。PD 讓 prefill 在功耗封頂下和 decode 同時跑，TTFT 吃虧；colocate 讓 decode 等 prefill，TPOT／TBT 吃虧。
-- **對老師問題（「通常調 SM 分配就好，調頻的優勢在哪」）的回答，目前仍是假說：**
-  - 假說：同一張卡上被兩個 phase 共用、而且綁住效能的資源是**功耗**，不是 SM。
-  - 已證的部分：
-    - prefill 單獨跑就約 680 W，上限 700 W。
-    - 兩者並行時（40｜92 SM 的 microbench），prefill 被拉長 1.22 倍，同時 SM 時脈掉約 16%。
-  - 未證的部分：
-    - 「其中約 1.18 倍來自功耗、約 1.03 倍來自 HBM」是假設 prefill 時間和時脈成反比算出來的。目前只能當上下界：功耗 ≤×1.18，HBM ≥×1.03。
-    - 直接操作的證據還沒有：只耗功的干擾臂只拉長 ×1.03～1.04，但它的功耗不到 decode 的一半；NVML 功耗回饋從沒觸發，等於**沒測到**。
-    - serving 時共用 SM 的 ×1.65，不在這個拆分的範圍內。
-    - 補證的方法（0 SU）：在同一趟 run 裡，把每個 prefill 的 ms/1k 對當下的時脈做迴歸，正在做。
-  - 如果假說成立：切 SM 只分配算力，封頂時誰被降頻、降多少，沒有任何現成機制能控制。H200 只有一個時脈域，phase 級的功耗分配只能靠軟體讓出來間接換。
+成績 % 都是相對同 job 的 mixed4096_v3，正值代表較好。
+
+| 負載 | pd_prio_go_v3 goodput（tight 90%） | good tok/s | 來源 |
+|--|--:|--:|--|
+| (a) 2048/256 | −18.4% | −16.1% | 851817，同節點，網格 9～17，每點 1,000 個 request |
+| (b) 512/512 | −8.2% | −4.0% | round K 850773，同節點 |
+| (c) 8192/256 | +2.7% | +1.2% | round K 850770，同節點；確認輪（pre-v3、pre-overlap，每點 1,000 個 request）是 +6.7% |
+
+- **長 prompt、或 SLO 看 TBT 尾巴時，同卡 PD 贏 colocate。** (c) P99 TBT 約是 colocate 的一半。
+- **短 prompt、SLO 看 TTFT 時，colocate 贏。**
+- **容量與能量幾乎相同【已證】。** 過載 rate 下的 output tok/s：(a) PD −3.2%（沒有 overlap 的版本是 −0.7%），(b) +0.5%。每個 request 的焦耳差 1～5%。
+- **所以差別在延遲怎麼分配【已證】：** 兩邊能做的總量一樣，只是代價由誰承擔。
+  - PD 讓 prefill 和 decode 同時跑，decode 受保護，prefill 被拉長 ×1.65～2.0，TTFT 吃虧。
+  - colocate 讓 decode 等 prefill，TPOT／TBT 吃虧。
+  - 哪條 SLO 先破就決定勝負：(a) 16 req/s 時 PD 違反 TTFT 37.6%，mixed 是 0%；(c) 4.5 req/s 時 mixed 違反 TPOT 38%，PD 是 16%。
+- **serving 時拉長 prefill 的不是功耗，是 decode 搶走的 SM 與記憶體頻寬【已證】。**
+  - 在同一趟 run 裡，把 5,747 個 prefill 對 200 ms 取樣的 SM 時脈做迴歸：時脈只解釋 ×1.01～1.07，剩下的 ×1.63～1.87 隨 decode bs 增加而變大。
+  - pdspread40（SM 已經分開）拉長 ×1.23～1.32，時脈只解釋 ×1.00～1.02，推論剩下的是 HBM／L2（舊資料，只當旁證）。
+  - 先前「功耗是主因」只在 microbench 成立。microbench 的 decode 是連續的 bf16 GEMM，功耗 453 W，把時脈壓到 1,665 MHz。serving 的 decode 只有 251～334 W，忙碌時時脈中位數仍在 1,860～1,965 MHz。
+- **對老師問題（「通常調 SM 分配就好，調頻的優勢在哪」）的回答：**
+  - 在這組 serving 數據裡，**調頻（功耗）不是瓶頸**，所以我們沒有證據支持 DVFS 比調 SM 有優勢。
+  - 但**調 SM 也不夠**：SM 分開之後，prefill 仍被 decode 透過 HBM／L2 拉長 ×1.23～1.32。SM 分割不會分割記憶體系統。
+  - 功耗只有在兩邊都是持續重負載時才會變成主因（microbench 的情境）。
 
 ## 2. 起點與原則
 
@@ -65,7 +70,15 @@
 | (b) | 25.33 | 23.25 | 0.92 | 加 overlap 後從 0.83 升到 0.92 |
 | (c) | 4.01 | 4.12 | 1.03（+2.7%） | 最終組態的數字是這一列。+6.7% 是確認輪（hgpn001，每點 1,000 個 request）的 4.16 對 3.90，那時的組態是 pd_prio_g 對 mixed4096，還沒加 v3 和 overlap |
 
-> 待補（進行中）：(a) 在同 job、同節點下比較三臂 g_v3／go_v3／mixed4096_v3，網格 9～17、每點 1,000 個 request，決定每種負載用哪個 PD 臂。最後的表會改用 good tok/s，並以「相對 mixed 的成績 %」表示（正值代表較好），也會附上 99% 達標。
+> 已補（851817，同節點，網格 9～17，每點 1,000 個 request）：
+>
+> | 臂 | tight 90% | tight 99% | good tok/s |
+> |--|--:|--:|--:|
+> | mixed4096_v3 | 17.16 | 14.16 | 3,545 |
+> | pd_prio_g_v3 | 14.17 | 9.67 | 3,027 |
+> | pd_prio_go_v3 | 14.00 | 9.50 | 2,976 |
+>
+> g 與 go 只差約 1%。round J 的 13.74 和 round K 的 <13 不一致，是節點不同加上網格起點不同造成的，不是 overlap 退步。overlap 讓 TPOT 變低（13.5 對 16.0 ms），但 TTFT 變高（145 對 123 ms），兩者在 goodput 上抵消。
 
 **SLO 類型決定誰贏（低 rate 網格與 (c)）**
 - 平均 TPOT 很嚴（s=0.25）：加 overlap 之前 colocate 贏；加 overlap 之後兩臂每一點都 100% 達標，分不出勝負。
@@ -113,7 +126,7 @@
 
 ## 9. 建議的後續（若要繼續）
 
-1. 查清 round J 與 round K 在 (a) 的不一致（13.74 對 <13）。
-2. 修好功耗回饋的觸發（改用 `nvmlDeviceGetFieldValues` 的瞬時功耗，或用時脈當訊號），驗證它是否落在原本的取捨曲線上。
-3. MoE decode 改用 DeepGEMM／CUTLASS 那類 grouped GEMM（計算端才是差距）。
-4. 換一個 prefill 不會自己就撞到功耗上限的模型或 GPU，驗證「功耗是共用瓶頸」這個結論能不能推廣。
+1. 修好功耗回饋的觸發（改用 `nvmlDeviceGetFieldValues` 的瞬時功耗，或用時脈當訊號），驗證它是否落在原本的取捨曲線上。
+2. MoE decode 改用 DeepGEMM／CUTLASS 那類 grouped GEMM（計算端才是差距）。
+3. 換一個 prefill 不會自己就撞到功耗上限的模型或 GPU，也可以用持續重負載驗證：在什麼負載下功耗會取代記憶體頻寬，成為共用瓶頸。
+4. 頻寬分配：SM 分開後，prefill 仍被 HBM／L2 拉長 ×1.23～1.32，這是下一個要分配的共用資源。

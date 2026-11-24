@@ -163,3 +163,15 @@
 - 圖在 `results/a0/pareto_{a,c}.png`。
 
 **預先登記的調參空間**：寫在 A0.md，還沒跑。
+
+## 11. 補（11-25）：CPU 端與 pd_dyn
+
+- **GIL【已證】：** 在 (a) 13 req/s 下，prefill worker 約 48% 的時間在等 GIL。
+  - 把 graph bucket 加密，讓沒走 graph 的 prefill 從 18% 降到 6%，TTFT p50 −7%。這已設為所有 PD 臂的預設。
+  - 調短 GIL 交接間隔沒有效果。
+  - 不改成獨立 process，因為空檔只佔約 7 個百分點，這是上限。
+- **pd_dyn（每顆 SM 只屬一個 phase，切法隨負載變）：**
+  - v1 serving 的 TTFT p50 是 187～284 ms，pd_prio_go 是 160 ms，比較差。
+  - 上限 microbench（換手成本當作 0，同樣的 decode 步時間）：獨佔分區的 prefill 只比共用快 −2%～+9%，沒到 15% 的門檻，所以不做 v2。
+  - 限制：這個 harness 和先前一樣頂到 695 W（約 1,700 MHz），但 serving 時大多沒頂到。這個上限能不能推到 serving 沒有驗證。
+  - 狀態：暫停。重啟條件是在不封頂的負載下重量上限。

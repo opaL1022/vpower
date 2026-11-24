@@ -2533,3 +2533,17 @@ pd_prio_g_v3 解耦迴圈一步的 CPU 分段（中位數，ms）：
 - 13 req/s 時 TPOT −15%。TTFT p50 多 17 ms，推論是 prefill 的合併要等目前的 decode 步送出。
 - 輸出一致率與「同一臂重跑」同一量級（先前是 292～294/300）。
 - 只做了 PRIO（整卡）版。分區版（spread／spread40）的 decode stream 隨 group 變，還沒接 overlap。
+
+### 第 4 項：kernel 交界的空窗（nsys，job 850774 hgpn；x3_graphpd 的 decode layer graph：bs 128、ctx 1536，FA3 decode＋fused_moe＋qkv／o bf16 GEMM；`--cuda-graph-trace=node`，前後各去掉 10% 的 kernel）
+
+| 分區 | 每層時間 | kernel 數 | 交界空窗總和佔 span | 空窗 p10／中位數／p90 | 相鄰 kernel 重疊（負空窗） |
+|--|--:|--:|--:|--|--:|
+| 40 SM（只跑 decode） | 0.520 ms | 65,432 | **0.7%** | −3.8／−0.03／0.29 µs | 53 ms／2,432 ms |
+| 整卡 | 0.289 ms | 116,952 | **1.0%** | −4.0／−0.03／0.29 µs | 188 ms／2,417 ms |
+
+- 40 SM 下各 kernel 佔每層時間：fused_moe 44.4%（2 個／層，各 116 µs）、FA3 decode attention 43.0%（112 µs）、兩個 nvjet GEMM 共 7.8%，其餘都 ≤1.8%。
+  - 空窗最大的是 `splitKreduce_kernel` 之後，平均 2.4 µs／次（每層一次，約佔每層 0.5%）；其他 kernel 之後的空窗都 ≤0.4 µs。
+  - 另一條 stream（stream 7）是 harness 在 host 端的 randperm／sort，不屬於 layer，已排除。
+- **判讀。【已證】** graph 內 kernel 交界的閒置只佔 0.7～1.0%。p10 是負的，表示下一個 kernel 的頭已經和上一個 kernel 的尾重疊在跑。
+  - 這次沒有量的是「kernel 內部的爬升與排空」，例如最後一個 wave 只剩少數 CTA 時。nsys 看不到這段，要靠每 CTA 的時間戳或 DRAM 時間線才能量。
+- **結論。** 用 PDL＋在 attention 尾段預取 MoE 開頭權重，能拿回的上限約 1%（空窗部分）。kernel 內部的 tail 還沒量，可能更大。若要做，下一步是在 attention 與 fused_moe 裡記 `%globaltimer`，看每個 kernel 最後 10% 時間內的 CTA 佔用率。目前先不動 kernel。

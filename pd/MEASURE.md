@@ -2283,3 +2283,53 @@ bs=64 與 prefill 512 的拆帳同樣是 MoE 與 attention 各 +25%～+40%（全
 - 要繼續的話，下一步應該是：
   - 每個設定重複 3 次以上。
   - 對 batch 2 組裝時的每個 GPU 寫入，改成記錄 event、讓 decode stream 與 prefill stream 各自等待，逐一二分。
+
+#### P5 狀態：**暫停**（不是關閉；coordinator 2026-11-24 15:20）
+- 重啟條件：
+  - 每個同步設定重複 ≥3 次（錯誤是機率性的，單一樣本的「沒出錯」不算數）。
+  - 對 batch 2 組裝時的每個 GPU 寫入點（KV／req_to_token 配置、H2D copy、merge），各自用 event 讓 decode stream 與 prefill stream 等待，逐一二分。
+- 程式在 `src/pyhook9`（`VP_PDMUX_INFLIGHT`、`VP_P5_SYNC`）。
+
+### 3. DeepGEMM 依 M 精確查表（`VP_DG_SMS_TABLE`）與 serving 的 M 分布（jobs 850563、850616 hgpn078）
+- **實作（pyhook10）。**
+  - `VP_DG_SMS_TABLE=1` 包住 `deep_gemm.fp8_gemm_nt`，(N,K,M) 命中表就在該次呼叫時切換 num_sms：
+    - (2048, 4096, 1536)→128
+    - (2048, 4096, 2048)→104
+    - (5120, 2048, 2048)→112
+  - 只在目前 num_sms＝整卡（132）時生效，別人設定過的分區 num_sms 不動。
+  - `VP_DG_MLOG` 記錄：每次 forward 的 token 數（依 forward mode 分）、DeepGEMM 每個 (N,K,M) 的呼叫數，以及表的命中數。
+- **關鍵發現：prefill 也走 CUDA graph。【已證】**
+  - SGLang 0.5.19 預設會 capture prefill graph：`Capturing num tokens`，42 種大小，最大 2048（…1024、1280、1536、1792、2048）。
+  - 所以 serving 時，M≤2048 的 extend 會被補到下一個 capture 大小；o_proj 實際跑的 M 是補齊後的值，表的覆寫在 capture 時就寫進 graph。
+  - 證據：
+    - 每個 capture 大小的 DeepGEMM 呼叫數都是 145，四個臂完全一樣（replay 不會回到 Python）；
+    - 命中數 145 只出現在 1536／2048 這兩個 capture 點；
+    - 只有 M>2048 的 batch 會走 eager。
+- **命中率。** 以「補齊後的 M」計，分母是 M≥256 的 forward（extend 或 mixed）。
+
+| 臂 | M≥256 forward 數 | 補到 1536 | 補到 2048 | M>2048（eager，不命中） | 命中比例 |
+|--|--:|--:|--:|--:|--:|
+| chunk2048 | 755 | 7～10 | 393～394 | 0 | **53%** |
+| mixed4096 | 634 | 9～11（mixed） | 9～10 | 316～320 | **3～4%** |
+| pdspread40（prefill graph 是另一組大小，128～16384） | ~520 | 22～23 | 22～23 | — | 8～9% |
+
+  - mixed4096：一個 chunk 會把 prompt 2048＋其他 token 合成約 2,190～2,220，正好超過 2048，所以幾乎不命中。
+  - 命中比例中「MIXED forward 也會補齊到 capture 大小」這一點是推論；EXTEND 的部分已證。
+- **效益（單趟，同 job 同節點，table 開 vs 關）。**
+
+| 臂 | 負載 | 關 | 開 | 差 |
+|--|--|--:|--:|--:|
+| chunk2048 | r13 TPOT p50 | 24.06 ms | 21.88 ms | −9% |
+| | r13 TTFT p50 | 92.0 ms | 85.2 ms | −7% |
+| | warm TTFT p50 | 1,306 ms | 1,201 ms | −8% |
+| | warm 輸出 tok/s | 3,132 | 3,249 | +3.7% |
+| | t13 TPOT | 10.86 | 10.84 | 0 |
+| mixed4096 | r13 TPOT | 15.15 | 15.20 | 0 |
+| | warm TTFT | 1,125 | 1,105 | −2% |
+
+  - 輸出位元：mixed4096 開 vs 關 r13 299/300、warm 64/64。chunk2048 開 vs 關 r13 289/300、t13 238/300，和 mixed4096 off-vs-off 的 t13 213/300 同級，所以這個差是 batch 時序造成的。DeepGEMM 本身已證逐位元相同（850481）。
+- **結論。**
+  - 這張表**只對 chunk2048 這種 baseline 有實效**：一半的大 batch 命中，TTFT 和 TPOT 約 −7～−9%（單趟，推估）。
+  - 對 mixed4096 和 pdspread40 **效益有限**（命中 3～9%）。
+  - 若要涵蓋 mixed4096，需要量 M≈2,190～2,220 這一段的 num_sms（目前沒量）。另一個做法是把 mixed 的 M 也補到固定大小，但 mixed 的 M>2048 時沒有 graph。
+  - **建議：** 兩邊 baseline 都開 `VP_DG_SMS_TABLE=1`，它無害且逐位元相同。但只有 chunk2048 這類 baseline 會因此變快，比較臂與臂時要記得這一點。

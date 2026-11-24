@@ -2867,3 +2867,9 @@ pd_prio_g_v3 解耦迴圈一步的 CPU 分段（中位數，ms）：
   - (b) 有計算時都慢了 2 倍以上：每個 warp 的 FP8 mma 鏈只有 1～2 個 warp 在跑、被延遲綁住；moe_up2 每個 unit 的 reduction 加 barrier 等固定成本更重。
 - **依門檻，這一項到此停止**，不做 down，也不接 serving。
 - **若要重啟。** 需要能讓 loader 接近 97 GB/s/SM 的權重讀法，例如每 SM 4 個以上 issuer 的長串流、每個 CTA 一次領多個 expert，再搭配 wgmma（M≥64，把多個 expert 的權重列併成一個 warpgroup tile）。這比較像 DeepGEMM 或 CUTLASS 的 grouped GEMM，不是 GEMV 小 kernel。
+
+### X3 小結補充（續十三之後）
+- v6 尾段【已證】：CTA 數剛好是 wave 的整數倍時（bs 120），每位元組快 7.6%（40 SM：65.1% vs 60.6% HBM）。但用 split 或 persistent 動態領工作去湊整數 wave，每個 item 的固定成本更高，反而更慢。所以 serving 時的尾段損失會隨 bs 在 0～7% 之間變動。
+- v6 loader 的落差：不是 page 間接讀取，也不是交錯存取。它和同樣 op 大小、同樣在途量的微基準一致；剩下的推論是短命 CTA 的填充延遲。
+- decode MoE grouped GEMV：數值正確，但比 Triton 慢 2 倍。loader 上限 73 GB/s/SM，不足以達到 ≥15% 的門檻，所以停止。
+- kernel 線再次暫停，重啟條件同上節。

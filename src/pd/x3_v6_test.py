@@ -1,7 +1,7 @@
 """x3_v6_test.py -- correctness of x3_v6.so vs FA3: variable lengths 1..4096, page 256, scattered pages, bs 1/7/64/128,
 every compiled cfg x splits {1,2,4}; eager and CUDA-graph replay with changed lengths. Prints DECATTN_V6 PASS/FAIL."""
 import json, sys, torch
-from x3_v6py import V6
+from x3_v6py import V6, V7
 from sgl_kernel.flash_attn import flash_attn_with_kvcache
 dev = torch.device("cuda"); g = torch.Generator(device=dev); g.manual_seed(11)
 HQ, HK, D, P = 32, 4, 128, 256
@@ -22,12 +22,14 @@ for bs in (1, 7, 64, 128):
     vlist += [(c, f, p) for c in (1402, 1203, 11202) for f in (1, 2, 3) for p in (5, 40, 120)]
     vlist += [(c, f, 0) for c in (1402, 1203, 11202, 1802, 11402, 11102) for f in (4, 5)]
     vlist += [(c, f, p) for c in (1803, 11403) for f in (5, 7) for p in (40, 132)]
-    for cfg, fl, pg in vlist:
+    vlist += [(c, f, 0) for c in (1402, 11202, 1203) for f in (17, 21)]
+    vlist = [(c, f, p, "v7") for c in (12, 13, 14, 16, 22, 23) for f, p in ((0, 0), (16, 0), (2, 40), (18, 120))] + [(c, f, p, "v6") for c, f, p in vlist]
+    for cfg, fl, pg, kind in vlist:
         for sp in (1, 2, 4):
-            k = V6(bs, HQ, D, sp, cfg, dev, fl, pg)
+            k = (V7 if kind == "v7" else V6)(bs, HQ, D, sp, cfg, dev, fl, pg)
             out = k(q, kc, vc, pt, lens, D ** -0.5).float()
             rel = float((out - ref).abs().max() / ref.abs().max()); nan = bool(torch.isnan(out).any())
-            r = dict(bs=bs, cfg=cfg, flags=fl, pgrid=pg, splits=sp, max_rel=rel, nan=nan)
+            r = dict(kind=kind, bs=bs, cfg=cfg, flags=fl, pgrid=pg, splits=sp, max_rel=rel, nan=nan)
             if rel > 1e-2 or nan: ok = False
             if (cfg == 1402 and fl in (0, 3)) or rel > 1e-2 or nan: print(json.dumps(r), flush=True)
     # graph replay

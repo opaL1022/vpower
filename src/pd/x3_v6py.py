@@ -27,3 +27,18 @@ class V6:
         rc = lib().vp6_decode2(*args, self.flags, self.pgrid) if self.flags else lib().vp6_decode(*args)
         if rc != 0: raise RuntimeError(f"vp6_decode rc={rc}")
         return o
+class V7(V6):
+    """vp7 (all kv heads per CTA, whole 1-KB rows per TMA box): cfg = NWG*10 + STAGES; flags 2 persistent, 8 no-compute, 16 skip-rescale"""
+    def __call__(self, q, kp, vp, pt, sl, scale, out=None):
+        o = self.out if out is None else out
+        bs, hq, d = q.shape; page, hk = kp.shape[1], kp.shape[2]
+        L = lib()
+        if not hasattr(L, "_v7"):
+            L.vp7_decode.restype = ctypes.c_int
+            L.vp7_decode.argtypes = L.vp6_decode.argtypes + [ctypes.c_int, ctypes.c_int]; L._v7 = True
+        rc = L.vp7_decode(q.data_ptr(), kp.data_ptr(), vp.data_ptr(), pt.data_ptr(), sl.data_ptr(), o.data_ptr(),
+                          self.wo.data_ptr(), self.wl.data_ptr(), bs, hq, hk, pt.stride(0), page, self.splits,
+                          float(scale) * 1.4426950408889634, self.cfg, torch.cuda.current_stream().cuda_stream, kp.shape[0] * page,
+                          self.flags, self.pgrid)
+        if rc != 0: raise RuntimeError(f"vp7_decode rc={rc}")
+        return o

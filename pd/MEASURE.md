@@ -2467,3 +2467,27 @@ pd_prio_g_v3 解耦迴圈一步的 CPU 分段（中位數，ms）：
   - persistent、每 SM 1 個 CTA。producer 一個 warp，consumer 16 個 warp 分成 4 組，每組獨立處理一個 work item（各自的 m／l／acc），共用同一個深環。
   - 每組各自占用環上的 slot（環上 slot 依 work item 輪流分配），這樣既保有深環的在途量（loader 87 GB/s/SM），又有 16 個 warp 的計算吞吐。
   - 存取型態造成的 loader 上限（i）另外處理：可以一個 CTA 讀整個 1 KB token 列（同一個 request 的 4 個 kv head 一起做）。
+
+## X3（續十一）：讀整條 1 KB token 列（vp7）、共用深環、16 個 consumer warp（job 850754 hgpn；promotion none；同 job 有 v6 與 v3 參照）
+- **vp7 設計。** 一個 work item＝(request, split)，CTA 一次處理 4 個 kv head。
+  - 每個 tile 的 K、V 各用一個 3-D box 取整條 token 列：box＝64 elem×BN 列×8 個半 head，等於 BN×1 KB 的連續列。
+  - consumer 分成 4 組（每組一個 kv head）×NWG 個 warp；producer 一個 warp。K、V 分開 barrier，可選 persistent，可選 skip-rescale。
+  - split＞1 時接 combine kernel。正確性 gate PASS（max rel ≤1.2e-3）。
+- **結果。** 括號內是每 SM GB/s／% of HBM（HBM 峰值 4,591 GB/s，40 SM 時每 SM 極限 115 GB/s）。
+
+| 設定 | 40 SM | 48 SM | 整卡 |
+|--|--|--|--|
+| v6 1402＋KVS（參照） | **142.1 µs（71.0／61.9%）** | **127.8（65.8／68.8%）** | 114.2（77.0%） |
+| vp7 NWG1 S2，split 2（每 SM 3 個 CTA） | 168.4（59.9／52.2%） | 137.5 | 118.5 |
+| vp7 NWG1 S2，split 4 | 172.6（58.5／51.0%） | 155.4 | 128.1 |
+| vp7 NWG1 S2，split 4，不計算（只量 loader） | 149.7（67.4／58.7%） | 139.9 | 123.0 |
+| vp7 persistent NWG2 S3（每 SM 1 個 CTA、8 個 consumer warp） | 192.1（52.5／45.8%） | 171.3 | 127.0 |
+| 同上，不計算 | 143.9（70.1／61.1%） | 135.5 | 121.2 |
+| vp7 persistent NWG1 S6（1 個 CTA、4 個 consumer warp） | 264.4（38.2／33.3%） | 225.7 | 134.5 |
+| v3 N128（同 job） | 158.6（63.7／55.5%） | 138.1 | 117.4 |
+
+- **判讀。**
+  - **讀整條連續列沒有比較快，連 loader 本身都比較慢。**【已證】v6 的 loader 上限（1402 不計算）是 83.7 GB/s/SM（850743）；vp7 不計算最好只有 67～70。所以 v6 的 loader 上限不是「每列只讀 256 B 的交錯存取」造成的，續十的推論 (i) 不成立。
+  - split 愈多愈慢：40 SM 下 split 2→4→8 是 168→173→203 µs。每個 item 的固定成本（填 pipeline、合併、combine）很明顯。
+  - 每 SM 1 個 CTA 的設計，計算一直跟不上：8 個 consumer warp 是 192 µs、4 個是 264 µs。沒有做 16 個 consumer warp 的版本：每個 head 4 個 warp 時一個 stage 要 128 KB，smem 只放得下 1 個 stage。
+- **結論。** 第 1 項（整列讀取）與第 2 項（共用深環）都沒有勝過 v6 1402＋KVS（每 SM 3 個 CTA、每 CTA 2 stage）。目前最佳仍是 v6：40 SM 下 71 GB/s/SM，約 62% HBM。

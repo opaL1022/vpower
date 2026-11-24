@@ -1,0 +1,41 @@
+== node 25a-hgpn013 2026-11-24T15:17:22+08:00 port 31230 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=a in=2048 out=256 arms=pdspread40_p256_v3 rates=11 12 13 14 15 16 nreq=1000 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 44, 180.56 W, 1980 MHz, 0x0000000000000000
+== health2: 0,0x0000000000000001,40,97.42,1.396,1455,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.388
+   60 s load clock 1455 MHz (record only)
+== decode-attention gate 15:18:28
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0006830600905232131, "max_rel_graph": 0.0013661201810464263, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0007668711477890611, "max_rel_graph": 0.0007668711477890611, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.000589622650295496, "max_rel_graph": 0.000584112131036818, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 84,85,86,87,92,93,94,95 | client 96,97 ; triton 3.7.1
+== arm pdspread40_p256_v3 15:18:35 40, 0x0000000000000000
+   env: PYTHONPATH=/work/<user>/vp/pyhook14 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=/work/<user>/vp/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_LAYOUT=spread40 VP_PDMUX_SMIDS=1 VP_PDMUX_PGRAPH=1 VP_PGRAPH_GROUP=1 VP_PDMUX_LOG=/work/<user>/vp/a0ka1_850772_g3/pdspread40_p256_v3.ctl.csv VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 31230 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path /work/<user>/vp/a0ka1_850772_g3/pdmux40.yaml --cuda-graph-bs-prefill 128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3584 4096 4608 5120 6144 7168 8192 10240 12288 16384  --page-size 256   (taskset -c 84,85,86,87,92,93,94,95)
+   healthy=1 after ~573 s
+   pdspread40_p256_v3.warm rc=0 15:28:32 Output token throughput (tok/s)=3026.85 Median TTFT (ms)=1388.67 Median TPOT (ms)=14.25 P99 ITL (ms)=25.58 
+   pdspread40_p256_v3.solo rc=0 15:30:07 Output token throughput (tok/s)=214.35 Median TTFT (ms)=51.07 Median TPOT (ms)=4.48 P99 ITL (ms)=4.81 
+   pdspread40_p256_v3.r11 rc=0 15:31:57 Output token throughput (tok/s)=2865.19 Median TTFT (ms)=106.74 Median TPOT (ms)=15.92 P99 ITL (ms)=29.67 
+   pdspread40_p256_v3.r12 rc=0 15:33:41 Output token throughput (tok/s)=3079.07 Median TTFT (ms)=113.40 Median TPOT (ms)=17.48 P99 ITL (ms)=32.03 
+   pdspread40_p256_v3.r13 rc=0 15:35:24 Output token throughput (tok/s)=3155.90 Median TTFT (ms)=117.60 Median TPOT (ms)=18.34 P99 ITL (ms)=35.77 
+   pdspread40_p256_v3.r14 rc=0 15:37:01 Output token throughput (tok/s)=3373.86 Median TTFT (ms)=131.22 Median TPOT (ms)=20.43 P99 ITL (ms)=36.29 
+   pdspread40_p256_v3.r15 rc=0 15:38:32 Output token throughput (tok/s)=3682.17 Median TTFT (ms)=158.99 Median TPOT (ms)=25.94 P99 ITL (ms)=44.35 
+   pdspread40_p256_v3.r16 rc=0 15:40:03 Output token throughput (tok/s)=3697.18 Median TTFT (ms)=161.45 Median TPOT (ms)=25.24 P99 ITL (ms)=41.20 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"7a9e21dc62c34537
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled (prefill worker thread) loop
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled (prefill worker thread) loop
+   log: [vp_pdmux] layout=spread40 requested (92,40) -> prefill 92 SMs groups [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], decode 40 SMs groups [0, 1, 2, 3, 4]
+   log: [vp_pdmux] prefill stream runs on 92 SMs: [10, 11, 12, 13, 14, 15, 26, 27, 28, 29, 30, 31, 42, 43, 44, 45, 46, 47, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91,
+== compare 15:40:11
+   r11   pdspread40_p256_v3       done=1000 tpot_p50=15.92ms ttft_p50=106.7ms out_tok/s=2865
+   r12   pdspread40_p256_v3       done=1000 tpot_p50=17.48ms ttft_p50=113.4ms out_tok/s=3079
+   r13   pdspread40_p256_v3       done=1000 tpot_p50=18.34ms ttft_p50=117.6ms out_tok/s=3156
+   r14   pdspread40_p256_v3       done=1000 tpot_p50=20.43ms ttft_p50=131.2ms out_tok/s=3374
+   r15   pdspread40_p256_v3       done=1000 tpot_p50=25.94ms ttft_p50=159.0ms out_tok/s=3682
+   r16   pdspread40_p256_v3       done=1000 tpot_p50=25.24ms ttft_p50=161.5ms out_tok/s=3697
+   solo  pdspread40_p256_v3       done=64 tpot_p50=4.48ms ttft_p50=51.1ms out_tok/s=214
+   warm  pdspread40_p256_v3       done=64 tpot_p50=14.25ms ttft_p50=1388.7ms out_tok/s=3027
+41M	/work/<user>/vp/a0ka1_850772_g3
+== done 2026-11-24T15:40:12+08:00

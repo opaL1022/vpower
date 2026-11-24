@@ -40,6 +40,12 @@ case "${WL:-a}" in
 esac
 PORT=$((31000 + RANDOM % 2000))
 echo "== node $(hostname) $(date -Is) port $PORT model $M wl=$WL in=$IN out=$OL arms=$ARMS rates=$RATES nreq=${NREQ:-1000} moecfg=${MOECFG:-default}"
+case "$ARMS" in *_auto*)
+  echo "== build + gate x3_v6.so $(date +%T)"
+  ( cd $VP_DIR/pd && nvcc -O3 -arch=sm_90a -std=c++17 -shared -Xcompiler -fPIC x3_v6.cu -lcuda -o $OUT/x3_v6.so > $OUT/v6_build.log 2>&1 ) || { echo "v6 build failed"; exit 4; }
+  VP_V6_LIB=$OUT/x3_v6.so PYTHONPATH=$VP_DIR/pd timeout 300 $PY $VP_DIR/pd/x3_v6_test.py > $OUT/v6_test.log 2>&1 || { echo "v6 gate failed"; tail -4 $OUT/v6_test.log; exit 4; }
+  tail -1 $OUT/v6_test.log | sed 's/^/   /' ;;
+esac
 RS=$(nvidia-smi -i ${CUDA_VISIBLE_DEVICES:-0} --query-gpu=clocks_event_reasons.active --format=csv,noheader | head -1)
 nvidia-smi -i ${CUDA_VISIBLE_DEVICES:-0} --query-gpu=name,temperature.gpu,power.draw,clocks.sm,clocks_event_reasons.active --format=csv,noheader
 if [ $(( RS & 0x88 )) -ne 0 ]; then echo "HEALTH FAIL: clocks_event_reasons $RS has 0x8/0x80 -> exit 3"; exit 3; fi
@@ -89,7 +95,7 @@ for arm in $ARMS; do
   fi=""
   case $base in *_v3t*) t=${base##*_v3t}; base=${base%_v3t*}; v3="VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 VP_DEC_ATTN_MIN_BS=$t";; esac
   case $base in *_v3) base=${base%_v3}; v3="VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1";; esac
-  case $base in *_auto) base=${base%_auto}; v3="VP_DEC_ATTN=auto VP_DEC_ATTN_LOG=1";; esac
+  case $base in *_auto) base=${base%_auto}; v3="VP_DEC_ATTN=auto VP_DEC_ATTN_LOG=1 VP_V6_LIB=$OUT/x3_v6.so";; esac
   case $base in *_fi) base=${base%_fi}; fi="--decode-attention-backend flashinfer";; esac
   pg=""; case $base in *_p256) base=${base%_p256}; pg="--page-size 256";; esac
   case $base in *_noov) base=${base%_noov}; ov="--disable-overlap-schedule";; esac

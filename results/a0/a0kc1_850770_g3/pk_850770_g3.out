@@ -1,0 +1,35 @@
+== node 25a-hgpn003 2026-11-24T15:17:20+08:00 port 32354 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=c in=8192 out=256 arms=pdspread40_p256_v3 rates=3.5 4 4.5 5 nreq=1000 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 44, 168.38 W, 1980 MHz, 0x0000000000000000
+== health2: 0,0x0000000000000001,39,93.35,1.410,1485,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.373
+   60 s load clock 1485 MHz (record only)
+== decode-attention gate 15:18:25
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0006377550889737904, "max_rel_graph": 0.0006377550889737904, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0006038647261448205, "max_rel_graph": 0.0006038647261448205, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0006249999860301614, "max_rel_graph": 0.000480769231216982, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 68,69,70,71,72,73,74,75 | client 76,77 ; triton 3.7.1
+== arm pdspread40_p256_v3 15:18:31 40, 0x0000000000000000
+   env: PYTHONPATH=/work/<user>/vp/pyhook14 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=/work/<user>/vp/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_LAYOUT=spread40 VP_PDMUX_SMIDS=1 VP_PDMUX_PGRAPH=1 VP_PGRAPH_GROUP=1 VP_PDMUX_LOG=/work/<user>/vp/a0kc1_850770_g3/pdspread40_p256_v3.ctl.csv VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 32354 --mem-fraction-static 0.80 --context-length 9216 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path /work/<user>/vp/a0kc1_850770_g3/pdmux40.yaml --cuda-graph-bs-prefill 128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3584 4096 4608 5120 6144 7168 8192 10240 12288 16384  --page-size 256   (taskset -c 68,69,70,71,72,73,74,75)
+   healthy=1 after ~222 s
+   pdspread40_p256_v3.warm rc=0 15:22:43 Output token throughput (tok/s)=1192.82 Median TTFT (ms)=4493.23 Median TPOT (ms)=19.66 P99 ITL (ms)=32.34 
+   pdspread40_p256_v3.solo rc=0 15:24:16 Output token throughput (tok/s)=222.31 Median TTFT (ms)=199.08 Median TPOT (ms)=4.65 P99 ITL (ms)=4.98 
+   pdspread40_p256_v3.r3.5 rc=0 15:29:17 Output token throughput (tok/s)=929.75 Median TTFT (ms)=342.75 Median TPOT (ms)=13.90 P99 ITL (ms)=40.53 
+   pdspread40_p256_v3.r4 rc=0 15:33:47 Output token throughput (tok/s)=1049.97 Median TTFT (ms)=436.41 Median TPOT (ms)=15.96 P99 ITL (ms)=45.62 
+   pdspread40_p256_v3.r4.5 rc=0 15:38:02 Output token throughput (tok/s)=1116.01 Median TTFT (ms)=571.14 Median TPOT (ms)=21.03 P99 ITL (ms)=55.24 
+   pdspread40_p256_v3.r5 rc=0 15:41:53 Output token throughput (tok/s)=1244.26 Median TTFT (ms)=751.72 Median TPOT (ms)=25.48 P99 ITL (ms)=65.66 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"1a5adf33eb1841da
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled (prefill worker thread) loop
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled (prefill worker thread) loop
+   log: [vp_pdmux] layout=spread40 requested (92,40) -> prefill 92 SMs groups [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], decode 40 SMs groups [0, 1, 2, 3, 4]
+   log: [vp_pdmux] prefill stream runs on 92 SMs: [10, 11, 12, 13, 14, 15, 26, 27, 28, 29, 30, 31, 42, 43, 44, 45, 46, 47, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91,
+== compare 15:42:02
+   r4    pdspread40_p256_v3       done=1000 tpot_p50=15.96ms ttft_p50=436.4ms out_tok/s=1050
+   r5    pdspread40_p256_v3       done=1000 tpot_p50=25.48ms ttft_p50=751.7ms out_tok/s=1244
+   solo  pdspread40_p256_v3       done=64 tpot_p50=4.65ms ttft_p50=199.1ms out_tok/s=222
+   warm  pdspread40_p256_v3       done=64 tpot_p50=19.66ms ttft_p50=4493.2ms out_tok/s=1193
+24M	/work/<user>/vp/a0kc1_850770_g3
+== done 2026-11-24T15:42:02+08:00

@@ -2694,3 +2694,16 @@ pd_prio_g_v3 解耦迴圈一步的 CPU 分段（中位數，ms）：
   2. **查明 v6 loader 84 對比微基準 97 的落差。** 差在 2-D 分頁 box（每 tile 查一次 page）、consumer 釋放 stage 的時序，還是多個 CTA 共用 SM 的排程。可以從微基準往 v6 一步一步加條件，找出掉速的那一步。
   3. **縮短 consumer 持有 stage 的時間。** 例如 K 計算完就先釋放 K buffer（K、V 分開 empty barrier），讓 K 的 slot 早一點重新填。
   4. **MoE。** 等 DeepGEMM／CUTLASS 的 grouped GEMM 版本，40 SM 時的尾段損失約 5%。
+
+### round K（2026-11-24）：pdspread40 `_auto` 臂作廢（實際跑的是 FA3，不是 v6）
+
+- 850770／850772／850773 的 `pdspread40_p256_auto` server log 有 `fallback to FA3: v6 no VP_V6_LIB`。原因是 jsrv3 沒有建 `x3_v6.so`、也沒有設 `VP_V6_LIB`（kernel agent 的 x3srv2 在 job 開頭建置並跑閘門）。
+- 所以這三個 job 的 auto 臂量到的是「40 SM 用 FA3」，不是 v6，不能拿來判斷 v6。它在 (a)(b) 比 v3 差（goodput tight 90%：(a) 12.34 對 14.18、(b) 16.37 對 18.50），只說明 v3 在 40 SM 比 FA3 好。
+- 已修：jsrv4 在 ARMS 含 `_auto` 時，於 job 開頭建置 x3_v6.so、跑 `x3_v6_test.py` 閘門，並把 `VP_V6_LIB` 傳給 auto 臂。重跑 850879（(a)(b)，auto＋v3 同節點）、850880（(c)）。
+- 同 job 的 mixed4096_v3、pdpriogo_v3、pdspread40_v3 臂不受影響，照常計分。
+
+### round K 結果摘要（詳見 A0.md「同卡 PD round K」）
+- 重跑的 auto 臂（850879／850880）：server log 有 `-> v6` 與 `v6 1000` 次呼叫，`x3_v6_test.py` 閘門 PASS。
+- v6 對 v3 同節點：(a) +4.7% goodput（TPOT −5～−11%），(b)(c) 持平。先前單趟 smoke 的 −20% 沒有被複現。
+- pd_prio_go_v3 對 mixed4096_v3：(a) 輸 20% 以上、(b) −8.2%、(c) +2.7%。TPOT 底線已解決，剩下的差距在 TTFT（(a) p50 176 對 79 ms）。
+- 下一個可問的問題：prefill 在 overlap 迴圈裡的合併時機，以及低優先權 stream 讓 prefill 拖長多少。可以拿 `VP_FWDLOG` 量 prefill forward 的時間跨度，對照 mixed 的 extend 段。還沒做。

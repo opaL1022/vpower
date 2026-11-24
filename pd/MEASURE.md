@@ -2641,3 +2641,56 @@ pd_prio_g_v3 解耦迴圈一步的 CPU 分段（中位數，ms）：
   - v6 的 512 個 CTA 在 40 SM 上是 4.27 個 wave（每 SM 3 個）。最後一個 wave 只有 27% 滿，每個 CTA 又長（約 33 µs），所以尾段只剩兩成佔用，排空佔 18%。【已證】
   - 以「中段佔用」為準，損失約 7%（40 SM）。這是 v6 還能拿回的時間上限。做法是讓工作切得更細、更平均：persistent＋固定大小的 key chunk＋combine，或讓 CTA 數剛好是 wave 的整數倍。【推論】
   - fused_moe 在 40 SM 的損失約 5%，整卡的排空佔比較高（18～25%）。
+
+## X3 小結（kernel 線暫停，2026-11-24）
+
+### 各層上限
+| 上限 | 數值 | 狀態 | 依據 |
+|--|--|--|--|
+| 每 SM 讀取上限（少數 SM 時） | 約 158 GB/s（約 80 B/clk），從 L2 讀或從 DRAM 讀都一樣 | 已證 | X3 第一階段（8 SM：1,282 GB/s；L2 常駐讀同值） |
+| 40 SM 時 HBM 平分給每 SM | 4,591 ÷ 40＝115 GB/s（100% HBM） | 定義 | HBM 峰值是實測 TMA 整卡 4,591 GB/s |
+| 40 SM 實際可達 | **97～98 GB/s/SM（85% HBM）**；微基準的 TMA 與多 issuer 都停在這裡 | 已證（現象）；原因推論是 40 SM 的總頻寬上限 | 續十二 iss、續十基準 |
+| 單一 issuer 的 op 速率 | 淺窗（S≤8）約 3.5 M op/s，深窗約 6 M op/s。這是 issuer「等 barrier、再發」的迴圈，不是 CTA 或 mbarrier 的硬上限 | 已證：2 個以上 issuer 就能到 97；機制為推論 | 續十、續十二 |
+| LDGSTS 全 thread 發 | 31 GB/s/SM（27% HBM） | 已證 | 續十二 |
+| v6 loader 上限（consumer 不計算） | 82～84 GB/s/SM（71～72% HBM），低於微基準的 97 | 已證（數值）；原因不明 | 續十、十二。不是交錯存取（vp7 已排除），也不是 issuer（多 issuer 已排除） |
+| v6 計算再扣掉 | 約 15%（123→141 µs） | 已證；原因推論是 consumer 持有 stage 的延遲 | skip-rescale 沒有效果 |
+| v6 kernel 內部排空 | 40 SM 尾段佔用 20%、排空 18%，可拿回約 7% | 已證（量測）；可回收量為推論 | 續十二 drain |
+| kernel 交界空窗 | 0.7%（40 SM）、1.0%（整卡） | 已證 | 續十一 nsys |
+
+### 現在最好的 decode 組態
+- **`VP_DEC_ATTN=auto`（pyhook10）**：分區 ≤64 SM 用 v6，整卡用 v3。分派依 capture stream 的分區決定。
+  - v6 設定：cfg 1402（4 個 consumer warp、BN 64、2 stage、每 SM 3 個 CTA）＋K／V 分開 mbarrier（`VP_V6_FLAGS=1`）＋L2 promotion none（預設）。
+- **40 SM：約 141 µs，71 GB/s/SM，約 62% HBM。** 對照 v3 是 157～160 µs（約 55%），FA3 page 256 是 206 µs（42.5%）。
+  - 48 SM：約 127 µs（約 69% HBM）。整卡用 v3：約 106 µs（約 83%）。
+  - bs 128、ctx 1536、page 256 的微基準。
+- teacher-forced logit 差與 v3／FlashInfer 同量級；pdspread40 serving smoke 通過。
+- DeepGEMM `VP_DG_SMS_TABLE=1`：逐位元相同，只有 chunk2048 類 baseline 命中（53%）。
+
+### 試過但失敗的做法
+| 做法 | 結果 | 原因 |
+|--|--|--|
+| FA3 調參、從原始碼改 FA3（stages、BLOCK_N、2 CTA/SM、暫存器分配） | 無效或略差 | PackGQA 把 8 列補成 64 列；kernel 被延遲綁住（續一～續二） |
+| 現成替代（FlashInfer、trtllm／XQA、DeepGEMM MoE 等） | 沒有勝過自寫 kernel | 續三 |
+| Triton v1～v5、多 stream v5 | v3 最好（40 SM 158 µs） | 續四 |
+| MoE warp_specialize、N-tile、in-loop prefetch | 負或打平 | 續六 |
+| v6 persistent grid | 負 | 合併區不能借用 ring，每 SM 的 CTA 數變少 |
+| L2 prefetch（同一個 thread、producer warp、k 個專用 SM） | 讀取者速率沒有提高 | 預取 op 和讀取 op 共用 issuer；讀取者的限制不是延遲（續十） |
+| 3-D box（op 數減半） | 不變 | v6 不是 op 速率限制 |
+| 讀整條 1 KB token 列（vp7） | 更慢（loader 67～70） | 存取型態不是 v6 loader 的瓶頸（續十一） |
+| 每 SM 1 CTA 深環（8／4 個 consumer warp） | 更慢 | 計算跟不上；16 個 warp 時 smem 只放得下 1 個 stage |
+| skip-rescale | 不變 | 計算成本是延遲，不是指令數 |
+| LDG 進暫存器（vp8） | 40 SM 慢 50% | 暫存器壓力讓 occupancy 下降，LDG 延遲沒被藏住 |
+| v6 多 issuer | 不變 | v6 不是 issuer 限制 |
+| PDL／跨 kernel 預取 | 沒有做 | 交界空窗只有 1% |
+| 依功耗少給 prefill SM、軟體限速 | 整體沒有賺（E 0.89～1.04） | 功耗上限下總工作量不變（續八 A） |
+
+### 重啟條件與候選方向
+- **重啟條件。** 符合任一項就重啟：
+  - serving 正式輪次顯示 decode attention 佔 TPOT 的比例仍然很大，而且 40 SM 是確定的工作點；
+  - 出現新的 kernel 技術，例如 CUTLASS／CuTe 提供 GQA decode 的 swap-AB 範本；
+  - 要改用不同的模型形狀，例如 GQA 4／16，或 head dim 不是 128。
+- **候選方向（依預估收益）。**
+  1. **v6 消除尾段（約 7%）。** 用 persistent＋固定 key chunk＋combine，讓工作量平均；或在 bs 已知時選 split，讓 CTA 數是每 SM CTA 數 × SM 數的整數倍。須注意 split 的固定成本，續四／續七已見 split 2 變慢。
+  2. **查明 v6 loader 84 對比微基準 97 的落差。** 差在 2-D 分頁 box（每 tile 查一次 page）、consumer 釋放 stage 的時序，還是多個 CTA 共用 SM 的排程。可以從微基準往 v6 一步一步加條件，找出掉速的那一步。
+  3. **縮短 consumer 持有 stage 的時間。** 例如 K 計算完就先釋放 K buffer（K、V 分開 empty barrier），讓 K 的 slot 早一點重新填。
+  4. **MoE。** 等 DeepGEMM／CUTLASS 的 grouped GEMM 版本，40 SM 時的尾段損失約 5%。

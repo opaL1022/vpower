@@ -42,12 +42,20 @@ if [ "${BUILD_V6:-0}" = 1 ]; then
   [ "${TRC:-1}" = 0 ] || DO_SWEEP=0
 fi
 if [ "${DO_SWEEP:-1}" = 1 ]; then
-  echo "== swap sweep $(date +%T)"; timeout ${SWAP_TO:-1500} $PY $VP_DIR/pd/x3_swap.py --out $OUT > $OUT/x3s.log 2>&1
-  echo "   rc=$?"; grep -E "fa3_p|swap_best|Traceback|done" $OUT/x3s.log | cut -c1-250 | sed 's/^/   /'
+  for PR in ${PROMOS:-3}; do
+    mkdir -p $OUT/pr$PR
+    echo "== swap sweep L2 promotion $PR $(date +%T)"; VP_V6_L2PROMO=$PR timeout ${SWAP_TO:-1500} $PY $VP_DIR/pd/x3_swap.py --out $OUT/pr$PR > $OUT/pr$PR/x3s.log 2>&1
+    echo "   rc=$?"; grep -E "Traceback|done" $OUT/pr$PR/x3s.log | cut -c1-250 | sed 's/^/   /'
+  done
 fi
 if [ -n "${SWAP_NCU:-}" ]; then
-  NM=gpu__time_duration.sum,dram__throughput.avg.pct_of_peak_sustained_elapsed,dram__bytes_read.sum,launch__grid_size,launch__block_size,launch__waves_per_multiprocessor,dram__bytes_write.sum,sm__warps_active.avg.pct_of_peak_sustained_active,sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_active,sm__inst_executed_pipe_xu.avg.pct_of_peak_sustained_active,smsp__issue_active.avg.pct_of_peak_sustained_active,launch__registers_per_thread,launch__occupancy_limit_shared_mem,launch__occupancy_limit_registers,launch__occupancy_limit_warps,l1tex__m_xbar2l1tex_read_bytes.sum.per_second,smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio,smsp__average_warps_issue_stalled_barrier_per_issue_active.ratio,smsp__average_warps_issue_stalled_math_pipe_throttle_per_issue_active.ratio,smsp__average_warps_issue_stalled_mio_throttle_per_issue_active.ratio,smsp__average_warps_issue_stalled_short_scoreboard_per_issue_active.ratio,smsp__average_warps_issue_stalled_wait_per_issue_active.ratio,smsp__average_warps_issue_stalled_not_selected_per_issue_active.ratio,smsp__average_warps_issue_stalled_lg_throttle_per_issue_active.ratio,smsp__average_warps_issue_stalled_dispatch_stall_per_issue_active.ratio,smsp__warps_active.avg.per_cycle_active,sm__cycles_active.avg
-  timeout 400 ncu --replay-mode ${NCU_REPLAY:-kernel} --nvtx --nvtx-include "x3s/" -k regex:"${NCU_K:-_stage}" --clock-control none --metrics $NM --csv --page raw --log-file $OUT/ncu_swap.csv $PY $VP_DIR/pd/x3_swap.py --out $OUT/ncu_run --ncu "$SWAP_NCU" > $OUT/ncu_swap.stdout 2>&1; echo "   ncu rc=$?"
+  NM=lts__t_sector_hit_rate.pct,gpu__time_duration.sum,dram__throughput.avg.pct_of_peak_sustained_elapsed,dram__bytes_read.sum,launch__grid_size,launch__block_size,launch__waves_per_multiprocessor,dram__bytes_write.sum,sm__warps_active.avg.pct_of_peak_sustained_active,sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_active,sm__inst_executed_pipe_xu.avg.pct_of_peak_sustained_active,smsp__issue_active.avg.pct_of_peak_sustained_active,launch__registers_per_thread,launch__occupancy_limit_shared_mem,launch__occupancy_limit_registers,launch__occupancy_limit_warps,l1tex__m_xbar2l1tex_read_bytes.sum.per_second,smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio,smsp__average_warps_issue_stalled_barrier_per_issue_active.ratio,smsp__average_warps_issue_stalled_math_pipe_throttle_per_issue_active.ratio,smsp__average_warps_issue_stalled_mio_throttle_per_issue_active.ratio,smsp__average_warps_issue_stalled_short_scoreboard_per_issue_active.ratio,smsp__average_warps_issue_stalled_wait_per_issue_active.ratio,smsp__average_warps_issue_stalled_not_selected_per_issue_active.ratio,smsp__average_warps_issue_stalled_lg_throttle_per_issue_active.ratio,smsp__average_warps_issue_stalled_dispatch_stall_per_issue_active.ratio,smsp__warps_active.avg.per_cycle_active,sm__cycles_active.avg
+  # one ncu process per item (850395: with several items in one process only the first kernel was profiled)
+  NI=0
+  for IT in $(echo "$SWAP_NCU" | tr ',' ' '); do
+    NI=$((NI+1))
+    timeout 200 ncu --replay-mode ${NCU_REPLAY:-kernel} --nvtx --nvtx-include "x3s/" -k regex:"${NCU_K:-_stage|vp6_kernel}" --clock-control none --metrics $NM --csv --page raw --log-file $OUT/ncu_swap_$NI.csv $PY $VP_DIR/pd/x3_swap.py --out $OUT/ncu_run --ncu "$IT" > $OUT/ncu_swap_$NI.stdout 2>&1; echo "   ncu $IT rc=$?"
+  done
 fi
 if [ -n "${FA3_NCU:-}" ]; then
   timeout 300 ncu --replay-mode application --nvtx --nvtx-include "x3s/" --clock-control none --metrics $NM --csv --page raw --log-file $OUT/ncu_fa3.csv $PY $VP_DIR/pd/x3_swap.py --out $OUT/ncu_run2 --ncu "$FA3_NCU" > $OUT/ncu_fa3.stdout 2>&1; echo "   ncu fa3 rc=$?"

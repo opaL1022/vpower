@@ -18,14 +18,14 @@ for bs in (1, 7, 64, 128):
     q = torch.randn(bs, HQ, D, device=dev, dtype=torch.bfloat16, generator=g)
     ref = flash_attn_with_kvcache(q=q, k_cache=kc, v_cache=vc, page_table=pt, cache_seqlens=lens, cu_seqlens_q=torch.arange(0, bs + 1, device=dev, dtype=torch.int32), max_seqlen_q=1,
                                   softmax_scale=D ** -0.5, causal=True).view(bs, HQ, D).float()
-    for cfg in (204, 206, 208, 402, 403, 404, 406, 802, 1204, 1206, 1402, 1403, 1404, 1406, 1802):
+    for cfg in (402, 1202, 1203, 1402, 1403, 11102, 11103, 11104, 11202, 11203, 11402):
         for sp in (1, 2, 4):
             k = V6(bs, HQ, D, sp, cfg, dev)
             out = k(q, kc, vc, pt, lens, D ** -0.5).float()
             rel = float((out - ref).abs().max() / ref.abs().max()); nan = bool(torch.isnan(out).any())
             r = dict(bs=bs, cfg=cfg, splits=sp, max_rel=rel, nan=nan)
             if rel > 1e-2 or nan: ok = False
-            if cfg in (404, 1404) or rel > 1e-2 or nan: print(json.dumps(r), flush=True)
+            if cfg in (1402, 11202) or rel > 1e-2 or nan: print(json.dumps(r), flush=True)
     # graph replay
     k = V6(bs, HQ, D, 2, 1404, dev); s = torch.cuda.Stream(); buf = torch.empty(bs, HQ, D, device=dev, dtype=torch.bfloat16)
     with torch.cuda.stream(s):

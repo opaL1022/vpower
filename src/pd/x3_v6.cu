@@ -51,13 +51,13 @@ __device__ __forceinline__ void mma16816(float* c, uint32_t a0, uint32_t a1, uin
 __device__ __forceinline__ uint32_t pack_bf16(float lo, float hi) {
   __nv_bfloat162 v = __floats2bfloat162_rn(lo, hi); return *reinterpret_cast<uint32_t*>(&v); }
 
-template <int NW, int STAGES, bool TMA>
+template <int NW, int STAGES, bool TMA, int J>
 __global__ void __launch_bounds__(32 * (NW + 1))
 vp6_kernel(const __grid_constant__ CUtensorMap mapK, const __grid_constant__ CUtensorMap mapV,
            const __nv_bfloat16* __restrict__ Q, const char* __restrict__ K, const char* __restrict__ V,
            const int* __restrict__ PT, const int* __restrict__ SL, __nv_bfloat16* __restrict__ Out,
            float* __restrict__ WO, float* __restrict__ WL, int hq, int hk, int ldpt, int page, int splits, float scale_log2) {
-  constexpr int BN = 16 * NW;
+  constexpr int BN = 16 * NW * J;
   extern __shared__ __align__(128) unsigned char sm[];
   uint64_t* full = (uint64_t*)sm; uint64_t* empty = full + STAGES;
   constexpr int TILEB = TMA ? BN * ROWB : BN * ROWS;               // bytes of one K (or V) stage
@@ -66,7 +66,8 @@ vp6_kernel(const __grid_constant__ CUtensorMap mapK, const __grid_constant__ CUt
   // [NW][(2 + D) * GQA] merge area; aliases the K/V ring when it fits (the ring is idle once every tile is consumed)
   constexpr bool ALIAS = (size_t)NW * (2 + D) * GQA * 4 <= 2 * (size_t)STAGES * TILEB;
   float* mrg = ALIAS ? (float*)kbuf : (float*)(vbuf + (size_t)STAGES * TILEB);
-  const int b = blockIdx.x, h = blockIdx.y, sp = blockIdx.z;
+  // heads fastest: the HK CTAs of one request run side by side, so each 1 KB token row (all heads) is read at about the same time
+  const int h = blockIdx.x, b = blockIdx.y, sp = blockIdx.z;
   const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
   const int seqlen = SL[b];
   const int ntile_all = (seqlen + BN - 1) / BN, per = (ntile_all + splits - 1) / splits;
@@ -123,45 +124,62 @@ vp6_kernel(const __grid_constant__ CUtensorMap mapK, const __grid_constant__ CUt
   for (int i = 0; i < ntile; ++i) {
     int s = i % STAGES; uint32_t ph = (i / STAGES) & 1;
     mbar_wait(&full[s], ph);
-    const int key0 = warp * 16;                                    // this warp's 16 keys of the tile
+    const int key0 = warp * 16 * J;                                // this warp's 16*J keys of the tile
     const uint32_t kst = s32(kbuf + (size_t)s * TILEB), vst = s32(vbuf + (size_t)s * TILEB);
     // byte address of (row r of the tile, 16-B chunk c of the 256-B head row)
     auto addr = [&](uint32_t st, int r, int c) -> uint32_t {
       if constexpr (TMA) return st + (uint32_t)((c >> 3) * BN * 128 + r * 128 + (((c & 7) ^ (r & 7)) << 4));
       else return st + (uint32_t)(r * ROWS + c * 16);
     };
-    float sc[4] = {0.f, 0.f, 0.f, 0.f};
+    float sc[J][4];
     // A = K (keys x dims): mats 0: keys 0-7 dims 0-7 | 1: keys 8-15 dims 0-7 | 2: keys 0-7 dims 8-15 | 3: keys 8-15 dims 8-15
-    const int krow = key0 + ri + (mi & 1) * 8, kch = mi >> 1;
 #pragma unroll
-    for (int kk = 0; kk < 8; ++kk) {
-      uint32_t a0, a1, a2, a3; ldsm_x4(a0, a1, a2, a3, addr(kst, krow, 2 * kk + kch));
-      mma16816(sc, a0, a1, a2, a3, qb[kk][0], qb[kk][1]);
+    for (int j = 0; j < J; ++j) {
+      sc[j][0] = sc[j][1] = sc[j][2] = sc[j][3] = 0.f;
+      const int krow = key0 + 16 * j + ri + (mi & 1) * 8, kch = mi >> 1;
+#pragma unroll
+      for (int kk = 0; kk < 8; ++kk) {
+        uint32_t a0, a1, a2, a3; ldsm_x4(a0, a1, a2, a3, addr(kst, krow, 2 * kk + kch));
+        mma16816(sc[j], a0, a1, a2, a3, qb[kk][0], qb[kk][1]);
+      }
     }
-    // S^T fragment: sc[0..1] = keys g, heads 2t,2t+1 ; sc[2..3] = keys g+8
+    // S^T fragment: sc[j][0..1] = key 16j+g, heads 2t,2t+1 ; sc[j][2..3] = key 16j+g+8
     const int kbase = (t0 + i) * BN + key0;
-    float s0 = (kbase + g < seqlen) ? sc[0] * scale_log2 : -INFINITY, s1 = (kbase + g < seqlen) ? sc[1] * scale_log2 : -INFINITY;
-    float s2 = (kbase + g + 8 < seqlen) ? sc[2] * scale_log2 : -INFINITY, s3 = (kbase + g + 8 < seqlen) ? sc[3] * scale_log2 : -INFINITY;
-    float mx0 = fmaxf(s0, s2), mx1 = fmaxf(s1, s3);
+    float mx0 = -INFINITY, mx1 = -INFINITY;
+#pragma unroll
+    for (int j = 0; j < J; ++j) {
+      const bool v0 = kbase + 16 * j + g < seqlen, v1 = kbase + 16 * j + g + 8 < seqlen;
+      sc[j][0] = v0 ? sc[j][0] * scale_log2 : -INFINITY; sc[j][1] = v0 ? sc[j][1] * scale_log2 : -INFINITY;
+      sc[j][2] = v1 ? sc[j][2] * scale_log2 : -INFINITY; sc[j][3] = v1 ? sc[j][3] * scale_log2 : -INFINITY;
+      mx0 = fmaxf(mx0, fmaxf(sc[j][0], sc[j][2])); mx1 = fmaxf(mx1, fmaxf(sc[j][1], sc[j][3]));
+    }
 #pragma unroll
     for (int o = 4; o < 32; o <<= 1) { mx0 = fmaxf(mx0, __shfl_xor_sync(0xffffffffu, mx0, o)); mx1 = fmaxf(mx1, __shfl_xor_sync(0xffffffffu, mx1, o)); }
     float mn0 = fmaxf(m[0], mx0), mn1 = fmaxf(m[1], mx1);
     float mu0 = mn0 == -INFINITY ? 0.f : mn0, mu1 = mn1 == -INFINITY ? 0.f : mn1;
     float al0 = exp2f(m[0] - mu0), al1 = exp2f(m[1] - mu1);
-    float p0 = exp2f(s0 - mu0), p1 = exp2f(s1 - mu1), p2 = exp2f(s2 - mu0), p3 = exp2f(s3 - mu1);
-    l[0] = l[0] * al0 + p0 + p2; l[1] = l[1] * al1 + p1 + p3;
+    l[0] *= al0; l[1] *= al1;
+    uint32_t pb[J][2];
+#pragma unroll
+    for (int j = 0; j < J; ++j) {
+      float p0 = exp2f(sc[j][0] - mu0), p1 = exp2f(sc[j][1] - mu1), p2 = exp2f(sc[j][2] - mu0), p3 = exp2f(sc[j][3] - mu1);
+      l[0] += p0 + p2; l[1] += p1 + p3;
+      // P^T as B fragment (keys x heads): transpose the two 8x8 bf16 blocks of the S^T accumulator
+      pb[j][0] = movt(pack_bf16(p0, p1)); pb[j][1] = movt(pack_bf16(p2, p3));
+    }
     m[0] = mn0; m[1] = mn1;
 #pragma unroll
     for (int dt = 0; dt < 8; ++dt) { acc[dt][0] *= al0; acc[dt][1] *= al1; acc[dt][2] *= al0; acc[dt][3] *= al1; }
-    // P^T as B fragment (keys x heads): transpose the two 8x8 bf16 blocks of the S^T accumulator
-    const uint32_t pb0 = movt(pack_bf16(p0, p1)), pb1 = movt(pack_bf16(p2, p3));
     // A = V^T (dims x keys) via ldmatrix.trans of V (keys x dims):
     // mats 0: keys 0-7 dims 0-7 | 1: keys 0-7 dims 8-15 | 2: keys 8-15 dims 0-7 | 3: keys 8-15 dims 8-15
-    const int vrow = key0 + ri + (mi >> 1) * 8, vch = mi & 1;
 #pragma unroll
     for (int dt = 0; dt < 8; ++dt) {
-      uint32_t a0, a1, a2, a3; ldsm_x4_t(a0, a1, a2, a3, addr(vst, vrow, 2 * dt + vch));
-      mma16816(acc[dt], a0, a1, a2, a3, pb0, pb1);
+#pragma unroll
+      for (int j = 0; j < J; ++j) {
+        const int vrow = key0 + 16 * j + ri + (mi >> 1) * 8, vch = mi & 1;
+        uint32_t a0, a1, a2, a3; ldsm_x4_t(a0, a1, a2, a3, addr(vst, vrow, 2 * dt + vch));
+        mma16816(acc[dt], a0, a1, a2, a3, pb[j][0], pb[j][1]);
+      }
     }
     __syncwarp();
     if (lane == 0) mbar_arrive(&empty[s]);
@@ -215,6 +233,13 @@ __global__ void vp6_combine(const float* __restrict__ WO, const float* __restric
 #include <map>
 #include <tuple>
 // tensor maps over the [rows, hk*128] bf16 view of a KV pool, box [BN, 64], SWIZZLE_128B (cached per pool and BN)
+#include <cstdlib>
+// VP_V6_L2PROMO = 0 none / 1 64B / 2 128B / 3 256B (default 3)
+static CUtensorMapL2promotion l2promo() {
+  const char* e = getenv("VP_V6_L2PROMO"); int v = e ? atoi(e) : 3;
+  return v == 0 ? CU_TENSOR_MAP_L2_PROMOTION_NONE : v == 1 ? CU_TENSOR_MAP_L2_PROMOTION_L2_64B :
+         v == 2 ? CU_TENSOR_MAP_L2_PROMOTION_L2_128B : CU_TENSOR_MAP_L2_PROMOTION_L2_256B;
+}
 static CUtensorMap make_map(const void* base, long long rows, int hk, int bn) {
   static std::map<std::tuple<const void*, long long, int, int>, CUtensorMap> cache;
   auto key = std::make_tuple(base, rows, hk, bn);
@@ -224,24 +249,24 @@ static CUtensorMap make_map(const void* base, long long rows, int hk, int bn) {
   cuuint64_t strides[1] = {(cuuint64_t)hk * D * 2};
   cuuint32_t box[2] = {64, (cuuint32_t)bn}, es[2] = {1, 1};
   cuTensorMapEncodeTiled(&m, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, 2, const_cast<void*>(base), dims, strides, box, es,
-                         CU_TENSOR_MAP_INTERLEAVE_NONE, CU_TENSOR_MAP_SWIZZLE_128B, CU_TENSOR_MAP_L2_PROMOTION_L2_256B,
+                         CU_TENSOR_MAP_INTERLEAVE_NONE, CU_TENSOR_MAP_SWIZZLE_128B, l2promo(),
                          CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE);
   cache[key] = m; return m;
 }
 
-template <int NW, int STAGES, bool TMA>
+template <int NW, int STAGES, bool TMA, int J = 1>
 static int launch(const void* q, const void* k, const void* v, const int* pt, const int* sl, void* out, float* wo, float* wl,
                   int bs, int hq, int hk, int ldpt, int page, int splits, float scale_log2, long long rows, cudaStream_t st) {
-  constexpr int BN = 16 * NW;
+  constexpr int BN = 16 * NW * J;
   constexpr int TILEB = TMA ? BN * ROWB : BN * ROWS;
   constexpr bool ALIAS = (size_t)NW * (2 + D) * GQA * 4 <= 2 * (size_t)STAGES * TILEB;
   size_t smem = 1024 + 2 * (size_t)STAGES * TILEB + (ALIAS ? 0 : (size_t)NW * (2 + D) * GQA * sizeof(float));
   static bool attr = false;
-  if (!attr) { cudaFuncSetAttribute(vp6_kernel<NW, STAGES, TMA>, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)smem); attr = true; }
+  if (!attr) { cudaFuncSetAttribute(vp6_kernel<NW, STAGES, TMA, J>, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)smem); attr = true; }
   CUtensorMap mk = {}, mv = {};
   if (TMA) { mk = make_map(k, rows, hk, BN); mv = make_map(v, rows, hk, BN); }
-  dim3 grid(bs, hk, splits);
-  vp6_kernel<NW, STAGES, TMA><<<grid, 32 * (NW + 1), smem, st>>>(mk, mv, (const __nv_bfloat16*)q, (const char*)k, (const char*)v, pt, sl,
+  dim3 grid(hk, bs, splits);
+  vp6_kernel<NW, STAGES, TMA, J><<<grid, 32 * (NW + 1), smem, st>>>(mk, mv, (const __nv_bfloat16*)q, (const char*)k, (const char*)v, pt, sl,
       (__nv_bfloat16*)out, wo, wl, hq, hk, ldpt, page, splits, scale_log2);
   if (splits > 1) vp6_combine<<<bs * hq, D, 0, st>>>(wo, wl, (__nv_bfloat16*)out, splits);
   return (int)cudaGetLastError();
@@ -258,8 +283,12 @@ extern "C" int vp6_decode(unsigned long long q, unsigned long long k, unsigned l
   switch (cfg) {
 #define C(nw, stg) case nw * 100 + stg: return launch<nw, stg, false>(Q, Kp, Vp, P, S, O, (float*)wo, (float*)wl, bs, hq, hk, ldpt, page, splits, scale_log2, rows, st); \
                    case 1000 + nw * 100 + stg: return launch<nw, stg, true>(Q, Kp, Vp, P, S, O, (float*)wo, (float*)wl, bs, hq, hk, ldpt, page, splits, scale_log2, rows, st);
-    C(2, 4) C(2, 6) C(2, 8) C(4, 2) C(4, 3) C(4, 4) C(4, 6) C(8, 2)
+    C(2, 2) C(2, 3) C(2, 4) C(2, 6) C(2, 8) C(4, 2) C(4, 3) C(4, 4) C(4, 6) C(8, 2)
 #undef C
+    // 2 x 16-key sub-blocks per consumer warp (one softmax / rescale per 32 keys): cfg 11000 + NW * 100 + STAGES
+#define C2(nw, stg) case 11000 + nw * 100 + stg: return launch<nw, stg, true, 2>(Q, Kp, Vp, P, S, O, (float*)wo, (float*)wl, bs, hq, hk, ldpt, page, splits, scale_log2, rows, st);
+    C2(1, 2) C2(1, 3) C2(1, 4) C2(2, 2) C2(2, 3) C2(4, 2)
+#undef C2
     default: return -2;
   }
 }

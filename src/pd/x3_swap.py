@@ -249,6 +249,10 @@ if __name__ == "__main__":
                 e0.record(s); o = fn(); e1.record(s); torch.cuda.synchronize(); ts.append(e0.elapsed_time(e1) * 1e3)
         return statistics.median(ts), min(ts), max(ts), o
     def mk(c):
+        if isinstance(c, str) and c.startswith("p"):
+            from x3_v6py import V9
+            cfg_, sp_, occ_ = (int(x) for x in c[1:].split("_")[:3])   # p<cfg>_<splits>_<CTAs per SM> -> vp9
+            return lambda k=V9(BS, HQ, D, sp_, cfg_, dev, 0, occ_ * nsm): k(q3, kp, vp, pt, sl, D ** -0.5)
         if isinstance(c, str) and c.startswith("e"):
             from x3_v6py import V8
             cfg_, sp_ = (int(x) for x in c[1:].split("_")[:2])       # e<cfg>_<splits> -> vp8
@@ -272,7 +276,7 @@ if __name__ == "__main__":
     if a.ncu:
         for item in a.ncu.split(","):
             cs, nsm = item.split("|"); nsm = int(nsm)
-            fn = fa3(0 if nsm >= NSM else NSM - nsm, 256) if cs == "fa3" else (mk(cs) if cs[0] in "mcde" else mk(tuple(int(x) for x in cs.split("_"))))
+            fn = fa3(0 if nsm >= NSM else NSM - nsm, 256) if cs == "fa3" else (mk(cs) if cs[0] in "mcdep" else mk(tuple(int(x) for x in cs.split("_"))))
             s = gc_stream(nsm)
             with torch.cuda.stream(s):
                 fn(); torch.cuda.synchronize()
@@ -326,7 +330,7 @@ if __name__ == "__main__":
         for c in space:
             r = rec("swap", mk(c), nsm, 5, {"cfg": cname(c)})
             if "us" in r and not r["nan"] and r["max_rel"] < 2e-2: res.append((r["us"], c))
-        res.sort(); best[nsm] = [c for _, c in res[:3]]
+        res.sort(key=lambda x: x[0]); best[nsm] = [c for _, c in res[:3]]
         for c in best[nsm]: rec("swap_best", mk(c), nsm, a.reps, {"cfg": cname(c)})
     json.dump({str(k): [c if isinstance(c, str) else list(c) for c in v] for k, v in best.items()}, open(os.path.join(a.out, "x3s_best.json"), "w"))
     print("x3s done", flush=True)

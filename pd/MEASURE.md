@@ -2767,3 +2767,28 @@ pd_prio_g_v3 解耦迴圈一步的 CPU 分段（中位數，ms）：
 - 92 SM 本身又比整卡慢 26%（solo 18.0 對 14.3）。兩者相乘，負載下的 prefill 速度和 PRIO 版幾乎一樣，所以 TTFT 沒有改善。
 - 合併延遲變大（11 對 6 ms），因為 decode 在 40 SM 上一步更久。
 - 依「結果不符預期就停」：沒有跑 (a)(b)(c) 全網格，先回報。
+
+## X3（續十三）：修 v6 尾段、追 loader 差距（kernel 線依使用者核准重啟）
+
+### 1. 尾段：split 與 persistent＋atomic 動態領工作（vp9；job 851326；promotion none）
+- **vp9 設計。** v6 改成 persistent，producer 用 `atomicAdd` 領 work item（kv head, request, split）。
+  - 每個 ring stage 在 smem 標上 (item, tile, ntile)，consumer 照 producer 的順序走，ring 跨 item 不停。
+  - 沒有 tile 的 item 由 producer 自己寫結果（輸出 0、lse＝−inf）。
+  - 計數器每次 launch 前用 `cudaMemsetAsync` 歸零，可放進 graph。
+  - 正確性 gate PASS（max rel 4e-3）。
+- **結果。** 括號內是每 SM GB/s／% HBM；p＝vp9，cfg＝J·10000＋NW·100＋STAGES，最後一欄是每 SM CTA 數。
+
+| 設定 | 40 SM | 48 SM | 整卡 |
+|--|--|--|--|
+| v6 1402＋KVS，split 1（參照） | **145.2 µs（69.5／60.6%）** | **129.5** | 115.1 |
+| v6 1402＋KVS，split 2 | 167.5（60.2／52.5%） | 155.9 | 121.0 |
+| v6 1402＋KVS，split 3 | 186.3（54.2／47.2%） | 166.0 | 123.2 |
+| vp9 20202，split 1，每 SM 3 個 | 160.4（62.9／54.8%） | 138.8 | 122.4 |
+| vp9 10202，split 2，每 SM 5 個 | 172.4（58.6／51.0%） | 155.8 | 126.4 |
+| vp9 20202，split 2／3／4／6 | 183.0／200.2／215.3／252.7 | 166.9～216.6 | 124.0～129.6 |
+| v3 N128 | 159.8（63.2／55.0%） | 138.0 | 117.2 |
+
+- **判讀。【已證：全部變慢】**
+  - **split 愈多愈慢，persistent 與否都一樣。** 1402 split 2 就慢 15%，比尾段能拿回的 7% 還多。所以每個 item 的固定成本（換 item 時載入 Q、結束時的合併 epilogue、split＞1 的 combine）比尾段損失大。【推論】
+  - vp9 不 split 也慢了 10%（160 vs 145）。原因是合併區不能借用 ring，而 1402 形狀在 persistent 時每 SM 只能放 2 個 CTA，只好改用 20202 形狀，再加上動態領工作的成本。
+  - 尾段 7% 目前拿不回來。要先把每個 item 的固定成本降下來（例如 epilogue 不經 smem、Q 預先載入），split 才划算。

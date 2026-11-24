@@ -55,3 +55,20 @@ class V8(V6):
                           float(scale) * 1.4426950408889634, self.cfg, torch.cuda.current_stream().cuda_stream, kp.shape[0] * page)
         if rc != 0: raise RuntimeError(f"vp8_decode rc={rc}")
         return o
+class V9(V6):
+    """vp9: persistent v6 with dynamic (atomic) item claiming. cfg = J*10000 + NW*100 + STAGES; pgrid = CTAs"""
+    def __init__(self, bs, hq, d, splits, cfg, dev, flags=0, pgrid=0):
+        super().__init__(bs, hq, d, splits, cfg, dev, flags, pgrid)
+        self.ctr = torch.zeros(16, device=dev, dtype=torch.int32)
+    def __call__(self, q, kp, vp, pt, sl, scale, out=None):
+        o = self.out if out is None else out
+        bs, hq, d = q.shape; page, hk = kp.shape[1], kp.shape[2]
+        L = lib()
+        if not hasattr(L, "_v9"):
+            L.vp9_decode.restype = ctypes.c_int; L.vp9_decode.argtypes = L.vp6_decode.argtypes + [ctypes.c_ulonglong, ctypes.c_int]; L._v9 = True
+        rc = L.vp9_decode(q.data_ptr(), kp.data_ptr(), vp.data_ptr(), pt.data_ptr(), sl.data_ptr(), o.data_ptr(),
+                          self.wo.data_ptr(), self.wl.data_ptr(), bs, hq, hk, pt.stride(0), page, self.splits,
+                          float(scale) * 1.4426950408889634, self.cfg, torch.cuda.current_stream().cuda_stream, kp.shape[0] * page,
+                          self.ctr.data_ptr(), self.pgrid)
+        if rc != 0: raise RuntimeError(f"vp9_decode rc={rc}")
+        return o

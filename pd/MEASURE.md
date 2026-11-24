@@ -2350,3 +2350,93 @@ bs=64 與 prefill 512 的拆帳同樣是 MoE 與 attention 各 +25%～+40%（全
   - 每列 128 B 的 box 觸發 256 B promotion 時，會把同一列另一半一起拉進來；但另一半本來就由第二個 box 去讀。所以這是「重複的 L2 請求」，不是多讀 DRAM。
 - **效果。** 關掉 promotion：40 SM −1.9%（ncu 時間），整卡 −4.6%。`x3_v6.cu` 的預設已改成 none（`VP_V6_L2PROMO` 預設 0）。整卡 ncu 時間是 v6 97.4 vs v3 93.8 µs，v6 仍慢 3.8%，分派規則不變。
 - **每 SM GB/s 對 158 的比例。** 40 SM 時 v6 是 403.7 MB／127.0 µs／40＝79.5 GB/s（50% of 158），v3 是 66 GB/s（42%）。
+
+## pd_prio_g 的 TPOT 底線：decode 步之間的 GPU 空檔（job 850655 hgpn？，單卡兩臂；(a) solo＋13 req/s）
+
+**方法。**
+- `src/pyhook12`（＝pyhook11＋兩種紀錄）：
+  - `VP_FWDLOG`：每次 `ModelRunner.forward` 前後在當前 stream 記 CUDA event，可算出同一條 stream 上兩次 forward 之間的 GPU 空檔。overlap 與否都適用。
+  - `VP_LOOPLOG`：解耦迴圈每個 decode 步各段的 CPU 時間，以及 decode stream 上 event 量到的 GPU 時間與空檔。
+- 紀錄在 `results/a0/gaplog_850655/`。
+
+| | decode→decode GPU 空檔 中位數／p90（ms） | forward 跨度（ms） | TPOT p50（bench） |
+|--|--|--|--|
+| pd_prio_g_v3，solo（bs=1） | **0.68／0.77** | 3.85 | 4.55 |
+| pd_prio_g_v3，bs 30～60 | 1.17／1.47 | 9.84 | — |
+| mixed4096_v3（overlap 開），solo | **0.027／0.031** | 3.59 | 3.60 |
+| mixed4096_v3，bs 30～60 | 0.032／0.047 | 9.47 | — |
+
+pd_prio_g_v3 解耦迴圈一步的 CPU 分段（中位數，ms）：
+
+| 情況 | recv | 組 prefill | update_running_batch | run_batch 送出 | 等 GPU | process_batch_result | GPU 空檔 |
+|--|--:|--:|--:|--:|--:|--:|--:|
+| solo，沒有 prefill 在途 | 0.055 | 0.018 | 0.239 | 0.548 | 3.46 | 0.172 | 0.53 |
+| bs 30～60，沒有 prefill 在途 | 0.062 | 0.019 | 0.295 | 0.633 | 9.40 | 0.575 | 1.03 |
+| bs 30～60，prefill 在途 | 0.067 | 0 | 0.315 | 0.653 | 16.2 | 0.601 | 1.16（p90 2.96） |
+
+**觀察。【已證】**
+- solo 的 TPOT 差是 4.55 − 3.60 = 0.95 ms，可以這樣拆：
+  - decode 步之間的 GPU 空檔 0.68 ms：前一步 sync 回來到下一步開始之間，update_running_batch＋送出前段＋process_batch_result 的 CPU 時間。
+  - forward 跨度多出 0.26 ms（3.85 對 3.59）：forward 內部 graph replay 之前的 CPU 準備。overlap 時這段藏在前一步的 GPU 時間裡。
+  - 兩者相加 0.94 ms，等於 TPOT 差。
+- mixed4096（overlap 開）的空檔只有 0.03 ms：CPU 工作完全藏在 GPU 後面。
+- bs 30～60 時空檔變成 1.0～1.2 ms。prefill 在途時 p90 到 3 ms，推論是 prefill worker thread 搶 GIL。
+
+**結論。** pd_prio_g 的 TPOT 底線高，全部來自 decode 端沒有 CPU／GPU overlap。下一步：在解耦迴圈的 decode 端接上 SGLang 的 overlap schedule。
+
+## X3（續十）第 1 項：L2 prefetch 路徑系統掃描（`src/pd/x3pf.cu`，jobs 850692、850715 hgpn022）
+
+- **方法。** 單一 kernel，跑在 NSM 個 SM 的 green context 上。
+  - CTA 依 `%smid` 決定角色：
+    - **讀取者**：一個 thread 用 TMA bulk copy 依序讀自己的段落，S 層 smem 環，最小 consumer（只等 mbarrier 再重發）；
+    - **專用預取者**（mode 3）：每個讀取者有自己的 done 計數，預取者據此保持領先。
+  - 預取模式：
+    - mode 1：讀取者的同一個 thread 自己發；
+    - mode 2：讀取者 CTA 內另開一個 producer warp，依 smem 進度領先；
+    - mode 3：k 個專用 SM。
+  - 領先距離 L（窗口之後再多 L 個 chunk）＝1～16；每次 prefetch 大小 P＝4／16／64 KB。
+  - 資料配置：`il0` 是每個讀取者一個連續 16 MB 段（＝decode attention 的情形）；`il1` 是所有讀取者交錯走同一塊區域（＝X1 的 x3bw）。
+  - 干擾：另一個 8-SM green context 跑 16 B 串流讀，單獨時 1.27 TB/s（27.7% HBM）。
+  - 每點 3 次取中位數，跑前先 flush L2，所有臂的覆蓋檢查都 ok。
+  - 每 SM GB/s＝總位元組 ÷ 時間 ÷ 讀取者 SM 數；百分比是相對每 SM 上限 158。
+
+**基準（不預取）：每 SM 讀取 GB/s（佔 158 的 %），40 SM，il0**
+
+| 每 SM CTA 數 bps | chunk 8 KB（S＝2／4／8） | 16 KB（S＝2／4／8） | 32 KB（S＝2／4） |
+|--:|--|--|--|
+| 1 | 25／29／29（16～19%） | 44／57／58（28～37%） | 71／96（45%／61%） |
+| 2 | 46／57／58 | 74／96 | 96 |
+| 3 | 63／78／80 | 90／95 | 96 |
+| 4 | 75／96 | 96 | — |
+
+- 40 SM 最高約 **96 GB/s/SM（61% of 158），等於 3.84 TB/s（84% HBM）**；48 SM 是 87 GB/s/SM（55%，91% HBM）；整卡 34 GB/s/SM（97% HBM）。il1 和 il0 一樣或略差。
+- **最重要的觀察【已證】：** 單一 CTA 的讀取速率幾乎只取決於 chunk 大小，和在途 chunk 數 S 無關。
+  - 8 KB chunk 時，S 從 4 加到 8，速率都是 29 GB/s；16 KB 時 S 4→8 是 57→58。
+  - 換算下來，每個 CTA 每秒大約只完成 3.5～3.6 M 個 bulk op（8 KB：29 GB/s；16 KB：58 GB/s）。
+  - 每 SM 多放 CTA 則線性變快（bps 1→2→3→4：29→57→78→96）。
+  - 所以在 40 SM 時，限制讀取的不是「落地空間 ÷ 延遲」，而是**每個發 op 的 CTA 每秒能完成多少個 TMA bulk op**。同一個 CTA 發的 bulk op 實際上近乎依序完成。這個機制是推論；「與 S 無關」這個現象已證。
+- **這解釋了 v6 的上限。【推論，數字吻合】** v6 每個 64-key tile 發 4 個 8 KB 的 box（K、V 各 2 個），每 SM 3 個 CTA。預估 29×3≈88 GB/s/SM，實測 79.5 GB/s/SM（850676）。
+
+**預取各模式（40 SM，讀取者 bps 1、c16K、S4，基準 57 GB/s/SM）**
+
+| 模式 | 讀取者每 SM GB/s（範圍，L 1～16、P 4～64 KB） | 對 L 的敏感度 | 判讀 |
+|--|--|--|--|
+| 1 同一個 thread 發 | 25～48（最佳也比基準 −16%） | 無（48.1／48.1／48.2／48.0／47.7） | prefetch op 和讀取的 bulk op 排同一條佇列，直接吃掉讀取者的 op 速率 |
+| 2 同 CTA 的 producer warp | 49～58（最佳等於基準） | 無 | 讀取者沒有變快，因為它的限制不是延遲 |
+| 3 專用 k 個 SM（總數 40） | k＝8：58（等於基準），總頻寬 40.5% HBM（只剩 32 個讀取者）；k＝2／4：總頻寬 11%／21% | — | k 小時預取者發不完（每 SM 約 231 GB/s），而且 harness 落後時沒有跳過已讀資料，把 kernel 時間拉長（harness 缺陷，k＝2／4 的總頻寬數字不採用）。讀取者自己的速率從來沒有超過基準 |
+
+- 48 SM 結果相同：mode 2 最佳 58，mode 1 最佳 48。整卡時 prefetch 讓 HBM 從 97% 降到 87～90%。
+- **干擾。** 加上 8-SM 串流讀之後：
+  - bps 1 讀取者從 57 掉到 55.5 GB/s/SM，干擾端拿到 1.14 TB/s；
+  - bps 3 讀取者從 95 掉到 75 GB/s/SM，干擾端降到 0.63 TB/s。
+  - 有預取的各模式在干擾下都沒有比基準好（mode 2 是 50 vs 58）。
+  - 「預取資料在用到前被擠出 L2」這件事沒有單獨驗證，因為預取在沒有干擾時就已經沒有效益。
+- **先前三次失敗的解釋。**
+  - (a) 自己發 prefetch，64 SM 才到 80%：預取 op 和讀取 op 共用同一個 CTA 的 bulk op 速率。這是**請求介面（op 速率）被佔**，不是距離問題，因為 L 怎麼調都一樣。【已證：現象】
+  - (b) 8 個專用 SM，56 SM 才到 80%：讀取者速率不受預取影響，專用 SM 只是少了讀取者。另外 8 個預取 SM 最多約 1.85 TB/s，讀取者一多就跟不上。【已證】
+  - (c) fused_moe 一次發一大塊，變慢 23～30%：和 (a) 同一個機制，大塊 prefetch 佔住了發 op 的 thread／佇列。【推論】
+- **結論。**
+  - 在這台機器的讀取路徑上，L2 prefetch 不能提高讀取者的每 SM 速率。【已證，40／48 SM】
+  - 要提高 40 SM 的速率，**槓桿是「每 CTA 每秒的 op 數 × 每個 op 的大小」**：用更大的 TMA op（一個 3-D box 取完一個 16～32 KB 的 tile），並讓每 SM 有更多發 op 的 CTA。
+  - 天花板：40 SM 約 96 GB/s/SM（61% of 158，84% HBM）。158 是少數 SM 時的每 SM 上限，40 SM 時 HBM 本身就先到頂（40×158＞峰值）；以 4,591 GB/s 換算，40 SM 的極限是 115 GB/s/SM（73% of 158）。
+- **下一步：** 把 v6 的每個 tile 從 4 個 8 KB box 改成 2 個 16 KB（或 32 KB）的 3-D box（K、V 各一個），每 SM 3～4 個 CTA。預期每 CTA 速率約翻倍，40 SM 可接近 96 GB/s/SM。

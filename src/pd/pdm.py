@@ -1148,6 +1148,7 @@ def dgsms(mr, reps, ns):
     import deep_gemm
     layers = mr.model.model.layers
     d0 = deep_gemm.get_num_sms()
+    ref_out = {}
     mods = {"qkv": [l.self_attn.qkv_proj for l in layers], "o": [l.self_attn.o_proj for l in layers]}
     for n in ns:
         X = {k: torch.randn(n, v[0].input_size, device="cuda", dtype=torch.bfloat16) for k, v in mods.items()}
@@ -1165,7 +1166,11 @@ def dgsms(mr, reps, ns):
                     e1.record(); torch.cuda.synchronize(); return e0.elapsed_time(e1)
                 one(); one()
                 t = [one() for _ in range(reps)]
-                dump("dgsms.jsonl", dict(n=n, num_sms=nsm, default=d0, mod=k, ms=t, med=statistics.median(t)))
+                # bitwise check against the default num_sms (layer 0 output; the default comes first in sms_list)
+                y = ms[0](X[k]); y = y[0] if isinstance(y, tuple) else y
+                if nsm == d0: ref_out[(n, k)] = y.clone()
+                same = bool(torch.equal(y, ref_out[(n, k)])) if (n, k) in ref_out else None
+                dump("dgsms.jsonl", dict(n=n, num_sms=nsm, default=d0, mod=k, ms=t, med=statistics.median(t), bitwise_eq_default=same))
                 if os.environ.get("VP_DG_NVTX"):
                     # one labelled call (layer 0) for ncu / DG_PRINT_CONFIGS attribution
                     torch.cuda.synchronize(); print(f"[vp] DG call {k} n={n} num_sms={nsm}", flush=True)

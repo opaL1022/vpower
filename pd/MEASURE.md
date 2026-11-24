@@ -2440,3 +2440,30 @@ pd_prio_g_v3 解耦迴圈一步的 CPU 分段（中位數，ms）：
   - 要提高 40 SM 的速率，**槓桿是「每 CTA 每秒的 op 數 × 每個 op 的大小」**：用更大的 TMA op（一個 3-D box 取完一個 16～32 KB 的 tile），並讓每 SM 有更多發 op 的 CTA。
   - 天花板：40 SM 約 96 GB/s/SM（61% of 158，84% HBM）。158 是少數 SM 時的每 SM 上限，40 SM 時 HBM 本身就先到頂（40×158＞峰值）；以 4,591 GB/s 換算，40 SM 的極限是 115 GB/s/SM（73% of 158）。
 - **下一步：** 把 v6 的每個 tile 從 4 個 8 KB box 改成 2 個 16 KB（或 32 KB）的 3-D box（K、V 各一個），每 SM 3～4 個 CTA。預期每 CTA 速率約翻倍，40 SM 可接近 96 GB/s/SM。
+
+### 第 1 項延伸：把結論套回 v6——3-D box、loader 上限、共用深環（jobs 850729、850743；850729 的 promotion 是 256 B，850743 是 none）
+- **3-D box（B3）。** 每個 tile 的 K、V 各用 1 個 3-D box 取（dims＝64 elem／rows／2·hk 半個 head，box＝64×BN×2）。smem 配置和兩個 2-D box 完全一樣，但 bulk op 數減半。
+  - 正確性 gate PASS。
+  - 40 SM 下 1402＋KVS：B3 139.1 µs，2-D 139.1 µs（850729），**沒有差別**。所以 v6 現在的限制不是每 CTA 的 op 速率。【已證】
+- **loader 上限（診斷用 flags&8＝consumer 不計算，只等 barrier 就釋放，輸出不正確）。**
+
+| 設定（40 SM） | 不計算（NC） | 有計算 | NC 每 SM GB/s（% of 158） | 有計算每 SM GB/s（% of 158） |
+|--|--:|--:|--:|--:|
+| 1402 KVS（每 SM 3 個 CTA，2 stage） | 120.6 µs | 140.4 µs | 83.7（53%） | **71.9（46%）** |
+| 1402 KVS B3 | 121.4 | 140.5 | 83.1 | 71.8 |
+| 1203 KVS B3（每 SM 4 個 CTA，3 stage） | 122.0 | 152.7 | 82.7 | 66.1 |
+| 1803 KVS B3 PERSIST（每 SM 1 個 CTA、3×64 KB 深環、8 個 consumer warp） | **116.0** | 153.3 | **87.0（55%）** | 65.8 |
+| 11403 KVS B3 PERSIST（同上，每 warp 32 key） | **114.8** | 176.7 | **87.9（56%）** | 57.1 |
+| 1803 KVS B3（非 persistent） | 136.1 | 160.9 | 74.1 | 62.7 |
+| v3（同 job） | — | 157.2 | — | 64.2（41%） |
+
+  - 48 SM：NC 最佳是 11403／1803 persistent，約 109 µs（77 GB/s/SM）；有計算時最佳是 1402 KVS 125.0（67.3）。
+  - 整卡（promotion none）：1203 KVS B3 106.7 µs，v3 104.5（v6 慢 2.1%）。
+- **判讀。**
+  - **(i) loader 本身的上限是 83～88 GB/s/SM（53～56% of 158）【已證】**，低於 x3pf 連續段讀的 96。差別是存取型態：v6 每個 CTA 只讀每個 1 KB token 列裡自己 head 的 256 B（4 個 kv head 交錯）。【推論】
+  - **(ii) 計算再吃掉 15%**（1402：120.6→140.4 µs）。共用深環的 persistent 版 loader 最好（116 µs），但每 SM 只有 8 個 consumer warp，計算跟不上（153 µs）。
+  - 所以第 3 項（共用 pool）要成立，consumer warp 必須夠多。每 SM 單一 CTA 時，consumer 至少要 12～16 個 warp，才能和現在 3 CTA×4 warp 的計算吞吐打平。【推論】
+- **下一步（第 3 項）。**
+  - persistent、每 SM 1 個 CTA。producer 一個 warp，consumer 16 個 warp 分成 4 組，每組獨立處理一個 work item（各自的 m／l／acc），共用同一個深環。
+  - 每組各自占用環上的 slot（環上 slot 依 work item 輪流分配），這樣既保有深環的在途量（loader 87 GB/s/SM），又有 16 個 warp 的計算吞吐。
+  - 存取型態造成的 loader 上限（i）另外處理：可以一個 CTA 讀整個 1 KB token 列（同一個 request 的 4 個 kv head 一起做）。

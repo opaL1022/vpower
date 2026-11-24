@@ -39,6 +39,9 @@ __device__ __forceinline__ void bulk_g2s(void* dst, const void* src, uint32_t by
 __device__ __forceinline__ void tma2d(void* dst, const CUtensorMap* map, int x, int y, uint64_t* bar) {
   asm volatile("cp.async.bulk.tensor.2d.shared::cluster.global.mbarrier::complete_tx::bytes [%0], [%1, {%2, %3}], [%4];"
                :: "r"(s32(dst)), "l"(map), "r"(x), "r"(y), "r"(s32(bar)) : "memory"); }
+__device__ __forceinline__ void tma3d(void* dst, const CUtensorMap* map, int x, int y, int z, uint64_t* bar) {
+  asm volatile("cp.async.bulk.tensor.3d.shared::cluster.global.mbarrier::complete_tx::bytes [%0], [%1, {%2, %3, %4}], [%5];"
+               :: "r"(s32(dst)), "l"(map), "r"(x), "r"(y), "r"(z), "r"(s32(bar)) : "memory"); }
 __device__ __forceinline__ void ldsm_x4(uint32_t& r0, uint32_t& r1, uint32_t& r2, uint32_t& r3, uint32_t addr) {
   asm volatile("ldmatrix.sync.aligned.m8n8.x4.shared.b16 {%0,%1,%2,%3}, [%4];" : "=r"(r0), "=r"(r1), "=r"(r2), "=r"(r3) : "r"(addr)); }
 __device__ __forceinline__ void ldsm_x4_t(uint32_t& r0, uint32_t& r1, uint32_t& r2, uint32_t& r3, uint32_t addr) {
@@ -55,13 +58,16 @@ __device__ __forceinline__ uint32_t pack_bf16(float lo, float hi) {
 // PERSIST: the grid is smaller than the work; each CTA walks work items w = blockIdx.x, + gridDim.x, ... (item =
 //   (kv head, request, split), heads fastest) and the producer keeps the ring running across items, so a CTA's next
 //   item is already loading while the consumers do the previous item's epilogue. The merge area cannot alias the ring.
-template <int NW, int STAGES, bool TMA, int J, bool KVS = false, bool PERSIST = false>
+// B3: one 3-D TMA box per K (and per V) tile -- dims (64 elems, rows, 2*hk half-heads), box (64, BN, 2) -> the same
+//     [2][BN][64] swizzled smem layout as two 2-D boxes, in half the bulk ops (X3 cont. 10: a CTA completes ~3.5 M
+//     bulk ops/s whatever their size, so bytes per op set the per-CTA rate).
+template <int NW, int STAGES, bool TMA, int J, bool KVS = false, bool PERSIST = false, bool B3 = false>
 __global__ void __launch_bounds__(32 * (NW + 1))
 vp6_kernel(const __grid_constant__ CUtensorMap mapK, const __grid_constant__ CUtensorMap mapV,
            const __nv_bfloat16* __restrict__ Q, const char* __restrict__ K, const char* __restrict__ V,
            const int* __restrict__ PT, const int* __restrict__ SL, __nv_bfloat16* __restrict__ Out,
            float* __restrict__ WO, float* __restrict__ WL, int hq, int hk, int ldpt, int page, int splits, float scale_log2,
-           int bs) {
+           int bs, int nocomp) {
   constexpr int BN = 16 * NW * J;
   extern __shared__ __align__(128) unsigned char sm[];
   uint64_t* full = (uint64_t*)sm; uint64_t* empty = full + STAGES; uint64_t* fullv = empty + STAGES;
@@ -107,8 +113,13 @@ vp6_kernel(const __grid_constant__ CUtensorMap mapK, const __grid_constant__ CUt
       if constexpr (TMA) {
         if (lane == 0) {
           const int y = pg * page + (n0 % page);
-          for (int hf = 0; hf < 2; ++hf) tma2d(kbuf + (size_t)s * TILEB + hf * BN * 128, &mapK, h * D + hf * 64, y, &full[s]);
-          for (int hf = 0; hf < 2; ++hf) tma2d(vbuf + (size_t)s * TILEB + hf * BN * 128, &mapV, h * D + hf * 64, y, KVS ? &fullv[s] : &full[s]);
+          if (B3) {
+            tma3d(kbuf + (size_t)s * TILEB, &mapK, 0, y, 2 * h, &full[s]);
+            tma3d(vbuf + (size_t)s * TILEB, &mapV, 0, y, 2 * h, KVS ? &fullv[s] : &full[s]);
+          } else {
+            for (int hf = 0; hf < 2; ++hf) tma2d(kbuf + (size_t)s * TILEB + hf * BN * 128, &mapK, h * D + hf * 64, y, &full[s]);
+            for (int hf = 0; hf < 2; ++hf) tma2d(vbuf + (size_t)s * TILEB + hf * BN * 128, &mapV, h * D + hf * 64, y, KVS ? &fullv[s] : &full[s]);
+          }
         }
       } else {
         size_t base = ((size_t)pg * page + (n0 % page)) * rowpitch + (size_t)h * ROWB;
@@ -143,6 +154,12 @@ vp6_kernel(const __grid_constant__ CUtensorMap mapK, const __grid_constant__ CUt
   for (int i = 0; i < ntile; ++i, ++it) {
     int s = it % STAGES; uint32_t ph = (it / STAGES) & 1;
     mbar_wait(&full[s], ph);
+    if (nocomp) {   // diagnostic (flags & 8): loader ceiling -- consume every tile without computing (output is garbage)
+      if (KVS) mbar_wait(&fullv[s], ph);
+      __syncwarp();
+      if (lane == 0) mbar_arrive(&empty[s]);
+      continue;
+    }
     const int key0 = warp * 16 * J;                                // this warp's 16*J keys of the tile
     const uint32_t kst = s32(kbuf + (size_t)s * TILEB), vst = s32(vbuf + (size_t)s * TILEB);
     // byte address of (row r of the tile, 16-B chunk c of the 256-B head row)
@@ -263,6 +280,20 @@ static CUtensorMapL2promotion l2promo() {
   return v == 0 ? CU_TENSOR_MAP_L2_PROMOTION_NONE : v == 1 ? CU_TENSOR_MAP_L2_PROMOTION_L2_64B :
          v == 2 ? CU_TENSOR_MAP_L2_PROMOTION_L2_128B : CU_TENSOR_MAP_L2_PROMOTION_L2_256B;
 }
+static int g_map_err = 0;
+static CUtensorMap make_map3(const void* base, long long rows, int hk, int bn) {
+  static std::map<std::tuple<const void*, long long, int, int>, CUtensorMap> cache;
+  auto key = std::make_tuple(base, rows, hk, bn);
+  auto it = cache.find(key); if (it != cache.end()) return it->second;
+  CUtensorMap m;
+  cuuint64_t dims[3] = {64, (cuuint64_t)rows, (cuuint64_t)2 * hk};
+  cuuint64_t strides[2] = {(cuuint64_t)hk * D * 2, 128};
+  cuuint32_t box[3] = {64, (cuuint32_t)bn, 2}, es[3] = {1, 1, 1};
+  CUresult r = cuTensorMapEncodeTiled(&m, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, 3, const_cast<void*>(base), dims, strides, box, es,
+                         CU_TENSOR_MAP_INTERLEAVE_NONE, CU_TENSOR_MAP_SWIZZLE_128B, l2promo(), CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE);
+  if (r != CUDA_SUCCESS) g_map_err = (int)r;
+  cache[key] = m; return m;
+}
 static CUtensorMap make_map(const void* base, long long rows, int hk, int bn) {
   static std::map<std::tuple<const void*, long long, int, int>, CUtensorMap> cache;
   auto key = std::make_tuple(base, rows, hk, bn);
@@ -277,21 +308,24 @@ static CUtensorMap make_map(const void* base, long long rows, int hk, int bn) {
   cache[key] = m; return m;
 }
 
-template <int NW, int STAGES, bool TMA, int J = 1, bool KVS = false, bool PERSIST = false>
+template <int NW, int STAGES, bool TMA, int J = 1, bool KVS = false, bool PERSIST = false, bool B3 = false>
 static int launch(const void* q, const void* k, const void* v, const int* pt, const int* sl, void* out, float* wo, float* wl,
                   int bs, int hq, int hk, int ldpt, int page, int splits, float scale_log2, long long rows, cudaStream_t st,
-                  int pgrid = 0) {
+                  int pgrid = 0, int nocomp = 0) {
   constexpr int BN = 16 * NW * J;
   constexpr int TILEB = TMA ? BN * ROWB : BN * ROWS;
   constexpr bool ALIAS = !PERSIST && (size_t)NW * (2 + D) * GQA * 4 <= 2 * (size_t)STAGES * TILEB;
   size_t smem = 1024 + 2 * (size_t)STAGES * TILEB + (ALIAS ? 0 : (size_t)NW * (2 + D) * GQA * sizeof(float));
   static bool attr = false;
-  if (!attr) { cudaFuncSetAttribute(vp6_kernel<NW, STAGES, TMA, J, KVS, PERSIST>, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)smem); attr = true; }
+  if (!attr) { cudaFuncSetAttribute(vp6_kernel<NW, STAGES, TMA, J, KVS, PERSIST, B3>, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)smem); attr = true; }
   CUtensorMap mk = {}, mv = {};
-  if (TMA) { mk = make_map(k, rows, hk, BN); mv = make_map(v, rows, hk, BN); }
+  if (TMA) {
+    if (B3) { mk = make_map3(k, rows, hk, BN); mv = make_map3(v, rows, hk, BN); if (g_map_err) return 1000 + g_map_err; }
+    else { mk = make_map(k, rows, hk, BN); mv = make_map(v, rows, hk, BN); }
+  }
   dim3 grid = PERSIST ? dim3(min(pgrid > 0 ? pgrid : 1, hk * bs * splits)) : dim3(hk, bs, splits);
-  vp6_kernel<NW, STAGES, TMA, J, KVS, PERSIST><<<grid, 32 * (NW + 1), smem, st>>>(mk, mv, (const __nv_bfloat16*)q, (const char*)k, (const char*)v, pt, sl,
-      (__nv_bfloat16*)out, wo, wl, hq, hk, ldpt, page, splits, scale_log2, bs);
+  vp6_kernel<NW, STAGES, TMA, J, KVS, PERSIST, B3><<<grid, 32 * (NW + 1), smem, st>>>(mk, mv, (const __nv_bfloat16*)q, (const char*)k, (const char*)v, pt, sl,
+      (__nv_bfloat16*)out, wo, wl, hq, hk, ldpt, page, splits, scale_log2, bs, nocomp);
   if (splits > 1) vp6_combine<<<bs * hq, D, 0, st>>>(wo, wl, (__nv_bfloat16*)out, splits);
   return (int)cudaGetLastError();
 }
@@ -317,7 +351,8 @@ extern "C" int vp6_decode(unsigned long long q, unsigned long long k, unsigned l
   }
 }
 
-// vp6_decode2: cfg as above (TMA configs only) plus flags: 1 = KVS (separate K / V mbarriers), 2 = PERSIST with
+// vp6_decode2: cfg as above (TMA configs only) plus flags: 1 = KVS (separate K / V mbarriers), 4 = B3 (one 3-D box per
+// K / V tile; not with PERSIST), 2 = PERSIST with
 // pgrid CTAs (the caller passes partition SMs x CTAs per SM). Persistent configs keep the merge area separate.
 extern "C" int vp6_decode2(unsigned long long q, unsigned long long k, unsigned long long v, unsigned long long pt,
                            unsigned long long sl, unsigned long long out, unsigned long long wo, unsigned long long wl,
@@ -326,14 +361,19 @@ extern "C" int vp6_decode2(unsigned long long q, unsigned long long k, unsigned 
   if (hq != hk * GQA) return -1;
   auto Q = (const void*)q; auto Kp = (const void*)k; auto Vp = (const void*)v;
   auto P = (const int*)pt; auto S = (const int*)sl; auto O = (void*)out; auto st = (cudaStream_t)stream;
-  const int key = cfg * 10 + (flags & 3);
+  const int key = cfg * 10 + (flags & 7); const int nc = (flags & 8) ? 1 : 0;
   switch (key) {
 #define C3(c, nw, stg, j) \
-    case c * 10 + 0: return launch<nw, stg, true, j, false, false>(Q, Kp, Vp, P, S, O, (float*)wo, (float*)wl, bs, hq, hk, ldpt, page, splits, scale_log2, rows, st, pgrid); \
-    case c * 10 + 1: return launch<nw, stg, true, j, true, false>(Q, Kp, Vp, P, S, O, (float*)wo, (float*)wl, bs, hq, hk, ldpt, page, splits, scale_log2, rows, st, pgrid); \
-    case c * 10 + 2: return launch<nw, stg, true, j, false, true>(Q, Kp, Vp, P, S, O, (float*)wo, (float*)wl, bs, hq, hk, ldpt, page, splits, scale_log2, rows, st, pgrid); \
-    case c * 10 + 3: return launch<nw, stg, true, j, true, true>(Q, Kp, Vp, P, S, O, (float*)wo, (float*)wl, bs, hq, hk, ldpt, page, splits, scale_log2, rows, st, pgrid);
+    case c * 10 + 0: return launch<nw, stg, true, j, false, false>(Q, Kp, Vp, P, S, O, (float*)wo, (float*)wl, bs, hq, hk, ldpt, page, splits, scale_log2, rows, st, pgrid, nc); \
+    case c * 10 + 1: return launch<nw, stg, true, j, true, false>(Q, Kp, Vp, P, S, O, (float*)wo, (float*)wl, bs, hq, hk, ldpt, page, splits, scale_log2, rows, st, pgrid, nc); \
+    case c * 10 + 2: return launch<nw, stg, true, j, false, true>(Q, Kp, Vp, P, S, O, (float*)wo, (float*)wl, bs, hq, hk, ldpt, page, splits, scale_log2, rows, st, pgrid, nc); \
+    case c * 10 + 3: return launch<nw, stg, true, j, true, true>(Q, Kp, Vp, P, S, O, (float*)wo, (float*)wl, bs, hq, hk, ldpt, page, splits, scale_log2, rows, st, pgrid, nc); \
+    case c * 10 + 4: return launch<nw, stg, true, j, false, false, true>(Q, Kp, Vp, P, S, O, (float*)wo, (float*)wl, bs, hq, hk, ldpt, page, splits, scale_log2, rows, st, pgrid, nc); \
+    case c * 10 + 5: return launch<nw, stg, true, j, true, false, true>(Q, Kp, Vp, P, S, O, (float*)wo, (float*)wl, bs, hq, hk, ldpt, page, splits, scale_log2, rows, st, pgrid, nc); \
+    case c * 10 + 6: return launch<nw, stg, true, j, false, true, true>(Q, Kp, Vp, P, S, O, (float*)wo, (float*)wl, bs, hq, hk, ldpt, page, splits, scale_log2, rows, st, pgrid, nc); \
+    case c * 10 + 7: return launch<nw, stg, true, j, true, true, true>(Q, Kp, Vp, P, S, O, (float*)wo, (float*)wl, bs, hq, hk, ldpt, page, splits, scale_log2, rows, st, pgrid, nc);
     C3(1402, 4, 2, 1) C3(1403, 4, 3, 1) C3(1202, 2, 2, 1) C3(1203, 2, 3, 1) C3(1204, 2, 4, 1) C3(11202, 2, 2, 2) C3(11203, 2, 3, 2)
+    C3(1802, 8, 2, 1) C3(1803, 8, 3, 1) C3(11402, 4, 2, 2) C3(11403, 4, 3, 2) C3(11102, 1, 2, 2) C3(11103, 1, 3, 2)
 #undef C3
     default: return -2;
   }

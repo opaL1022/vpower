@@ -20,6 +20,8 @@ for bs in (1, 7, 64, 128):
                                   softmax_scale=D ** -0.5, causal=True).view(bs, HQ, D).float()
     vlist = [(c, 0, 0) for c in (402, 1202, 1203, 1402, 1403, 11102, 11103, 11104, 11202, 11203, 11402)]
     vlist += [(c, f, p) for c in (1402, 1203, 11202) for f in (1, 2, 3) for p in (5, 40, 120)]
+    vlist += [(c, f, 0) for c in (1402, 1203, 11202, 1802, 11402, 11102) for f in (4, 5)]
+    vlist += [(c, f, p) for c in (1803, 11403) for f in (5, 7) for p in (40, 132)]
     for cfg, fl, pg in vlist:
         for sp in (1, 2, 4):
             k = V6(bs, HQ, D, sp, cfg, dev, fl, pg)

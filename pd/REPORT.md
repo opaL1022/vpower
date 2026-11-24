@@ -1,0 +1,108 @@
+# 同卡 PD 分離：收斂報告（H200，Qwen3-30B-A3B FP8，2026-11-24）
+
+- 依據：`pd/A0.md`（serving）、`pd/MEASURE.md`（microbench 與機制）、`pd/ENERGY_MODEL.md`（能量）、`pd/PORT_SPEC.md`（既有系統）、`pd/ARCH_PLAN.md`（決策紀錄）。本頁只做彙整，數字以原頁為準。
+- 標記：【已證】＝直接量到；【推論】＝由量到的數字推出、沒有獨立驗證。
+- 單位：goodput 指 tight SLO（7.5×solo 的 TTFT 與 per-request TPOT）下 90% 達標的最大 rate，單位 req/s。比較都在同一個 job、同一個節點內做。
+
+## 1. 一句話結論
+
+- **長 prompt、或 SLO 看 TBT 尾巴時：** 同卡 PD 贏 colocate。
+  - (c) 8192/256：goodput 多 3～7%，三輪都贏；1,000 request 的確認輪是 +6.7%。
+  - P99 TBT 約是 colocate 的一半。
+- **短 prompt、SLO 看 TTFT 與平均 TPOT 時：** colocate（mixed-chunk）贏。PD 在 (a) 約 0.8 倍，(b) 約 0.92 倍。
+- **兩邊每個 request 花的焦耳幾乎一樣**（PD 多 1～5%），在 700 W 封頂下的飽和容量也一樣【已證】。
+  - 差別只在哪條 SLO 先破。PD 讓 prefill 在功耗封頂下和 decode 同時跑，TTFT 吃虧。colocate 讓 decode 等 prefill，TPOT／TBT 吃虧。
+- **對老師問題（「通常調 SM 分配就好，調頻的優勢在哪」）的回答：**
+  - 同一張卡上被兩個 phase 共用、而且綁住效能的資源是**功耗**，不是 SM。
+  - prefill 單獨跑就約 680 W，上限 700 W。兩者並行時，prefill 被拉長 1.22 倍，其中約 1.18 倍來自功耗封頂造成的時脈下降，HBM 只佔約 1.03 倍【推論，依時脈比例拆分】。
+  - 切 SM 只分配算力。封頂時誰被降頻、降多少，沒有任何現成機制能控制。H200 只有一個時脈域，所以 phase 級的功耗分配在硬體上做不到，只能靠軟體讓出來間接換。
+
+## 2. 起點與原則
+
+- **原則**（使用者定，見 `ARCH_PLAN.md`）：
+  - PD 分離是為了解耦兩個 phase、各自調參；做在單卡上是為了更細的粒度。
+  - 先集合既有系統的優勢（S0），至少打平最強的，再套我們的優化。
+- **最強 baseline：** SGLang 0.5.19 的 mixed-chunk 4096，max-running 256、page 256，MoE config 在本機 tune 過。
+  - 因為它在整卡時也快 11%，colocate 臂也一律套用我們的 decode attention v3，比較才公平。
+- **既有同卡 PD：**
+  - MuxWise 的公開碼，就是上游 pdmux 加上它的 SM 切分表。
+  - Bullet、semi-PD 不值得照原樣跑：前者在 H200 上起不來，後者不支援 Qwen3。
+  - 三家都沒有 prefill CUDA graph（`PORT_SPEC.md`）。
+
+## 3. 我們的系統（pd_prio_go_v3）由哪些改動組成
+
+| 改動 | 解決什麼 | 效果【已證】 |
+|--|--|--|
+| prefill CUDA graph：在分區 stream 上 capture，用獨立的 graph pool | 上游 pdmux 的 prefill 走 eager，每次約 82 ms CPU | solo TTFT 96.5 → 44.7 ms；(b) 從過不了門檻變成約 21 req/s |
+| decode 端 overlap（沿用 SGLang 自己的 overlap 機制） | decode 步之間 GPU 空 0.68 ms＋forward 多 0.26 ms | solo TPOT 4.51 → 3.63 ms（mixed 是 3.60） |
+| decode attention v3（Triton，不補到 64 列，TMA） | FA3 在 GQA 8 時補到 64 列，算力浪費 8 倍 | 40 SM 217 → 159 µs，整卡 119 → 106 µs；serving (a) +8% |
+| v6（自寫 CUDA，mma N=8）＋依分區自動選 kernel | 小分區時 v3 仍不夠快 | 40 SM 約 141 µs（約 62% HBM）；pdspread40 (a) +4.7% |
+| 修三個並行陷阱（見第 6 節） | 兩個 graph 並行時會崩潰或輸出錯 token | 輸出一致率回到與重跑相同 |
+
+## 4. 主要結果
+
+**同卡 PD 之間（round I，同 job 同節點，未加 overlap）**
+
+| 負載 | mixed4096 | MuxWise 公開版 | 我們（pd_prio_g） | 我們對 MuxWise |
+|--|--:|--:|--:|--:|
+| (a) 2048/256 | 15.77 | 10.14 | 12.86 | +27% |
+| (b) 512/512 | 25.27 | 6.50 | 21.05 | +224% |
+| (c) 8192/256 | 4.06 | 2.82 | 4.33 | +54% |
+
+**對 colocate 的最終狀態**
+
+| 負載 | mixed4096_v3 | pd_prio_go_v3（round K） | 比值 | 備註 |
+|--|--:|--:|--:|--|
+| (a) | 16.06 | <13 | <0.81 | round J 沒有 overlap 的 pd_prio_g_v3 是 13.74（另一個節點）。兩輪不一致的原因未查 |
+| (b) | 25.33 | 23.25 | 0.92 | 加 overlap 後從 0.83 升到 0.92 |
+| (c) | 4.01 | 4.12 | 1.03 | 確認輪（hgpn001，每點 1,000 個 request）是 4.16 對 3.90，+6.7% |
+
+**SLO 類型決定誰贏（低 rate 網格與 (c)）**
+- 平均 TPOT 很嚴（s=0.25）：加 overlap 之前 colocate 贏；加 overlap 之後兩臂每一點都 100% 達標，分不出勝負。
+- P99 TBT ≤18 ms：(a) 由同卡 PD 贏。PD 到 6 req/s 都通過，mixed 在 2 req/s 就不過。
+- (c) mixed 輸在 TPOT：4.5 req/s 時有 38% 的 request 違反，P99 TBT 95 ms；PD 是 16%。
+
+## 5. 物理上限與機制（microbench）
+
+- **每 SM 讀入上限約 158 GB/s**：L2 和 DRAM 相同，LDG、TMA、LDGSTS 也相同【已證】。
+  - 40 SM 時 HBM 先到頂，每 SM 最多 115 GB/s。
+  - 40 SM 實際可達約 98 GB/s／SM，也就是 85% HBM【已證】。
+- **單一 issuer 的 TMA「等 barrier、再發」迴圈是瓶頸**；多 issuer 或大 chunk 就能到上限【已證】。L2 prefetch 和 copy engine 都繞不過【已證】。
+- **decode 在 40 SM 的現況：**
+  - attention v6 約 62% HBM；只讀不算約 72%，差的部分來自計算佔住 stage 的時間。
+  - MoE（Triton tuned）約 50～56%；up 接 down 只讀不算可到 81～83%，所以差距在計算與排程端。
+- **兩個 phase 並行（graph harness）：**
+  - 兩邊各慢約 30%，並行只比整卡輪流跑快約 5.5%（上限 1.37 倍）。
+  - 限制 prefill 的 SM 或用軟體限速，只是在 decode TPOT 與 prefill 產量之間移動，不會增加總工作量。
+- **decode 只用 40 SM 不省電：** 功耗少 10～14%，但每 token 的焦耳多約 40%【已證】。
+
+## 6. 為了讓兩個 graph 能並行，踩到並修掉的陷阱（已寫進 team wiki）
+
+1. 在一般 stream capture 的 CUDA graph，replay 到 green context 時不受 SM 分區限制。
+2. 兩個 graph 共用 graph memory pool，並行 replay 時會出現 illegal memory access。
+3. SGLang 所有 graph runner 共用同一塊 logits buffer，prefill 會把 logit 寫進 decode 要取樣的列。
+4. 另外查到的 llama.cpp 陷阱：序列 id 不連續時，decode 一步的成本會按段數倍增（mini，AMD）。
+
+## 7. 試過但沒有成功的（每項都有原因，細節見 MEASURE／A0）
+
+- **P5（多個 prefill 同時在途）：** 機率性 IMA，已暫停。重啟條件：每個設定重複 3 次以上，並對每個寫入點逐一用 event 二分。
+- **拉高 prefill 份額**（優先權、decode 讓出、依佇列觸發）：只在一條 TTFT 換 TBT 的曲線上移動。
+- **P6 依 SLO 切模式：** α=0 就等於 mixed4096，所以保底成立。α>0 兩頭都拿不到，因為 P99 TBT 會被偶發的 mixed 步決定。
+- **功耗回饋（NVML、650 W）：** 幾乎沒有觸發，整趟只讓出 12 步，所以這個機制沒有被測到。原因可能是 NVML 更新太慢，或讀值失效，未查明。
+- **kernel 端：** fused_moe 的 config、warp_specialize、自寫 GEMV、雙份權重排列、L2 prefetch、PDL（≤1%），以及 v6 的尾段修正、深環、暫存器落地，都沒有勝過現行版。
+- **零頭配比（多卡 PD 的小數 P:D）：** 現有條件下切分卡只抵約 0.85 張整卡，收益和零頭卡改跑 colocate 同級（`docs/fractional-pd-ratio-estimate.md`）。
+
+## 8. 限制
+
+- 只有單一模型（30B-A3B）是完整的。8B 只跑了 baseline。
+- (c) 的每點 request 數，大多數輪次只有 300，只有確認輪是 1,000。
+- 不同節點之間差異可達約 9%（同一個 mixed4096，17.19 對 15.77），所以只在同 job 同節點內比。
+- 功耗取樣是每秒 1 次，會把封頂的尖峰平均掉。
+- 拆分功耗與 HBM 時，假設 prefill 時間和時脈成反比。
+
+## 9. 建議的後續（若要繼續）
+
+1. 查清 round J 與 round K 在 (a) 的不一致（13.74 對 <13）。
+2. 修好功耗回饋的觸發（改用 `nvmlDeviceGetFieldValues` 的瞬時功耗，或用時脈當訊號），驗證它是否落在原本的取捨曲線上。
+3. MoE decode 改用 DeepGEMM／CUTLASS 那類 grouped GEMM（計算端才是差距）。
+4. 換一個 prefill 不會自己就撞到功耗上限的模型或 GPU，驗證「功耗是共用瓶頸」這個結論能不能推廣。

@@ -1918,3 +1918,43 @@ bs=64 與 prefill 512 的拆帳同樣是 MoE 與 attention 各 +25%～+40%（全
 - **輸出。** epilogue 轉置寫回。
 - **其他。** split-KV 只在需要時用，combine 計時。介面沿用 FA3 page 256。
 - **成本。** 不是改參數，是重寫 mainloop 的 MMA／softmax，預計要多個工作階段。
+
+## X3（續五）：v3 decode attention 接進 serving，smoke（job 850114 hgpn008；先前 850100 hgpn004、850104 hgpn013 被 load clock 規則擋下）
+
+### 用法（給接手的 agent）
+- **hook。** `src/pyhook10/`（nano4：`$VP_DIR/pyhook10/`），是 pyhook8 的超集。新增的 `vp_dec_attn.py` 是 kernel，`sitecustomize.py` 最後一段是替換邏輯。
+- **開關。**
+  - `PYTHONPATH=$VP_DIR/pyhook10 VP_DEC_ATTN=v3` 打開。
+  - `VP_DEC_ATTN_LOG=1` 印呼叫次數與 fallback 原因。
+  - `VP_DEC_ATTN_BN`／`_WARPS`／`_STAGES` 預設 128／4／2。
+- **範圍。**
+  - 只替換 `FlashAttentionBackend.forward_decode` 裡的 `flash_attn_with_kvcache`：純 DECODE batch，含 decode CUDA graph 的 capture。
+  - extend、prefill、mixed-chunk（mixed batch 走 `forward_extend`）不動。所以 mixed4096 只有純 decode 的步會換到。
+  - 不支援的情況自動退回 FA3：page size 不是 128 的倍數、非 bf16 KV、sinks、descale、softcap、sliding window、cascade、q_len>1。
+- **page size。** 需要 `--page-size 256`（job 的 arm 名後綴 `_p256`）。
+- **job。** `jobs/x3srv.job.sh` 由 a0srv8 改來：arm 名加 `_v3` 就打開，所有 arm（開或關）都用 pyhook10，所以 X 與 X_v3 只差 `VP_DEC_ATTN`。第一步是 kernel 閘門 `src/pd/x3_decattn_test.py`：可變長度 1～4096、page 256、eager 與 CUDA graph replay 都對 FA3 比。比較用 `src/pd/x3_srv_cmp.py`。
+- **健康檢查。** 用 `pd/health2.py`。60 秒 bf16 GEMM 滿載時，**每個節點都功耗封頂在 1,440～1,470 MHz（0x4）**，hgpn004／013／008 與另一個 agent 的 pack 紀錄都一樣，所以 1,850 MHz 的門檻沒辦法套在這個負載上。這裡和 pack5.job.sh 一樣只記錄不擋（`MIN_LOAD_MHZ` 可以設門檻）。850100／850104 就是被這條擋下的，節點本身沒有異常。
+
+### smoke 結果（mixed4096、page 256、workload a：in 2048 / out 256、temperature 0、random-ids）
+
+- **kernel 閘門。** PASS：bs 1／7／64／128，可變長度，max rel ≤1.2e-3（eager 與 graph replay）。
+- **server log。** `[vp_dec_attn] installed`，capture 時 v3 被呼叫，0 次 fallback。
+
+| phase | 關（FA3） | 關，重跑 | v3 開 | 關 vs 關重跑 | 關 vs v3 |
+|--|--|--|--|--|--|
+| warm（64 個同時送） | TPOT p50 13.83 ms | 13.84 | 13.71 | 一致 64/64 | **57/64**（第一個不同字元的中位數：第 50 字） |
+| solo（64 個逐一送，bs=1） | TPOT p50 3.76 ms | 3.76 | **4.92（+31%）** | 64/64 | **52/64**（第 7 字） |
+| r13（13 req/s、300 個） | TPOT p50 15.11 ms、TTFT p50 80.9 | 15.17、76.6 | 14.90、77.4 | 300/300 | **262/300（87%）**（第 5 字） |
+
+**依指示停在這裡（一致率明顯偏低）。**
+- 關 vs 關重跑是 100% 一致，v3 只有 81%～89%，而且常在前幾個字元就分岔。先前不同 kernel 的臂之間是 988～999/1000（例如 pd_prio_g vs chunk）。
+- 可能原因：
+  - (a) 數值差異造成 greedy 平手翻轉：單層 max rel 約 1e-3，random-ids prompt 的分布很平，容易平手。
+  - (b) serving 路徑上有 bug：閘門沒測到的 layout 或 metadata 情況。
+  - 目前分不出是哪一個。
+- **建議的下一個 smoke（約 5 SU）。** 加一個對照臂 `--decode-attention-backend flashinfer`（另一個與 FA3 不逐位元的 kernel）：
+  - 如果它對 FA3 的一致率也是約 87%，就是 (a)；
+  - 如果接近 100%，就是 (b)，要查 v3。
+  - 另外再加一個真實文字 prompt 的 workload，random-ids 太容易平手。
+- **bs=1 變慢。【已證】** solo 的 TPOT +31%：bs=1 時 grid 只有 4 個 CTA（1 × 4 個 kv head）。FA3 會切 split-KV 來填滿 SM。v3 要對小 bs 加 split-KV（combine 也要計時），或小 bs 時退回 FA3。
+- **SU。** 850100 與 850104 被健康檢查擋下，各約 1～2 分鐘；850114 跑 13.6 分。billing 4（4 CPU、200G），合計約 5 SU。

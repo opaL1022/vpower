@@ -1,0 +1,26 @@
+== node 25a-hgpn003 2026-11-24T09:04:34+08:00 port 31829 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=b in=512 out=512 arms=muxwise_p256 rates=6 10 13 15 17 20 23 26 nreq=1000 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 38, 130.64 W, 1980 MHz, 0x0000000000000000
+   cpus: server 10,11,12,13,14,15,16,17 | client 18,19 ; triton 3.7.1
+== arm muxwise_p256 09:04:35 38, 0x0000000000000000
+   env: PYTHONPATH=/work/<user>/vp/pyhook7 VP_PDMUX_FIX=1 VP_GC_LIB=/work/<user>/vp/vp_gc.so VP_PDMUX_SMIDS=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 31829 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path /work/<user>/vp/a0hb1_849162_g1/muxwise.yaml --sm-group-num 8  --page-size 256  (taskset -c 10,11,12,13,14,15,16,17)
+   healthy=1 after ~282 s
+   muxwise_p256.warm rc=0 09:09:39 Output token throughput (tok/s)=5829.71 Median TTFT (ms)=481.75 Median TPOT (ms)=9.88 P99 ITL (ms)=18.41 
+   muxwise_p256.solo rc=0 09:12:25 Output token throughput (tok/s)=222.24 Median TTFT (ms)=78.63 Median TPOT (ms)=4.35 P99 ITL (ms)=4.51 
+   muxwise_p256.r6 rc=0 09:15:29 Output token throughput (tok/s)=3135.50 Median TTFT (ms)=88.41 Median TPOT (ms)=15.15 P99 ITL (ms)=75.70 
+   muxwise_p256.r10 rc=0 09:17:31 Output token throughput (tok/s)=5017.73 Median TTFT (ms)=104.88 Median TPOT (ms)=29.81 P99 ITL (ms)=78.35 
+   muxwise_p256.r13 rc=0 09:19:17 Output token throughput (tok/s)=5919.85 Median TTFT (ms)=865.92 Median TPOT (ms)=39.20 P99 ITL (ms)=81.08 
+   muxwise_p256.r15 rc=0 09:20:58 Output token throughput (tok/s)=6312.80 Median TTFT (ms)=2391.64 Median TPOT (ms)=37.24 P99 ITL (ms)=82.31 
+   muxwise_p256.r17 rc=0 09:22:35 Output token throughput (tok/s)=6692.91 Median TTFT (ms)=5024.93 Median TPOT (ms)=35.20 P99 ITL (ms)=80.13 
+   muxwise_p256.r20 rc=0 09:24:08 Output token throughput (tok/s)=6967.39 Median TTFT (ms)=4917.58 Median TPOT (ms)=34.09 P99 ITL (ms)=79.97 
+   muxwise_p256.r23 rc=0 09:25:34 Output token throughput (tok/s)=7841.67 Median TTFT (ms)=6610.10 Median TPOT (ms)=30.30 P99 ITL (ms)=79.48 
+   muxwise_p256.r26 rc=0 09:26:54 Output token throughput (tok/s)=8555.79 Median TTFT (ms)=6003.16 Median TPOT (ms)=27.63 P99 ITL (ms)=78.49 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"1795065c70fb48ae
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] default spatial streams (112,20)
+   log: [vp_pdmux] prefill stream runs on 112 SMs: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 
+   log: [vp_pdmux] decode stream runs on 20 SMs: [76, 77, 90, 91, 104, 105, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131]
+   log: [vp_pdmux] default spatial streams (104,28)
+90M	/work/<user>/vp/a0hb1_849162_g1
+== done 2026-11-24T09:27:06+08:00

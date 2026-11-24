@@ -353,7 +353,57 @@
 - solo 都逐 token 相同。pd_prio_g 的 warm 3 條不同，與先前「prefill 速度變了、batch 分組跟著變」是同一類現象。
 - 依 coordinator 決定，下一輪（round H）所有臂都套 page 256 與 max-running 256。
 
+## 同卡 PD round H：page 256＋max-running 256（job 849161 (a)、849162 (b)、849163＋849228 (c)；每 job 四臂同節點）
+
+coordinator 決定：
+- 主表改用 max-running 256，所有臂一律重設。128 的結果保留在上一節。
+- 所有臂加 `--page-size 256`。
+- pd_spread_g 的 MoE 改用「只換 decode M」的 TMA config（`moecfg_gc6b_dec`）。
+- (c) 拆成兩個 job：rate 1～2.5 在 849163（hgpn003），3～5 在 849228（hgpn052），solo 用 849163 的。
+
+**goodput tight 90%（req/s；門檻＝同 job mixed4096_p256 的 solo）**
+
+| 負載 | mixed4096 | muxwise_pub | pd_spread_g | pd_prio_g |
+|--|--:|--:|--:|--:|
+| (a) 2048/256 | **17.19** | 11.42 | 10.86 | 13.43 |
+| (b) 512/512 | **24.30** | 6.31 | 20.39 | 20.41 |
+| (c) 8192/256 | 3.64 | 3.56 | 3.57 | **4.32** |
+
+| 負載 | 指標 | mixed4096 | muxwise_pub | pd_spread_g | pd_prio_g |
+|--|--|--:|--:|--:|--:|
+| (a) | tight 99% | 17.01 | 7.84 | 6.89 | 7.85 |
+| (b) | tight 99% | 23.13 | <6 | 20.03 | 20.03 |
+| (c) | tight 99% | 3.51 | 3.50 | 2.75 | 3.57 |
+| (c) | loose 90% | 3.78 | 3.65 | 3.64 | ≥5 |
+| (c) | 4 req/s：TPOT p50／p99（ms） | 21.9／45.8 | 32.4／36.1 | 13.9／14.5 | 19.4／25.7 |
+| (c) | 4 req/s：P99 TBT（ms） | 90.6 | 61.4 | 29.4 | 49.3 |
+
+**觀察。【已證】**
+1. **(c) 長 prompt：pd_prio_g 4.32，比 mixed4096 的 3.64 高 19%**，loose 90% 是 ≥5 對 3.78。
+   - mixed4096 在 4 req/s 時只有 65% 達標，原因是 TPOT p99 45.8 ms，超過 28.3 ms 的門檻。
+   - max-running 256 時，(c) 的 mixed4096 從 4.11（128）掉到 3.64：同時在跑的請求變多，每個 decode 步都併進 4,096 token 的 prefill chunk，TPOT 尾巴被撐長。這兩個數字來自不同 job、不同節點。
+2. **(b)：max-running 256 讓每臂都上升。** mixed4096 17.42→24.30，pd_prio_g 15.02→20.41，pd_spread_g 13.43→20.39。PD 臂仍比 mixed4096 低 16%。
+3. **(a)：與 128／page 1 那輪幾乎相同**（17.19／13.43／10.86／11.42 對 17.20／13.28／10.80／11.49）。page 256 與 max-running 256 對 (a) 沒有影響，因為 (a) 在 17 req/s 時 running 本來就沒撞到 128。
+4. **muxwise_pub 在 (a)(b) 都是最差。** (c) 時與 pd_spread_g 打平，約 3.56。
+
+**輸出逐 token 的檢查（serving 層，避免 pdm.py 那種共用狀態損壞漏到 serving）。**
+
+| 對照 | (a) 13 req/s | (b) 15 req/s |
+|--|--|--|
+| 各臂兩兩相同（mixed4096、muxwise_pub、pd_prio_g 之間） | 984～992 / 1000 | 994～997 / 1000 |
+| pd_spread_g vs 其他三臂 | 912～920 / 1000 | 891～893 / 1000 |
+
+- 128 那輪 pd_spread_g 與其他臂是 991～996／1000。這一輪掉到約 90%。
+- 這一輪 pd_spread_g 只差在 MoE config：M=64、128 改用 BLOCK_K 64 的 TMA 設定，K 方向的累加順序因此改變。solo（decode bs=1，用不到改過的鍵）與 mixed4096 是 64/64 相同。
+- 判斷為數值差異（kernel 設定不同）的可能性高，但**沒有驗證**。
+
+**推論。**
+- 同卡 PD（pd_prio_g）贏 colocate 的條件愈來愈清楚：prompt 長、prefill 重，而 colocate 的混批次會把 TPOT 尾巴撐過門檻時。(c) 在 max-running 256 下贏 19%。
+- 短 prompt（a）與 decode 重（b）仍輸 14%～22%。在這兩種負載，瓶頸是單一 prefill 槽，以及 prefill 在低優先權 stream 上被 decode 擠（P5 的範圍）。
+
 ## 限制
+
+- **rate 網格（round H 之後）。** coordinator 決定改成兩段：先用粗網格、每點 300 個 request 找交叉點的大致位置（不計分），再只在交叉點兩側各 1～2 點跑正式的 1,000 個 request，計分只用這幾點。CPU 數與綁核不變。round H 本身還是整條網格都跑 1,000 個。(c) 每點 300 個 request 不變。
 
 - 每個 rate 點 1,000 request，丟前後 10% 後各 800 筆；goodput 是 rate 網格上線性內插，網格間距 2～4 req/s。標「>=」或「<」的是落在網格外。
 - 兩輪重複多在不同節點（表中列出）。打包 job 讓同一比較的臂同節點，但第 1 輪是單卡 job，分散在多個節點。
@@ -371,4 +421,8 @@
   - mixed-chunk 主比較：848394、848395、848415、848468，約 222 SU。
   - 不同步並行的二分、sanitizer 與 (1)–(4) 臂：848419、848427、848436、848437，約 11 SU（見 MEASURE「不同步並行（續）」）。
   - pd_prio 的 TTFT 拆解只用現有 log，沒有花 SU。
+- **同卡 PD 兩輪＋smoke＋診斷（2026-11-24 07:40～09:45）：約 600 SU。**
+  - 128 那輪：849099 74、849100 76、849101 98。8B mixed4096：849102 31。
+  - round H：849161 84、849162 75、849163 78、849228 50。
+  - smoke 與診斷：849013 33、849018 11、849056 11、849088 5、849147 26、849012 3.5、849159 1.8。
 

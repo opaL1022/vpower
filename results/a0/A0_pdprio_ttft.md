@@ -43,101 +43,12 @@ P0 = pd_prio TTFT_solo median 90.3 ms; chunk solo (chunk8192.solo.json) 21.8 ms;
 | 17 | 449 | 1.78 | 48% | 122 / 163 | 0.99 | 68.5 / 138 | 125 | 4201 / 4453 / 8724 | 4079 | +32 |
 | 20 | 424 | 1.91 | 42% | 126 / 183 | 1.00 | 103.9 / 207 | 125 | 6196 / 6108 / 12460 | 6070 | +36 |
 
-### a0ta1_848016_g2 (hgpn040)
-P0 = pd_prio TTFT_solo median 97.1 ms; chunk solo (chunk8192.solo.json) 42.4 ms; prefill run_batch CPU per call p50 82 ms (p10 81, p90 85)
-| rate | batches | seq/batch | back-to-back | S_load 1-seq mean / p90 (ms) | busy ρ | queue-req mean / max | running mean | TTFT mean / p50 / p99 (ms) | wait = TTFT−S | S−P0 |
-|--:|--:|--:|--:|--|--:|--|--:|--|--:|--:|
-| 6 | 704 | 1.14 | 35% | 90 / 93 | 0.50 | 0.5 / 3 | 16 | 124 / 107 / 206 | 34 | -7 |
-| 9 | 628 | 1.26 | 41% | 93 / 106 | 0.70 | 0.7 / 6 | 29 | 142 / 128 / 336 | 49 | -4 |
-| 11 | 567 | 1.43 | 41% | 98 / 124 | 0.79 | 0.9 / 6 | 41 | 159 / 149 / 397 | 61 | +1 |
-| 13 | 504 | 1.62 | 38% | 110 / 152 | 0.87 | 1.1 / 5 | 55 | 178 / 171 / 359 | 68 | +13 |
-| 15 | 384 | 2.07 | 32% | 117 / 161 | 0.97 | 1.6 / 7 | 78 | 236 / 212 / 564 | 119 | +20 |
-| 17 | 320 | 2.51 | 23% | 122 / 166 | 1.00 | 2.1 / 12 | 90 | 295 / 263 / 766 | 173 | +25 |
-
-### a0ta2_848055_g2 (hgpn022)
-P0 = pd_prio TTFT_solo median 96.5 ms; chunk solo (chunk8192.solo.json) 42.1 ms; prefill run_batch CPU per call p50 82 ms (p10 81, p90 84)
-| rate | batches | seq/batch | back-to-back | S_load 1-seq mean / p90 (ms) | busy ρ | queue-req mean / max | running mean | TTFT mean / p50 / p99 (ms) | wait = TTFT−S | S−P0 |
-|--:|--:|--:|--:|--|--:|--|--:|--|--:|--:|
-| 6 | 704 | 1.14 | 34% | 90 / 93 | 0.50 | 0.5 / 3 | 16 | 124 / 106 / 207 | 33 | -6 |
-| 9 | 629 | 1.26 | 41% | 94 / 105 | 0.69 | 0.7 / 6 | 29 | 143 / 131 / 341 | 50 | -3 |
-| 11 | 566 | 1.43 | 40% | 98 / 127 | 0.78 | 0.9 / 5 | 41 | 157 / 146 / 357 | 60 | +1 |
-| 13 | 504 | 1.61 | 38% | 109 / 143 | 0.87 | 1.1 / 5 | 54 | 176 / 168 / 349 | 67 | +12 |
-| 15 | 391 | 2.02 | 32% | 115 / 154 | 0.96 | 1.6 / 7 | 77 | 231 / 206 / 543 | 117 | +18 |
-| 17 | 324 | 2.52 | 24% | 122 / 167 | 1.00 | 2.0 / 12 | 88 | 289 / 259 / 752 | 167 | +26 |
-
-### a0tb1_848049_g2 (hgpn028)
-P0 = pd_prio TTFT_solo median 101.2 ms; chunk solo (chunk8192.solo.json) 20.9 ms; prefill run_batch CPU per call p50 104 ms (p10 97, p90 109)
-| rate | batches | seq/batch | back-to-back | S_load 1-seq mean / p90 (ms) | busy ρ | queue-req mean / max | running mean | TTFT mean / p50 / p99 (ms) | wait = TTFT−S | S−P0 |
-|--:|--:|--:|--:|--|--:|--|--:|--|--:|--:|
-| 6 | 671 | 1.20 | 40% | 109 / 114 | 0.58 | 0.6 / 3 | 35 | 163 / 134 / 230 | 54 | +8 |
-| 10 | 546 | 1.45 | 44% | 112 / 119 | 0.78 | 1.0 / 5 | 73 | 174 / 161 / 243 | 62 | +11 |
-| 13 | 473 | 1.71 | 43% | 116 / 124 | 0.89 | 2.1 / 16 | 108 | 242 / 184 / 952 | 126 | +15 |
-| 15 | 416 | 1.92 | 47% | 129 / 138 | 0.95 | 17.6 / 50 | 121 | 1323 / 968 / 3630 | 1194 | +28 |
-| 17 | 395 | 2.03 | 41% | 134 / 166 | 0.99 | 71.7 / 144 | 125 | 4447 / 4841 / 8691 | 4313 | +33 |
-| 20 | 360 | 2.25 | 38% | 141 / 194 | 1.00 | 115.3 / 216 | 125 | 6923 / 6676 / 13047 | 6782 | +40 |
-
-### a0tb2_848091_g2 (hgpn024)
-P0 = pd_prio TTFT_solo median 90.5 ms; chunk solo (chunk8192.solo.json) 20.0 ms; prefill run_batch CPU per call p50 85 ms (p10 84, p90 86)
-| rate | batches | seq/batch | back-to-back | S_load 1-seq mean / p90 (ms) | busy ρ | queue-req mean / max | running mean | TTFT mean / p50 / p99 (ms) | wait = TTFT−S | S−P0 |
-|--:|--:|--:|--:|--|--:|--|--:|--|--:|--:|
-| 6 | 693 | 1.16 | 34% | 91 / 94 | 0.50 | 0.5 / 3 | 31 | 133 / 106 / 188 | 42 | +0 |
-| 10 | 600 | 1.32 | 42% | 92 / 97 | 0.71 | 0.8 / 4 | 65 | 139 / 123 / 195 | 46 | +2 |
-| 13 | 529 | 1.52 | 44% | 93 / 98 | 0.80 | 1.0 / 6 | 96 | 142 / 138 / 201 | 49 | +2 |
-| 15 | 495 | 1.63 | 46% | 99 / 103 | 0.89 | 5.1 / 23 | 115 | 413 / 189 / 1499 | 314 | +9 |
-| 17 | 468 | 1.71 | 51% | 113 / 137 | 0.99 | 43.5 / 98 | 125 | 2625 / 2911 / 5332 | 2512 | +22 |
-| 20 | 405 | 2.00 | 42% | 120 / 188 | 1.00 | 80.0 / 171 | 125 | 4552 / 4463 / 9168 | 4432 | +30 |
-
-### a8a1_847855_g1 (hgpn003)
-skip: /home/<user>/Documents/vpower/results/a0/a8a1_847855_g1: 0 segments for 0 rates (solo segment None)
-
-### a8a1_848104_g0 (hgpn005)
-P0 = pd_prio TTFT_solo median 47.4 ms; chunk solo (chunk4096.solo.json) 45.7 ms; prefill run_batch CPU per call p50 32 ms (p10 30, p90 33)
-| rate | batches | seq/batch | back-to-back | S_load 1-seq mean / p90 (ms) | busy ρ | queue-req mean / max | running mean | TTFT mean / p50 / p99 (ms) | wait = TTFT−S | S−P0 |
-|--:|--:|--:|--:|--|--:|--|--:|--|--:|--:|
-| 6 | 762 | 1.05 | 20% | 59 / 89 | 0.36 | 0.2 / 2 | 13 | 81 / 64 / 161 | 22 | +12 |
-| 9 | 703 | 1.14 | 25% | 66 / 98 | 0.58 | 0.4 / 7 | 25 | 100 / 73 / 376 | 34 | +18 |
-| 11 | 646 | 1.26 | 29% | 77 / 128 | 0.75 | 0.6 / 6 | 40 | 132 / 97 / 372 | 55 | +30 |
-| 13 | 529 | 1.55 | 31% | 97 / 156 | 0.92 | 0.9 / 6 | 72 | 183 / 161 / 541 | 86 | +49 |
-| 15 | 286 | 2.83 | 26% | 156 / 232 | 1.00 | 11.6 / 31 | 107 | 1266 / 1367 / 2538 | 1110 | +109 |
-| 17 | 224 | 3.78 | 6% | 246 / 561 | 1.00 | 31.0 / 88 | 113 | 2562 / 2662 / 5688 | 2316 | +198 |
-
-### a8a2_847952_g1 (hgpn013)
-skip: /home/<user>/Documents/vpower/results/a0/a8a2_847952_g1: 0 segments for 0 rates (solo segment None)
-
-### a8a2_848147_g0 (hgpn005)
-P0 = pd_prio TTFT_solo median 47.4 ms; chunk solo (chunk4096.solo.json) 46.5 ms; prefill run_batch CPU per call p50 32 ms (p10 31, p90 34)
-| rate | batches | seq/batch | back-to-back | S_load 1-seq mean / p90 (ms) | busy ρ | queue-req mean / max | running mean | TTFT mean / p50 / p99 (ms) | wait = TTFT−S | S−P0 |
-|--:|--:|--:|--:|--|--:|--|--:|--|--:|--:|
-| 6 | 765 | 1.05 | 20% | 59 / 89 | 0.36 | 0.2 / 3 | 13 | 80 / 63 / 159 | 22 | +11 |
-| 9 | 704 | 1.14 | 25% | 66 / 93 | 0.58 | 0.4 / 6 | 25 | 100 / 74 / 372 | 34 | +18 |
-| 11 | 642 | 1.27 | 32% | 79 / 131 | 0.75 | 0.6 / 6 | 40 | 135 / 100 / 371 | 56 | +31 |
-| 13 | 529 | 1.55 | 31% | 93 / 142 | 0.91 | 0.9 / 6 | 71 | 182 / 158 / 513 | 89 | +46 |
-| 15 | 277 | 2.94 | 22% | 179 / 438 | 1.00 | 12.4 / 32 | 107 | 1350 / 1491 / 2712 | 1170 | +132 |
-| 17 | 272 | 3.07 | 15% | 119 / 192 | 1.00 | 31.0 / 90 | 116 | 2527 / 2700 / 5439 | 2408 | +71 |
-
-### a8b1_847887_g1 (hgpn026)
-skip: /home/<user>/Documents/vpower/results/a0/a8b1_847887_g1: 0 segments for 0 rates (solo segment None)
-
-### a8b1_848146_g0 (hgpn002)
-P0 = pd_prio TTFT_solo median 43.8 ms; chunk solo (chunk4096.solo.json) 17.9 ms; prefill run_batch CPU per call p50 38 ms (p10 36, p90 40)
-| rate | batches | seq/batch | back-to-back | S_load 1-seq mean / p90 (ms) | busy ρ | queue-req mean / max | running mean | TTFT mean / p50 / p99 (ms) | wait = TTFT−S | S−P0 |
-|--:|--:|--:|--:|--|--:|--|--:|--|--:|--:|
-| 8 | 746 | 1.08 | 25% | 44 / 47 | 0.34 | 0.3 / 3 | 31 | 73 / 56 / 98 | 29 | -0 |
-| 12 | 697 | 1.14 | 28% | 45 / 50 | 0.48 | 0.4 / 4 | 73 | 74 / 64 / 108 | 29 | +1 |
-| 15 | 648 | 1.25 | 58% | 74 / 125 | 0.90 | 5.0 / 21 | 116 | 402 / 143 / 1254 | 329 | +30 |
-| 17 | 600 | 1.33 | 60% | 79 / 156 | 0.92 | 24.7 / 66 | 121 | 1566 / 1208 / 4485 | 1487 | +35 |
-| 19 | 602 | 1.33 | 70% | 80 / 143 | 0.99 | 83.2 / 169 | 125 | 4616 / 4988 / 9479 | 4536 | +36 |
-
-### a8b2_847998_g1 (hgpn001)
-skip: /home/<user>/Documents/vpower/results/a0/a8b2_847998_g1: 0 segments for 0 rates (solo segment None)
-
-### a8b2_848182_g0 (hgpn018)
-P0 = pd_prio TTFT_solo median 42.4 ms; chunk solo (chunk4096.solo.json) 19.0 ms; prefill run_batch CPU per call p50 37 ms (p10 36, p90 39)
-| rate | batches | seq/batch | back-to-back | S_load 1-seq mean / p90 (ms) | busy ρ | queue-req mean / max | running mean | TTFT mean / p50 / p99 (ms) | wait = TTFT−S | S−P0 |
-|--:|--:|--:|--:|--|--:|--|--:|--|--:|--:|
-| 8 | 745 | 1.08 | 24% | 43 / 46 | 0.34 | 0.3 / 3 | 31 | 72 / 55 / 96 | 29 | +0 |
-| 12 | 699 | 1.14 | 26% | 43 / 46 | 0.46 | 0.4 / 4 | 70 | 70 / 61 / 103 | 27 | +1 |
-| 15 | 654 | 1.24 | 42% | 59 / 95 | 0.75 | 1.5 / 15 | 108 | 155 / 76 / 843 | 96 | +17 |
-| 17 | 598 | 1.34 | 57% | 75 / 129 | 0.89 | 15.9 / 48 | 119 | 1036 / 731 / 3040 | 961 | +33 |
-| 19 | 624 | 1.28 | 74% | 74 / 127 | 0.98 | 67.9 / 139 | 125 | 3669 / 3879 / 7691 | 3595 | +31 |
-| 22 | 585 | 1.38 | 72% | 85 / 180 | 1.00 | 100.4 / 198 | 125 | 5332 / 5233 / 10644 | 5248 | +42 |
+### a0gid_849018_g0 (hgpn008)
+Traceback (most recent call last):
+  File "/home/<user>/Documents/vpower/src/pd/a0_pdprio_ttft.py", line 118, in <module>
+    main(sys.argv[1])
+    ~~~~^^^^^^^^^^^^^
+  File "/home/<user>/Documents/vpower/src/pd/a0_pdprio_ttft.py", line 106, in main
+    print(f"P0 = pd_prio TTFT_solo median {rows[0]['p0']*1e3:.1f} ms; chunk solo ({os.path.basename(cs[0]) if cs else '-'}) {csolo:.1f} ms; "
+                                           ~~~~^^^
+IndexError: list index out of range

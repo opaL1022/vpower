@@ -92,11 +92,12 @@ bench() {  # bench <name> <seed> <nprompts> <rate|inf> [max-concurrency]
 }
 for arm in $ARMS; do
   envp="X=1"; extra=""; base=${arm%_r2}; ov=""; v3=""
-  # prefill-share knobs (pyhook17): trailing _kBeq/_kBgt (boost), _kY<k> (yield every k decode steps), _kT<q> (trigger)
+  # prefill-share knobs (pyhook17): trailing _kBeq/_kBgt (boost), _kY<k> (yield every k decode steps), _kT<q> (trigger);
+  # P6 (pyhook18): _kP (on), _kA<alpha>, _kS1 (shrink chunk to the TBT budget); thresholds from VP_P6_TTFT_MS / VP_P6_TBT_MS (pack line)
   kn=""
   while :; do case $base in
-    *_k[BYT]*) t=${base##*_k}; base=${base%_k*}
-      case $t in B*) kn="$kn VP_PF_BOOST=${t#B}";; Y*) kn="$kn VP_PF_YIELD_K=${t#Y}";; T*) kn="$kn VP_PF_TRIG=${t#T}";; esac;;
+    *_k[BYTPAS]*) t=${base##*_k}; base=${base%_k*}
+      case $t in P) kn="$kn VP_P6=1";; A*) kn="$kn VP_P6_ALPHA=${t#A}";; S*) kn="$kn VP_P6_SHRINK=${t#S}";; B*) kn="$kn VP_PF_BOOST=${t#B}";; Y*) kn="$kn VP_PF_YIELD_K=${t#Y}";; T*) kn="$kn VP_PF_TRIG=${t#T}";; esac;;
     *) break;; esac; done
   fi=""
   case $base in *_v3t*) t=${base##*_v3t}; base=${base%_v3t*}; v3="VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 VP_DEC_ATTN_MIN_BS=$t";; esac

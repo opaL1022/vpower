@@ -2873,3 +2873,32 @@ pd_prio_g_v3 解耦迴圈一步的 CPU 分段（中位數，ms）：
 - v6 loader 的落差：不是 page 間接讀取，也不是交錯存取。它和同樣 op 大小、同樣在途量的微基準一致；剩下的推論是短命 CTA 的填充延遲。
 - decode MoE grouped GEMV：數值正確，但比 Triton 慢 2 倍。loader 上限 73 GB/s/SM，不足以達到 ≥15% 的門檻，所以停止。
 - kernel 線再次暫停，重啟條件同上節。
+
+## P6（依 SLO 逐步選 PD 或 colocate）smoke：三次都沒有過，停下回報（job 851537、851566、851602，hgpn011，單卡；(a) 13 req/s 300 個 request；`src/pyhook18`）
+
+**做法（`VP_P6=1`，建立在 pd_prio_go_v3 的 overlap 迴圈上）。**
+- 每一步都走 SGLang 自己的 `get_next_batch_to_run`。
+  - PD 步：暫時把 `get_new_batch_prefill` 換成「不組 prefill」。
+  - colocate 步：暫時設 `chunked_prefill_size`＝chunk、`is_mixed_chunk`＝True，組出 MIXED batch，由 overlap 的 `run_batch` 在 decode stream 上執行。
+- 決策規則：
+  - 估「head request 走 PD 的 TTFT」＝已等時間＋在途 PD prefill 的剩餘時間＋自己的 prefill 時間 × 1.65（solo 14.3 ms／1k token）。
+  - 超過 α × TTFT 門檻（tight：7.5 × solo TTFT＝319 ms）就考慮 colocate。
+  - 再估 colocate 那一步的時間（decode 步 EMA＋chunk prefill 時間）；超過 TBT 門檻（7.5 × TPOT_solo＝27.1 ms）就仍走 PD。
+  - smoke 用 α＝0.5，加 `_kS1`：chunk 太大時縮到預估放得進 TBT 門檻、且 ≥ 256 token 的大小。
+
+**第 1 次（851537）**：colocate 的 MIXED batch 被送進 pdmux 的 prefill graph runner，在 decode stream 上 replay，崩潰（`'NoneType' object has no attribute 'forward_batch'`）。
+- 修法：colocate 步在 scheduler thread 上設旗標，讓 `prefill_cuda_graph_runner.can_run_graph` 回 False，改走 eager。
+
+**第 2 次（851566）**：同一個錯誤，改從 eager runner 發生。
+- 原因：breakable prefill graph 在 `execute()` 期間會把共用的 `layer_model.forward` 換成 replay 函式。PD worker thread 正在執行 prefill graph 時，scheduler thread 的 eager forward 會呼叫到被換掉的 forward。
+- 修法：PD worker 的 `run_batch` 與 colocate 的 `run_batch` 共用一把鎖，讓兩者的 CPU 段不交錯。
+
+**第 3 次（851602）**：沒有崩潰，但結果遠差於預期。
+- 輸出：solo 64/64 與 pd_prio_go_v3（851110）相同，warm 49/64。
+- 13 req/s：TTFT p50 2,477 ms、TPOT p50 34.3 ms、P99 ITL 80 ms、throughput 2,391 tok/s，跟不上到達率。對照 pd_prio_go_v3 是 147 ms／13.9 ms，mixed4096 是 73～76 ms／15.4～16.3 ms。
+- 決策統計：colocate 201 步（202 個 request）、PD 345 個 request、TBT 擋下 367 次。
+- 推論（未證）：
+  - 那把鎖會讓 decode 步等 PD prefill 的 `run_batch` 整段 CPU 段，其中可能含同步。
+  - colocate 走 eager 而不是 graph，本身也慢。
+  - 兩者可能讓 decode 停頓，進而造成排隊。
+- **依 coordinator 的指示停下，不再重試。**

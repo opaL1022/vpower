@@ -3336,3 +3336,43 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
   - decode 被擠到 24～40 SM，步時間變長，追不上目標。
   - 要改善需要指示裡的「prefill 層邊界換分區」與「decode 每步換 d」，讓換手不必等一整個 decode 步。這需要 layer-wise 的 prefill graph，改動大，先回報。
 - 沒有跑 (a)(b)(c) 全網格。
+
+## pd_dyn 的上限 microbench（job 853058 hgpn008，單卡，約 2 SU；`src/pd/x3_graphpd2.py`、`src/pd/x3_phase2.py`、`jobs/xub.job.sh`）
+
+**方法。**
+- 沿用 graph harness：一層 Qwen3-30B-A3B 的主要 kernel，GEMM 用 bf16 近似；decode 用 FA3、tuned MoE，prefill 2048 token。
+- 每個 phase 在自己的 stream 上 capture CUDA graph 並 replay，沒有 CPU 干擾，換手成本為 0。
+- decode bs 32／48／64，ctx 2176（(a) 的輸入 2048 加上輸出一半）。
+- 三種配置：
+  - (A) 獨佔分區：decode 24 SM＋prefill 108 SM，或 40＋92，同時跑。
+  - (B) pd_prio 式：兩邊都用 132 SM，decode 在高優先權 stream、prefill 在低優先權 stream，同時跑。
+  - (C) 各自單獨用整卡。
+- 每臂 10 秒，nvidia-smi 每 100 ms 取樣。數字是每層 ms。
+
+| bs | (C) decode 單獨 | (C) prefill 單獨 | (B) decode／prefill | (A24) decode／prefill | (A40) decode／prefill | 並行時 SM MHz p50（B／A24／A40） |
+|--|--:|--:|--|--|--|--|
+| 32 | 0.172 | 0.632 | 0.348／1.045 | 0.522／0.884 | 0.352／1.019 | 1,740／1,732／1,688 |
+| 48 | 0.213 | 0.632 | 0.486／0.973 | 0.637／0.890 | 0.423／1.038 | 1,702／1,710／1,650 |
+| 64 | 0.233 | 0.632 | 0.417／1.195 | 0.743／0.889 | 0.498／1.036 | 1,718／1,695／1,635 |
+
+- A24 重跑一次，差距在 0.3% 以內。(B) bs 64 的 decode（0.417）比 bs 48（0.486）還快，這是優先權共用的排程雜訊，判讀時要保守。
+- 並行時三種配置的總功耗都在 694～695 W，時脈都在 1,650～1,740 MHz，撞上限的程度相同。
+
+**相同 decode 步時間下比 prefill（推估）。**
+- 換算方法：對 (A) 在 d＝24 與 d＝40 之間，對 decode 步時間與 prefill 時間做線性內插，找出 decode 步時間等於 (B) 的那個 d，讀它的 prefill 時間。bs 64 時 (B) 的 decode 比 A40 還快，所以外插到 d≈45。
+
+| bs | (B) decode 每層 | (A) 對應的 d | (A) prefill 每層 | (B) prefill 每層 | (A) 比 (B) 的 prefill 快 |
+|--|--:|--:|--:|--:|--:|
+| 32 | 0.348 | ≈ 40 | 1.019 | 1.045 | +2.5% |
+| 48 | 0.486 | ≈ 35 | 0.994 | 0.973 | −2.1% |
+| 64 | 0.417 | ≈ 45（外插） | ≈ 1.085 | 1.195 | ≈ +9% |
+
+- 換算到 (a) 13 req/s（decode bs p50 約 47）的 prefill 執行時間：每 2048 token 的 prefill 約 48 層 × 每層時間。
+  - (B) 約 46.7 ms，(A) 約 47.7 ms，兩者在 ±2% 以內。
+  - TPOT 在兩種配置下相同（換算前提就是讓 decode 步時間相同）。
+  - harness 的絕對值和 serving 不同（bf16 GEMM、無 CPU 端），只看比值。
+
+**結論（推估）**：
+- 換手成本為 0 時，獨佔分區（pd_dyn 的上限）在相同 decode 步時間下，prefill 只比 pd_prio 式共用快 −2%～+9%，沒有達到「快 ≥ 15%」的門檻。
+- 原因是兩種配置都被 700 W 功耗上限壓在同樣的時脈（約 1,700 MHz）。獨佔分區雖然免去 SM 共用，但 prefill 的 SM 少了 18～32%，兩者大致抵消。
+- 依此判準，不做 pd_dyn v2。

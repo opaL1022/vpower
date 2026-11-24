@@ -1,0 +1,52 @@
+== node 25a-hgpn004 2026-11-24T19:28:04+08:00 port 31163 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=a in=2048 out=256 arms=pdpriog_p256_v3 rates=9 10 11 12 13 14 15 16 17 22 nreq=1000 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 42, 135.10 W, 1980 MHz, 0x0000000000000000
+== health2: 0,0x0000000000000001,38,83.49,1.388,1455,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+   60 s load clock 1455 MHz (record only)
+== decode-attention gate 19:29:10
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0005580357392318547, "max_rel_graph": 0.0005580357392318547, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0005952381179668009, "max_rel_graph": 0.0005952381179668009, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0005208333604969084, "max_rel_graph": 0.000961538462433964, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 2,3,4,5,6,7,8,9 | client 10,11 ; triton 3.7.1
+== arm pdpriog_p256_v3 19:29:17 39, 0x0000000000000000
+   env: PYTHONPATH=/work/<user>/vp/pyhook20 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=/work/<user>/vp/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_PGRAPH=1 VP_PDMUX_LOG=/work/<user>/vp/a0za_851817_g0/pdpriog_p256_v3.ctl.csv VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 VP_PFLOG=/work/<user>/vp/a0za_851817_g0/pdpriog_p256_v3.pf.csv  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 31163 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path /work/<user>/vp/a0za_851817_g0/pdmux.yaml --cuda-graph-bs-prefill 128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3584 4096 4608 5120 6144 7168 8192 10240 12288 16384  --page-size 256   (taskset -c 2,3,4,5,6,7,8,9)
+   healthy=1 after ~165 s
+   pdpriog_p256_v3.warm rc=0 19:32:24 Output token throughput (tok/s)=3135.58 Median TTFT (ms)=1253.28 Median TPOT (ms)=14.04 P99 ITL (ms)=24.76 
+   kernel:       1 [vp_dec_attn] calls v3 1000 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] calls v3 1 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] installed mode v3
+   pdpriog_p256_v3.solo rc=0 19:33:59 Output token throughput (tok/s)=214.90 Median TTFT (ms)=43.72 Median TPOT (ms)=4.50 P99 ITL (ms)=4.84 
+   pdpriog_p256_v3.r9 rc=0 19:36:10 Output token throughput (tok/s)=2361.04 Median TTFT (ms)=79.74 Median TPOT (ms)=12.13 P99 ITL (ms)=23.67 
+   pdpriog_p256_v3.r10 rc=0 19:38:10 Output token throughput (tok/s)=2591.05 Median TTFT (ms)=85.38 Median TPOT (ms)=12.99 P99 ITL (ms)=24.79 
+   pdpriog_p256_v3.r11 rc=0 19:40:07 Output token throughput (tok/s)=2694.93 Median TTFT (ms)=89.79 Median TPOT (ms)=13.33 P99 ITL (ms)=26.03 
+   pdpriog_p256_v3.r12 rc=0 19:41:56 Output token throughput (tok/s)=2920.34 Median TTFT (ms)=103.00 Median TPOT (ms)=14.34 P99 ITL (ms)=26.30 
+   pdpriog_p256_v3.r13 rc=0 19:43:36 Output token throughput (tok/s)=3252.48 Median TTFT (ms)=122.38 Median TPOT (ms)=15.88 P99 ITL (ms)=29.19 
+   pdpriog_p256_v3.r14 rc=0 19:45:15 Output token throughput (tok/s)=3287.40 Median TTFT (ms)=129.91 Median TPOT (ms)=16.34 P99 ITL (ms)=30.14 
+   pdpriog_p256_v3.r15 rc=0 19:46:43 Output token throughput (tok/s)=3855.05 Median TTFT (ms)=212.90 Median TPOT (ms)=21.38 P99 ITL (ms)=36.76 
+   pdpriog_p256_v3.r16 rc=0 19:48:09 Output token throughput (tok/s)=3936.35 Median TTFT (ms)=228.33 Median TPOT (ms)=21.95 P99 ITL (ms)=36.39 
+   pdpriog_p256_v3.r17 rc=0 19:49:36 Output token throughput (tok/s)=3903.71 Median TTFT (ms)=207.10 Median TPOT (ms)=23.02 P99 ITL (ms)=36.11 
+   pdpriog_p256_v3.r22 rc=0 19:50:50 Output token throughput (tok/s)=4803.44 Median TTFT (ms)=3787.78 Median TPOT (ms)=32.13 P99 ITL (ms)=49.02 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"e10c5275a1bc4906
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled (prefill worker thread) loop
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled (prefill worker thread) loop
+   log: [vp_pdmux] priority sharing: 3 groups, prefill prio 0, decode prio -3, no SM partition
+   log: [vp_dec_attn] installed mode v3 v6 max SM 64 v6 cfg 1402 flags 1 (BLOCK_N 128, warps 4, stages 2, min bs 32)
+== compare 19:50:59
+   r10   pdpriog_p256_v3          done=1000 tpot_p50=12.99ms ttft_p50=85.4ms out_tok/s=2591
+   r11   pdpriog_p256_v3          done=1000 tpot_p50=13.33ms ttft_p50=89.8ms out_tok/s=2695
+   r12   pdpriog_p256_v3          done=1000 tpot_p50=14.34ms ttft_p50=103.0ms out_tok/s=2920
+   r13   pdpriog_p256_v3          done=1000 tpot_p50=15.88ms ttft_p50=122.4ms out_tok/s=3252
+   r14   pdpriog_p256_v3          done=1000 tpot_p50=16.34ms ttft_p50=129.9ms out_tok/s=3287
+   r15   pdpriog_p256_v3          done=1000 tpot_p50=21.38ms ttft_p50=212.9ms out_tok/s=3855
+   r16   pdpriog_p256_v3          done=1000 tpot_p50=21.95ms ttft_p50=228.3ms out_tok/s=3936
+   r17   pdpriog_p256_v3          done=1000 tpot_p50=23.02ms ttft_p50=207.1ms out_tok/s=3904
+   r22   pdpriog_p256_v3          done=1000 tpot_p50=32.13ms ttft_p50=3787.8ms out_tok/s=4803
+   r9    pdpriog_p256_v3          done=1000 tpot_p50=12.13ms ttft_p50=79.7ms out_tok/s=2361
+   solo  pdpriog_p256_v3          done=64 tpot_p50=4.50ms ttft_p50=43.7ms out_tok/s=215
+   warm  pdpriog_p256_v3          done=64 tpot_p50=14.04ms ttft_p50=1253.3ms out_tok/s=3136
+67M	/work/<user>/vp/a0za_851817_g0
+== done 2026-11-24T19:50:59+08:00

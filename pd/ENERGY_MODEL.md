@@ -131,7 +131,7 @@
 ## 4. 觀察與結論
 
 - **每個 request 的能量幾乎一樣【已證】**：同 rate 下，PD 只比 mixed 多 1～5% 的 J/req。平均功耗高 2～5%，吞吐相同。
-- **容量也一樣【已證】**：
+- **容量也一樣【已證】**（> 補：open-loop 的 completed req/s 不等於容量。過載直接量測的結果見 MEASURE「缺口 2」：(a) 22 req/s 時 pd_prio_go 比 mixed 低 3.2%，(b) 32 req/s 時持平。所以修正為「相差 ≤ 3%」）：
   - (a) 兩臂在 17、18 req/s 都只完成約 16.2 req/s。
   - (b) 28 req/s 時兩臂都完成約 23.3 req/s。
   - (c) 5 req/s 時兩臂都完成 4.86 req/s。
@@ -140,7 +140,7 @@
   - 差距不在吞吐。PD 在 (a)(b) 是 TTFT 先違反：37.6% 對 0%、21.9% 對 12.0%。
   - 這和 MEASURE 的 TTFT 拆解一致：prefill 在並行時被拉長，加上單一 prefill 槽的排隊。
   - 功耗封頂的角色是兩點【推論】：
-    - 它是 prefill 被拉長的主要原因（干擾階段 2，時脈 −16%）。
+    - ~~它是 prefill 被拉長的主要原因（干擾階段 2，時脈 −16%）~~。修正（MEASURE「缺口 1」）：這只在 microbench 成立。serving 裡時脈只解釋 ×1.01～1.07，大部分拉長來自 SM 與記憶體共用。
     - 它讓並行無法提高總吞吐：兩個 phase 共用 700 W，總能量不變，所以 PD 和 mixed 的容量相同。
 - **(c) PD 贏的原因是 SLO 綁在 TPOT，不是吞吐【已證】**：
   - (c) 下 mixed 的 TTFT 幾乎全達標（違反 0.1%），但 TPOT 有 38% 違反。8192 token 的 prompt 切成 4096 chunk，混進 decode 步讓 decode 停頓；P99 TBT 是 95 對 58 ms。

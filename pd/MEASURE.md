@@ -3095,3 +3095,68 @@ pd_prio_g_v3 解耦迴圈一步的 CPU 分段（中位數，ms）：
   - 登入節點上連續 3000 次讀取都正常，但那是閒置卡，不能排除。
 - **預期（推論）**：即使回饋正常觸發，它也只是「decode 讓出」的另一種觸發條件。依能量模型（`pd/ENERGY_MODEL.md`），兩個 phase 共用 700 W，總焦耳不變，所以應該落在既有的讓出曲線上。
 - 依指示，兩件做完就停，沒有重跑。
+
+## 收斂報告前的三個缺口（job 851817 hgpn004，4 GPU 同 job；0 SU 分析＋1 個 job 約 81 SU）
+
+### 缺口 1：serving 裡 prefill 被拉長是不是功耗（時脈）？（`src/pd/clock_regress.py`）
+
+**方法。**
+- 同一趟 run 裡，用 VP_PFLOG 算每個 prefill 的 ms/1k token。
+- 對上同一趟 gpu.csv 在這個 prefill 的 GPU 執行區間內取到的 SM 時脈。
+- 只取單一 request、1.5k～2.7k token 的 prefill，固定 token 數；依 decode bs 分區間。
+- 基準是同一趟裡 solo 的 prefill。
+- 主要資料：851817 的 pd_prio_go_v3，(a) 9～22 req/s，200 ms 取樣，5,747 個 prefill，其中 2,249 個區間內有時脈取樣。
+- 時鐘對齊：PFLOG 用 monotonic、gpu.csv 用 wall time。用 solo 結束時間粗對齊。
+  - 把偏移改 ±3 秒，結果幾乎不變（下表的數字差異 < 0.02×），因為時脈在 serving 中很少大幅下降。
+
+pd_prio_go_v3（共用 SM）：
+
+| decode bs | n | ms/1k p50 | SM MHz p50 | observed stretch | clock-predicted | unexplained (obs/pred) |
+|--|--:|--:|--:|--:|--:|--:|
+| 1-23 | 224 | 23.71 | 1965 | x1.66 | x1.01 | x1.65 |
+| 24-39 | 410 | 23.64 | 1950 | x1.65 | x1.02 | x1.63 |
+| 40-55 | 218 | 25.70 | 1905 | x1.80 | x1.04 | x1.73 |
+| 56-299 | 122 | 28.66 | 1845 | x2.00 | x1.07 | x1.87 |
+per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (1000/MHz), r = 0.28; pure 1/clock scaling from the solo reference would be 0 + 28.31 x (1000/MHz)
+
+**pdspread40go_auto**：只有 851135 的舊資料（1 秒取樣，300 個 request）。用最近取樣（±0.5 s）的版本：
+- decode bs 1～23 → 拉長 ×1.23（時脈預測 ×1.00）
+- 24～39 → ×1.29（×1.02）
+- 40～55 → ×1.30（×1.00）
+- 56 以上 → ×1.32（×1.00）
+- 樣本少，只當旁證。
+
+**結論【已證】**：在 serving 裡，prefill 的拉長和 1/時脈不成正比。
+- pd_prio_go：拉長 ×1.65～2.0，時脈只解釋 ×1.01～1.07。
+  - 剩下的 ×1.63～1.87 隨 decode bs 增大。逐筆擬合 ms/1k＝15.6＋17.0 ×（1000/MHz），r＝0.28；若是純時脈效應，應為 0＋28.3 ×（1000/MHz）。
+  - 所以大部分是 decode 佔用 SM 與記憶體頻寬，不是功耗。
+- pdspread40：×1.26 幾乎全部不是時脈能解釋的，推論是 HBM／L2。
+
+**修正**：「干擾階段 2」裡「功耗封頂是主因」的推論，只對 microbench 成立。那裡 decode 是連續、不間斷的 bf16 GEMM，功耗 453 W，總功耗被壓在 695 W、時脈掉到 1,665 MHz。
+- serving 的 decode 功耗較低（251～334 W），prefill 也是 50～90 ms 的短爆發。200 ms 取樣下，忙碌時的時脈 p50 是 1,860～1,965 MHz。
+- 那一節的結論改為：microbench 下功耗是主因；serving 下不是。
+
+### 缺口 2：飽和容量是否真的相同（明顯超過交叉點的過載 rate，1000 個 request）
+
+| 負載／rate | 臂 | 完成 req/s | output tok/s | 相對 mixed | 平均功耗 | J/req |
+|--|--|--:|--:|--:|--:|--:|
+| (a) 22 | mixed4096_v3 | 18.90 | 4,839 | — | 580 W | 30.7 |
+| (a) 22 | pd_prio_g_v3 | 18.76 | 4,803 | −0.7% | 583 W | 31.1 |
+| (a) 22 | pd_prio_go_v3 | 18.29 | 4,683 | −3.2% | 591 W | 32.3 |
+| (b) 32 | mixed4096_v3 | 23.53 | 12,047 | — | 558 W | 23.7 |
+| (b) 32 | pd_prio_go_v3 | 23.65 | 12,111 | +0.5% | 568 W | 24.0 |
+
+- 過載下的完成率：pd_prio_go 在 (a) 比 mixed 低 3.2%，在 (b) 持平。
+- ENERGY_MODEL 裡「容量相同」改寫為：(a) 相差 ≤ 3%，(b) 相同。
+
+### 缺口 3：(a) 的不一致（同 job 同節點，9～17 req/s，每點 1000 個 request）
+
+| 臂 | tight 90% goodput | tight 99% | good tok/s（tight 90%） | 相對 mixed（goodput／good tok/s） |
+|--|--:|--:|--:|--|
+| mixed4096_v3 | 17.16 | 14.16 | 3,545 | — |
+| pd_prio_g_v3 | 14.17 | 9.67 | 3,027 | −17.4%／−14.6% |
+| pd_prio_go_v3 | 14.00 | 9.50 | 2,976 | −18.4%／−16.1% |
+
+- 在同一個節點上，g_v3 和 go_v3 幾乎相同（差 1.2%）。
+- round J 的 13.74 和 round K 的「<13」，差在節點與網格。round K 的網格從 13 起，而 hgpn013 上 13 req/s 只有 86.8% 達標。不是 overlap 造成的退步。
+- overlap 讓 TPOT 變低（例如 13 req/s 時 13.5 對 16.0 ms），但 TTFT 變高（145 對 123 ms）。兩者在 goodput 上抵消。

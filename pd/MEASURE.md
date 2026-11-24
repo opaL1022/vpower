@@ -1319,7 +1319,7 @@ bs=64 與 prefill 512 的拆帳同樣是 MoE 與 attention 各 +25%～+40%（全
   - kernel：849504 hgpn018（FA3 掃描＋fused_moe 掃描）、849510 hgpn008（up 的遮罩後數值比對＋fused_moe ncu）。
   - graph 並行：849471 hgpn024（第一版 burner）、849485 hgpn022（burner 加強＋只讀記憶體的干擾臂）。
   - 作廢：849454 是 harness NameError；849458 的 `CUDAGraph.replay()` 送到 current stream 而不是分區 stream，並行臂量到的是序列化結果，已 scancel；849484 是 .so 沒換到，已 scancel。
-- **健康檢查。** GEMM 都在各節點參考值 +2% 內，沒有 0x8／0x80。
+- **健康檢查。** 每個 job 開頭都過關：GEMM 與各節點參考值相差 ≤5%（看到的最大是 +2.0%），沒有 0x8／0x80。
 - **工具。** `src/pd/x3_moe.py`、`src/pd/x3_fa3.py`、`src/pd/x3_graphpd.py`、`src/pd/x3_burn.cu`、`jobs/x3c.job.sh`。原始資料在 `results/a0/x3c_<job>/`。
 - **頻寬的算法。** 以 X3 的 4,591 GB/s 為峰值。
   - 「有效 %」＝這個 kernel 必須讀的 byte ÷ 時間 ÷ 峰值。up 是 112 個 expert 的 w13，352 MB；down 是 w2，176 MB；FA3 是 KV，403 MB。
@@ -1339,7 +1339,7 @@ bs=64 與 prefill 512 的拆帳同樣是 MoE 與 attention 各 +25%～+40%（全
 
 1. **不改 kernel 原始碼，兩個 kernel 在 40 SM 都到不了 85%。【已證，microbench】**
    - fused_moe：所有掃過的 config 都不比現有 tuned config 快。
-   - kernel 內 L2 預取讓 L2 命中變高，但 kernel 反而變慢 21%～26%。
+   - kernel 內 L2 預取讓 L2 命中變高，但 kernel 反而變慢 23%～30%。
    - FA3 只有 `sm_margin` 有用：把 grid 縮到分區大小（40），快 6%。
 2. **限制在 kernel 本身每 SM 的在途量，離每 SM 上限還很遠。【已證：指標；推論：因果】**
    - up 在 40 SM 每 SM 只讀 64～68 GB/s，down 約 52 GB/s，FA3 約 46 GB/s。每 SM 上限是 158。
@@ -1396,7 +1396,7 @@ bs=64 與 prefill 512 的拆帳同樣是 MoE 與 attention 各 +25%～+40%（全
 
 **觀察。**
 - 預取確實讓資料先進了 L2：L2 hit up 10%→46%、down 43%→81%。DRAM 讀量只多 2%～10%，所以預取沒有被大量丟掉，也沒有大量被擠掉。
-- 但 kernel 變慢 21%～30%。推論：每個 CTA 一開始要發一整塊 tile 的預取（up 256 KB＝2,048 個 128 B line），占用 SM 的請求介面。X3 量過預取時這個介面是 100% 忙、每 cycle 1 個請求，所以 CTA 自己的 TMA 載入被延後。這點沒有用 ncu 直接驗證。
+- 但 kernel 變慢 23%～30%（event 計時 +23%～26%、ncu +29%～30%）。推論：每個 CTA 一開始要發一整塊 tile 的預取（up 256 KB＝2,048 個 128 B line），占用 SM 的請求介面。X3 量過預取時這個介面是 100% 忙、每 cycle 1 個請求，所以 CTA 自己的 TMA 載入被延後。這點沒有用 ncu 直接驗證。
 - 每 SM 的 CTA 數由 smem 決定（up 4、down 8），stages 加大反而更慢。要讓每 SM 在途量變多，必須改 kernel 結構（見下一步），Triton config 做不到。
 
 ### FA3 decode（不改原始碼）

@@ -89,6 +89,7 @@ for arm in $ARMS; do
   fi=""
   case $base in *_v3t*) t=${base##*_v3t}; base=${base%_v3t*}; v3="VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 VP_DEC_ATTN_MIN_BS=$t";; esac
   case $base in *_v3) base=${base%_v3}; v3="VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1";; esac
+  case $base in *_auto) base=${base%_auto}; v3="VP_DEC_ATTN=auto VP_DEC_ATTN_LOG=1";; esac
   case $base in *_fi) base=${base%_fi}; fi="--decode-attention-backend flashinfer";; esac
   pg=""; case $base in *_p256) base=${base%_p256}; pg="--page-size 256";; esac
   case $base in *_noov) base=${base%_noov}; ov="--disable-overlap-schedule";; esac
@@ -108,6 +109,8 @@ for arm in $ARMS; do
              envp="PYTHONPATH=$VP_DIR/pyhook8 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=$VP_DIR/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_LAYOUT=spread40 VP_PDMUX_SMIDS=1 VP_PDMUX_PGRAPH=1 VP_PGRAPH_GROUP=1 VP_PDMUX_LOG=$OUT/$arm.ctl.csv" ;;
     pdpriog) extra="--chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path $OUT/pdmux.yaml --cuda-graph-bs-prefill ${PGBS:-128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3584 4096 4608 5120 6144 7168 8192 10240 12288 16384}"
              envp="PYTHONPATH=$VP_DIR/pyhook8 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=$VP_DIR/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_PGRAPH=1 VP_PDMUX_LOG=$OUT/$arm.ctl.csv" ;;
+    pdpriogo) extra="--chunked-prefill-size -1 --enable-pdmux --pdmux-config-path $OUT/pdmux.yaml --cuda-graph-bs-prefill ${PGBS:-128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3584 4096 4608 5120 6144 7168 8192 10240 12288 16384}"
+             envp="PYTHONPATH=$VP_DIR/pyhook8 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=$VP_DIR/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_PGRAPH=1 VP_PDMUX_OVERLAP=1 VP_PDMUX_LOG=$OUT/$arm.ctl.csv" ;;
     pdpriog2) extra="--chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path $OUT/pdmux.yaml --cuda-graph-bs-prefill ${PGBS:-128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3584 4096 4608 5120 6144 7168 8192 10240 12288 16384}"
              envp="PYTHONPATH=$VP_DIR/pyhook9 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=$VP_DIR/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_PGRAPH=1 VP_PDMUX_INFLIGHT=${INFLIGHT:-2} VP_PDMUX_LOG=$OUT/$arm.ctl.csv" ;;
   esac

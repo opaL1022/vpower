@@ -2505,3 +2505,31 @@ pd_prio_g_v3 解耦迴圈一步的 CPU 分段（中位數，ms）：
 
 - **判讀。** skip-rescale 沒有效果（差 <0.5%）。所以計算造成的 15% 差距（122.9→140.5）不是指令數，而是 consumer 持有 stage 的時間（延遲）。省 softmax 指令的方向就此停止。【已證：沒有效果；推論：原因是延遲】
 - 整卡時 1203＋KVS＋B3 是 109.1 µs，v3 是 106.1，v6 慢 2.8%。
+
+### 解耦迴圈的 decode 端接上 SGLang overlap schedule（`VP_PDMUX_OVERLAP=1`，`src/pyhook13`，之後併進 `src/pyhook14`）
+
+**做法（盡量重用 SGLang 的程式）。**
+- decode 端照 `Scheduler.event_loop_overlap` 的順序：
+  - 先在 forward_stream 上送出第 i 步（SGLang 自己的 overlap `run_batch`：future_map、forward isolation、batch.copy()）。
+  - 再處理第 i−1 步的結果（`process_batch_result`，等它的 copy_done）。
+  - 最後 `launch_batch_sample_if_needed`。
+  - 第 i+1 步的 CPU 準備因此藏在第 i 步的 GPU 時間裡。
+- forward_stream 設成 PRIO 的 decode stream（高優先權）。開 overlap 時，PRIO 的所有 stream group 共用同一對 stream，讓 forward_stream 固定。
+- prefill worker thread 看到 `enable_overlap=False`：Scheduler.enable_overlap 改成依 thread 判斷的 property，所以 worker 仍走原本 pdmux 的 split-prefill 路徑，跑在低優先權的 prefill stream 上。
+  - 結果另外做 `copy_to_cpu` 並記 copy_done，和 overlap 的結果格式一致。
+  - prefill 完成後，在兩次 decode 送出之間合併進 running batch。
+- server 不加 `--disable-overlap-schedule`。0.5.19 的 `check_server_args` 有一條「PD-Multiplexing is not compatible with overlap schedule」：server_args 解析後是唯讀，所以從原始碼重建這個函式、只拿掉這一條 assertion。
+
+**smoke（job 850746 hgpn001；對照 pd_prio_g_v3 是 850710 hgpn008；(a) 負載）**
+
+| | pd_prio_g_v3（無 overlap） | **pd_prio_go_v3（overlap）** | mixed4096_v3（參考，850655） |
+|--|--:|--:|--:|
+| solo TPOT p50（ms） | 4.51 | **3.63** | 3.60 |
+| 13 req/s TPOT p50（ms） | 15.28 | **12.92** | 13.71 |
+| 13 req/s TTFT p50（ms） | 113 | 130 | 69 |
+| 輸出：solo／warm／13 req/s 與 pd_prio_g_v3 相同 | — | 64/64、62/64、291/300 | — |
+
+- solo TPOT 降到 3.63 ms，與 mixed4096 的 3.60 相同，0.9 ms 的底線差消失。【已證】
+- 13 req/s 時 TPOT −15%。TTFT p50 多 17 ms，推論是 prefill 的合併要等目前的 decode 步送出。
+- 輸出一致率與「同一臂重跑」同一量級（先前是 292～294/300）。
+- 只做了 PRIO（整卡）版。分區版（spread／spread40）的 decode stream 隨 group 變，還沒接 overlap。

@@ -1,0 +1,161 @@
+#!/bin/bash
+#SBATCH --partition=8gpus
+#SBATCH --account=<project>
+#SBATCH --nodes=1
+#SBATCH --gres=gpu:1
+#SBATCH --cpus-per-task=4
+#SBATCH --mem=200G
+#SBATCH --exclude=25a-hgpn010,25a-hgpn004,25a-hgpn[101-177]
+#SBATCH --time=00:29:00
+#SBATCH --no-requeue
+# jsrv (round J; my copy of x3srv): adds pdspread40 (decode 40 | prefill 92, pyhook11 layout spread40) and runs every
+# arm with pyhook11 (= pyhook10 + the spread40 layout). X3 smoke: decode attention v3 (pyhook10, VP_DEC_ATTN=v3) in serving. Derived from a0srv8.job.sh. Arm suffix _v3 turns
+# the hook on; every arm (on or off) runs with PYTHONPATH=pyhook10 (a superset of pyhook8, inert unless enabled), so the
+# only difference between X and X_v3 is VP_DEC_ATTN. Step 0 is the kernel gate (x3_decattn_test.py).
+# env: ARMS="chunk2048 chunk4096 ..."  WL=a|b  RATES="4 8 12"  NREQ=1000  NSOLO=64  MODEL=30b|8b  TAG=...
+#   arms: chunk<N> | mixed<N> | mixfix<N> (mixed + FA3 num_splits=1 patch for mixed batches) | pdprio
+# Radix cache disabled for every arm (random-ids prompts would otherwise hit across rate points); each rate point uses
+# its own seed (1000+i, identical across arms), solo uses seed 7, warmup seed 3.
+umask 077
+VP_DIR="${VP_DIR:-/work/$USER/vp}"
+cd "$VP_DIR" || exit 1
+TAG="${TAG:-x3srv}"; KEEPTEXT=${KEEPTEXT:-1}
+OUT="$VP_DIR/${TAG}_${SLURM_JOB_ID}${SUBID:-}"; mkdir -p "$OUT" "$OUT/tmp"
+R=$(ls -d $HOME/q?ub/root); PY=$R/venv/sglang/bin/python3
+export PATH=$R/venv/sglang/bin:/usr/local/cuda/bin:$PATH CUDA_HOME=/usr/local/cuda TMPDIR="$OUT/tmp"
+export HF_HOME="$HOME/hfh" HF_HUB_OFFLINE=1 FLASHINFER_WORKSPACE_BASE=$R/flashinfer-cache TRITON_CACHE_DIR=$R/cache/triton
+export DG_JIT_CACHE_DIR="$VP_DIR/dgcache"
+# MAXRUN=<n>: --max-running-requests (default 128)
+# MOECFG=<dir>: use locally tuned fused_moe configs (<dir>/configs/triton_<ver>/..., up + _down) for every arm
+[ -n "$MOECFG" ] && export SGLANG_MOE_CONFIG_DIR=$MOECFG
+case "${MODEL:-30b}" in
+  8b) M=/work/$USER/models/Qwen3-8B-FP8 ;;
+  *)  M=/work/$USER/models/Qwen3-30B-A3B-Instruct-2507-FP8 ;;
+esac
+case "${WL:-a}" in
+  a) IN=2048; OL=256 ;;
+  b) IN=512; OL=512 ;;
+  c) IN=8192; OL=256; CTXLEN=${CTXLEN:-9216} ;;
+  d) IN=512; OL=32 ;;   # short-output smoke / repro workload
+esac
+PORT=$((31000 + RANDOM % 2000))
+echo "== node $(hostname) $(date -Is) port $PORT model $M wl=$WL in=$IN out=$OL arms=$ARMS rates=$RATES nreq=${NREQ:-1000} moecfg=${MOECFG:-default}"
+RS=$(nvidia-smi -i ${CUDA_VISIBLE_DEVICES:-0} --query-gpu=clocks_event_reasons.active --format=csv,noheader | head -1)
+nvidia-smi -i ${CUDA_VISIBLE_DEVICES:-0} --query-gpu=name,temperature.gpu,power.draw,clocks.sm,clocks_event_reasons.active --format=csv,noheader
+if [ $(( RS & 0x88 )) -ne 0 ]; then echo "HEALTH FAIL: clocks_event_reasons $RS has 0x8/0x80 -> exit 3"; exit 3; fi
+H=$(timeout 200 $PY $VP_DIR/pd/health2.py 2>/dev/null | head -1); GM=$(echo "$H" | cut -d, -f5); CK=$(echo "$H" | cut -d, -f6)
+REF=$(awk -F, -v n="$(hostname)" '$2==n && $9==1 {print $7}' $VP_DIR/x3/node_health.csv | sort -n | head -1); [ -z "$REF" ] && REF=1.394
+echo "== health2: $H  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms $REF"
+[ "$(awk -v g="$GM" -v r="$REF" 'BEGIN{print (g!="" && g<=r*1.05)?1:0}')" = 1 ] || { echo "HEALTH FAIL: GEMM $GM vs $REF"; exit 3; }
+# record-only: a 60 s bf16 GEMM burn power-caps every node at ~1,440-1,470 MHz (0x4), so the 1,850 MHz rule cannot be
+# applied to this load (same decision as pack5.job.sh); set MIN_LOAD_MHZ to enforce a threshold.
+[ "${CK:-0}" -ge "${MIN_LOAD_MHZ:-0}" ] || { echo "HEALTH FAIL: 60 s load clock ${CK} MHz < ${MIN_LOAD_MHZ}"; exit 3; }
+echo "   60 s load clock ${CK} MHz (record only)"
+echo "== decode-attention gate $(date +%T)"
+PYTHONPATH=$VP_DIR/pyhook10 timeout 300 $PY $VP_DIR/pd/x3_decattn_test.py > $OUT/decattn_test.log 2>&1; GRC=$?
+sed 's/^/   /' $OUT/decattn_test.log | tail -6; [ $GRC = 0 ] || { echo "gate failed -> exit 4"; exit 4; }
+nvidia-smi -i ${CUDA_VISIBLE_DEVICES:-0} --query-gpu=timestamp,clocks.sm,power.draw,temperature.gpu,clocks_event_reasons.active --format=csv -lms 1000 > $OUT/gpu.csv 2>&1 &
+SMI=$!
+# CPU pinning (same for every arm): server gets the job's CPUs minus the last 2, bench client gets the last 2
+read SRV CLI < <(taskset -cp $$ | sed 's/.*: //' | $PY -c "
+import sys
+s=[]
+for p in sys.stdin.read().strip().split(','):
+    a,_,b=p.partition('-'); s+=list(range(int(a),int(b or a)+1))
+print(','.join(map(str,s[:-2])), ','.join(map(str,s[-2:])))")
+echo "   cpus: server $SRV | client $CLI ; triton $($PY -c 'import triton; print(triton.__version__)' 2>/dev/null)"
+printf 'sm_group_num: 3\nmanual_divisions:\n  - [68, 64, 0]\n' > $OUT/pdmux.yaml
+printf 'sm_group_num: 3\nmanual_divisions:\n  - [92, 40, 0]\n' > $OUT/pdmux40.yaml
+# MuxWise slo_config sharegpt.yml splits (prefill SM, decode SM, decode_bs threshold), thresholds rescaled from
+# MuxWise's saturation point decode_bs_divisor=36 to our --max-running-requests 128 (x128/36; the first stays 1)
+if [ "${MAXRUN:-128}" = 256 ]; then MWT="36 71 107 142 178"; else MWT="18 36 53 71 89"; fi; set -- $MWT
+printf "sm_group_num: 8\nmanual_divisions:\n  - [112, 20, 1]\n  - [104, 28, $1]\n  - [96, 36, $2]\n  - [80, 52, $3]\n  - [64, 68, $4]\n  - [56, 76, $5]\nsplit_forward_token_budget: 65536\ndecode_bs_divisor: 36\n" > $OUT/muxwise.yaml
+BASE="--model-path $M --host 127.0.0.1 --port $PORT --mem-fraction-static 0.80 --context-length ${CTXLEN:-4096} --max-running-requests ${MAXRUN:-128} --disable-radix-cache"
+bench_txt() {  # bench_txt <name> <seed> <nprompts> <rate>: real-text prompts (x3_textset.json, ShareGPT format), output 256
+  timeout ${BTO:-900} taskset -c $CLI $PY -m sglang.bench_serving --backend sglang --host 127.0.0.1 --port $PORT --dataset-name sharegpt \
+    --dataset-path $VP_DIR/x3/x3_textset.json --sharegpt-output-len $OL --num-prompts $3 --request-rate $4 --seed $2 \
+    --tokenizer $M --disable-tqdm --output-file $OUT/$1.json --output-details > $OUT/$1.bench.log 2>&1
+  echo "   $1 rc=$? $(date +%T) $(grep -E "Output token throughput|Median TTFT|Median TPOT|P99 ITL" $OUT/$1.bench.log | awk -F: '{gsub(/ /,"",$2); printf "%s=%s ", $1, $2}')"
+}
+bench() {  # bench <name> <seed> <nprompts> <rate|inf> [max-concurrency]
+  local mc=""; [ -n "$5" ] && mc="--max-concurrency $5"
+  timeout ${BTO:-900} taskset -c $CLI $PY -m sglang.bench_serving --backend sglang --host 127.0.0.1 --port $PORT --dataset-name random-ids \
+    --random-input-len $IN --random-output-len $OL --random-range-ratio 1.0 --num-prompts $3 --request-rate $4 $mc --seed $2 \
+    --tokenizer $M --disable-tqdm --output-file $OUT/$1.json --output-details > $OUT/$1.bench.log 2>&1
+  echo "   $1 rc=$? $(date +%T) $(grep -E "Output token throughput|Median TTFT|Median TPOT|P99 ITL" $OUT/$1.bench.log | awk -F: '{gsub(/ /,"",$2); printf "%s=%s ", $1, $2}')"
+}
+for arm in $ARMS; do
+  envp="X=1"; extra=""; base=${arm%_r2}; ov=""; v3=""
+  fi=""
+  case $base in *_v3t*) t=${base##*_v3t}; base=${base%_v3t*}; v3="VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 VP_DEC_ATTN_MIN_BS=$t";; esac
+  case $base in *_v3) base=${base%_v3}; v3="VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1";; esac
+  case $base in *_fi) base=${base%_fi}; fi="--decode-attention-backend flashinfer";; esac
+  pg=""; case $base in *_p256) base=${base%_p256}; pg="--page-size 256";; esac
+  case $base in *_noov) base=${base%_noov}; ov="--disable-overlap-schedule";; esac
+  case $base in
+    chunk*)  extra="--chunked-prefill-size ${base#chunk}" ;;
+    mixed*)  extra="--chunked-prefill-size ${base#mixed} --enable-mixed-chunk" ;;
+    mixfix*) extra="--chunked-prefill-size ${base#mixfix} --enable-mixed-chunk"; envp="PYTHONPATH=$VP_DIR/pd/fa3fix VP_FA3_MIXED_SPLITS=1" ;;
+    pdprio)  extra="--chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path $OUT/pdmux.yaml"
+             envp="PYTHONPATH=$VP_DIR/pyhook7 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=$VP_DIR/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_LOG=$OUT/$arm.ctl.csv" ;;
+    pdspread) extra="--chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path $OUT/pdmux.yaml"
+             envp="PYTHONPATH=$VP_DIR/pyhook7 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=$VP_DIR/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_LAYOUT=spread VP_PDMUX_SMIDS=1 VP_PDMUX_LOG=$OUT/$arm.ctl.csv" ;;
+    pdspreadg) extra="--chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path $OUT/pdmux.yaml --cuda-graph-bs-prefill ${PGBS:-128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3584 4096 4608 5120 6144 7168 8192 10240 12288 16384}"
+             envp="PYTHONPATH=$VP_DIR/pyhook8 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=$VP_DIR/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_LAYOUT=spread VP_PDMUX_SMIDS=1 VP_PDMUX_PGRAPH=1 VP_PGRAPH_GROUP=1 VP_PDMUX_LOG=$OUT/$arm.ctl.csv" ;;
+    muxwise) extra="--chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path $OUT/muxwise.yaml --sm-group-num 8"
+             envp="PYTHONPATH=$VP_DIR/pyhook7 VP_PDMUX_FIX=1 VP_GC_LIB=$VP_DIR/vp_gc.so VP_PDMUX_SMIDS=1" ;;
+    pdspread40) extra="--chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path $OUT/pdmux40.yaml --cuda-graph-bs-prefill ${PGBS:-128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3584 4096 4608 5120 6144 7168 8192 10240 12288 16384}"
+             envp="PYTHONPATH=$VP_DIR/pyhook8 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=$VP_DIR/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_LAYOUT=spread40 VP_PDMUX_SMIDS=1 VP_PDMUX_PGRAPH=1 VP_PGRAPH_GROUP=1 VP_PDMUX_LOG=$OUT/$arm.ctl.csv" ;;
+    pdpriog) extra="--chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path $OUT/pdmux.yaml --cuda-graph-bs-prefill ${PGBS:-128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3584 4096 4608 5120 6144 7168 8192 10240 12288 16384}"
+             envp="PYTHONPATH=$VP_DIR/pyhook8 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=$VP_DIR/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_PGRAPH=1 VP_PDMUX_LOG=$OUT/$arm.ctl.csv" ;;
+    pdpriogo) extra="--chunked-prefill-size -1 --enable-pdmux --pdmux-config-path $OUT/pdmux.yaml --cuda-graph-bs-prefill ${PGBS:-128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3584 4096 4608 5120 6144 7168 8192 10240 12288 16384}"
+             envp="PYTHONPATH=$VP_DIR/pyhook8 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=$VP_DIR/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_PGRAPH=1 VP_PDMUX_OVERLAP=1 VP_PDMUX_LOG=$OUT/$arm.ctl.csv" ;;
+    pdpriog2) extra="--chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path $OUT/pdmux.yaml --cuda-graph-bs-prefill ${PGBS:-128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3584 4096 4608 5120 6144 7168 8192 10240 12288 16384}"
+             envp="PYTHONPATH=$VP_DIR/pyhook9 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=$VP_DIR/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_PGRAPH=1 VP_PDMUX_INFLIGHT=${INFLIGHT:-2} VP_PDMUX_LOG=$OUT/$arm.ctl.csv" ;;
+  esac
+  envp=$(echo "$envp" | sed "s#PYTHONPATH=$VP_DIR/pyhook[0-9]*#PYTHONPATH=$VP_DIR/${HOOK:-pyhook11}#"); case "$envp" in *PYTHONPATH=*) ;; *) envp="$envp PYTHONPATH=$VP_DIR/${HOOK:-pyhook11}";; esac
+  envp="$envp $v3"
+  echo "== arm $arm $(date +%T) $(nvidia-smi -i ${CUDA_VISIBLE_DEVICES:-0} --query-gpu=temperature.gpu,clocks_event_reasons.active --format=csv,noheader)"
+  extra="$extra $ov $pg $fi"
+  echo "   env: $envp  args: $BASE $extra  (taskset -c $SRV)" | sed "s#$HOME#~#g"
+  env $envp timeout 1700 taskset -c $SRV $PY -m sglang.launch_server $BASE $extra > $OUT/$arm.server.log 2>&1 &
+  sp=$! ok=0
+  for i in $(seq 1 $(( ${HWAIT:-600} / 3 ))); do
+    curl -s -m 2 http://127.0.0.1:$PORT/health > /dev/null 2>&1 && { ok=1; break; }
+    kill -0 $sp 2>/dev/null || break; sleep 3
+  done
+  echo "   healthy=$ok after ~$((i*3)) s"
+  if [ $ok = 1 ]; then
+    curl -s -m 10 http://127.0.0.1:$PORT/get_server_info > $OUT/$arm.server_info.json
+    bench $arm.warm 3 64 inf
+    [ "${NSOLO:-64}" -gt 0 ] && bench $arm.solo 7 ${NSOLO:-64} inf 1
+    j=0
+    for r in $RATES; do
+      bench $arm.r$r $((1000 + j)) ${NREQ:-1000} $r; j=$((j + 1))
+    done
+    for r in ${TXTRATES:-}; do bench_txt $arm.t$r 2000 ${NTXT:-300} $r; done
+    curl -s -m 30 http://127.0.0.1:$PORT/generate -H "Content-Type: application/json" \
+      -d '{"text":"List the first five prime numbers:","sampling_params":{"temperature":0,"max_new_tokens":24}}' | head -c 200 | sed 's/^/   gen: /'; echo
+  fi
+  kill $sp 2>/dev/null; sleep 5; kill -9 $sp 2>/dev/null; wait $sp 2>/dev/null
+  grep -hoE "(Config file not found at|Using MoE kernel config from|Fallback to triton version|Down MoE config file not found)[^,]*" $OUT/$arm.server.log | sed "s#$HOME#~#g" | sort -u | head -4 | sed 's/^/   moecfg: /'
+  grep -hE "vp_pdmux|vp_fa3|vp_dec_attn|Traceback|Error" $OUT/$arm.server.log | grep -v "error_" | cut -c1-250 | head -6 | sed 's/^/   log: /'
+  # keep outputs small: generated texts are not needed for scoring
+  [ "${KEEPTEXT:-0}" = 1 ] || $PY - "$OUT" "$arm" <<'EOF'
+import json, glob, sys, os
+for f in glob.glob(os.path.join(sys.argv[1], sys.argv[2] + ".*.json")):
+    try:
+        d = json.load(open(f))
+    except Exception:
+        continue
+    if "generated_texts" in d:
+        d["generated_texts"] = [t[:64] for t in d["generated_texts"]]
+        json.dump(d, open(f, "w"))
+EOF
+  sleep 3
+done
+echo "== compare $(date +%T)"; $PY $VP_DIR/pd/x3_srv_cmp.py $OUT $ARMS 2>&1 | sed 's/^/   /'
+kill $SMI 2>/dev/null
+rm -rf $OUT/tmp
+du -sh $OUT
+echo "== done $(date -Is)"

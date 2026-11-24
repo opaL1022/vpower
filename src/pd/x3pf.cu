@@ -206,6 +206,48 @@ __global__ void k_chunks(const char* g, const unsigned long long* ofs, const int
   atomicAdd(ctr, 1u);
 }
 
+// ---------------------------------------------------------------- PDL chain microbench: up-sized read then down-sized read
+// Each stream (lane 0 of a warp) reads a contiguous byte range [lo, hi) of its kernel's region in `chunk` 1-D bulk
+// copies through an S-stage ring. trig: griddepcontrol.launch_dependents at kernel start (lets the next kernel's CTAs
+// launch as soon as SM resources allow). wmode: 0 no wait, 1 griddepcontrol.wait before any read, 2 issue the first
+// S weight chunks, then griddepcontrol.wait, then continue (weights do not depend on the previous kernel; only the
+// activations would). act: bytes of a small "activation" read done after the wait (1-D bulk into the ring slot 0).
+__global__ void k_pdl(const char* g, size_t bytes, unsigned chunk, int S, int trig, int wmode, const char* act, unsigned actb, unsigned* ctr) {
+  extern __shared__ __align__(1024) unsigned char sm[];
+  if (trig) asm volatile("griddepcontrol.launch_dependents;" ::: "memory");
+  const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31, NS = blockDim.x >> 5;
+  u64* bars = (u64*)sm; unsigned char* buf = sm + 1024;
+  if (threadIdx.x == 0) { for (int i = 0; i < NS * (S + 1); ++i) asm volatile("mbarrier.init.shared.b64 [%0], 1;" :: "r"(s32(&bars[i]))); asm volatile("fence.proxy.async.shared::cta;"); }
+  __syncthreads();
+  if (wmode == 1) asm volatile("griddepcontrol.wait;" ::: "memory");
+  if (lane) return;
+  const long long sid = (long long)blockIdx.x * NS + warp, nst = (long long)gridDim.x * NS;
+  const size_t nch = bytes / chunk;
+  const size_t c0 = nch * sid / nst, c1 = nch * (sid + 1) / nst; const int n = (int)(c1 - c0);
+  auto issue = [&](int i) {
+    const int st = i % S; const unsigned b = s32(&bars[warp * (S + 1) + st]);
+    asm volatile("mbarrier.arrive.expect_tx.shared.b64 _, [%0], %1;" :: "r"(b), "r"(chunk) : "memory");
+    asm volatile("cp.async.bulk.shared::cluster.global.mbarrier::complete_tx::bytes [%0], [%1], %2, [%3];"
+                 :: "r"(s32(buf + ((size_t)warp * S + st) * chunk)), "l"(g + (c0 + i) * chunk), "r"(chunk), "r"(b) : "memory");
+  };
+  for (int i = 0; i < S && i < n; ++i) issue(i);
+  if (wmode == 2) asm volatile("griddepcontrol.wait;" ::: "memory");
+  if (actb) {   // activation read after the dependency is satisfied
+    const unsigned b = s32(&bars[warp * (S + 1) + S]);
+    asm volatile("mbarrier.arrive.expect_tx.shared.b64 _, [%0], %1;" :: "r"(b), "r"(actb) : "memory");
+    asm volatile("cp.async.bulk.shared::cluster.global.mbarrier::complete_tx::bytes [%0], [%1], %2, [%3];"
+                 :: "r"(s32(buf + ((size_t)NS * S) * chunk + warp * actb)), "l"(act), "r"(actb), "r"(b) : "memory");
+    unsigned ok = 0;
+    while (!ok) asm volatile("{ .reg .pred p; mbarrier.try_wait.parity.shared.b64 p, [%1], %2; selp.u32 %0, 1, 0, p; }" : "=r"(ok) : "r"(b), "r"(0u) : "memory");
+  }
+  for (int i = 0; i < n; ++i) {
+    const unsigned b = s32(&bars[warp * (S + 1) + i % S]), ph = (i / S) & 1; unsigned ok = 0;
+    while (!ok) asm volatile("{ .reg .pred p; mbarrier.try_wait.parity.shared.b64 p, [%1], %2; selp.u32 %0, 1, 0, p; }" : "=r"(ok) : "r"(b), "r"(ph) : "memory");
+    if (i + S < n) issue(i + S);
+  }
+  atomicAdd(ctr, 1u);
+}
+
 // interference: grid-stride 16-B loads over `region` until *stop, adds bytes to *bytes; times with globaltimer
 __global__ void k_intf(const int4* g, size_t n16, const volatile unsigned* stop, u64* bytes, u64* tspan) {
   u64 t0; asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t0));
@@ -263,6 +305,50 @@ int main(int argc, char** argv) {
   auto fresh = [&](size_t nb) { if (off + nb > BUF - 2048 * MB) off = 64 * MB; char* p = buf + off; off += (nb + MB - 1) / MB * MB; return p; };
   char* ibuf = buf + BUF - 2048 * MB;                       // last 2 GB: interference stream
 
+  if (what == "pdl") {   // up-sized (368 MB) read kernel followed by a down-sized (184 MB) read kernel, 40 / 48 / 132 SM
+    CK(cudaFuncSetAttribute(k_pdl, cudaFuncAttributeMaxDynamicSharedMemorySize, smax - 1024));
+    const size_t UP = 368050176, DN = 184025088;
+    char* gu = buf + 64 * MB; char* gd = gu + 512 * MB; char* ga = gd + 256 * MB;
+    printf("pdl,case,nsm,W1,W2,chunk,S,actb,us_up,us_down,us_chain,gbps_chain,pct_hbm_chain,per_sm\n");
+    for (int nsm : {40, 48, 132}) {
+      cudaStream_t sR = nsm >= g_total ? nullptr : gc_stream(0, nsm / 8);
+      if (!sR) CK(cudaStreamCreateWithFlags(&sR, cudaStreamNonBlocking));
+      // (W1 warps, W2 warps): the down kernel's CTA must fit next to an up CTA for PDL overlap (smem)
+      for (auto ww : std::vector<std::pair<int, int>>{{4, 2}, {2, 2}, {4, 4}}) for (unsigned ch : {16384u, 32768u}) for (int S : {2}) for (unsigned actb : {0u, 4096u}) {
+        const int W1 = ww.first, W2 = ww.second;
+        const size_t sh1 = 1024 + (size_t)W1 * S * ch + W1 * 4096, sh2 = 1024 + (size_t)W2 * S * ch + W2 * 4096;
+        if (sh1 > (size_t)smax - 1024 || sh2 > (size_t)smax - 1024) continue;
+        auto launch = [&](const char* g, size_t bytes, int W, size_t sh, int trig, int wmode, bool pdl) {
+          cudaLaunchConfig_t cfg = {}; cfg.gridDim = dim3(nsm); cfg.blockDim = dim3(W * 32); cfg.dynamicSmemBytes = sh; cfg.stream = sR;
+          cudaLaunchAttribute at[1]; at[0].id = cudaLaunchAttributeProgrammaticStreamSerialization; at[0].val.programmaticStreamSerializationAllowed = 1;
+          cfg.attrs = pdl ? at : nullptr; cfg.numAttrs = pdl ? 1 : 0;
+          CK(cudaLaunchKernelEx(&cfg, k_pdl, g, bytes, ch, S, trig, wmode, (const char*)ga, actb, ctr));
+        };
+        auto timeit = [&](auto f) {
+          double best = 1e30;
+          for (int rep = 0; rep < 4; ++rep) {
+            CK(cudaMemset(scr, 0x5a, 256 * MB)); CK(cudaDeviceSynchronize());
+            CK(cudaEventRecord(e0, sR)); f(); CK(cudaEventRecord(e1, sR)); CK(cudaDeviceSynchronize()); CK(cudaGetLastError());
+            float ms; CK(cudaEventElapsedTime(&ms, e0, e1)); if (rep) best = std::min(best, (double)ms * 1e3);
+          }
+          return best;
+        };
+        const double tu = timeit([&] { launch(gu, UP, W1, sh1, 0, 0, false); });
+        const double td = timeit([&] { launch(gd, DN, W2, sh2, 0, 0, false); });
+        const char* names[3] = {"plain", "pdl", "pdl_weights_first"};
+        for (int cs = 0; cs < 3; ++cs) {
+          const double tc = timeit([&] {
+            launch(gu, UP, W1, sh1, cs > 0, 0, false);
+            launch(gd, DN, W2, sh2, 0, cs == 0 ? 0 : (cs == 1 ? 1 : 2), cs > 0);
+          });
+          const double gb = (UP + DN) / tc / 1e3;
+          printf("pdl,%s,%d,%d,%d,%u,%d,%u,%.2f,%.2f,%.2f,%.1f,%.1f,%.1f\n", names[cs], nsm, W1, W2, ch, S, actb, tu, td, tc, gb, gb / HBM * 100, gb / nsm);
+          fflush(stdout);
+        }
+      }
+    }
+    return 0;
+  }
   if (what == "moe") {   // decode MoE weight read orders: up [E][1536][2048] and down [E][2048][768] FP8, ~117 of 128 experts
     CK(cudaFuncSetAttribute(k_chunks, cudaFuncAttributeMaxDynamicSharedMemorySize, smax - 1024));
     const int E = 128; std::vector<int> sel;

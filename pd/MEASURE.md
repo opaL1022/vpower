@@ -2969,3 +2969,40 @@ pd_prio_g_v3 解耦迴圈一步的 CPU 分段（中位數，ms）：
   - 目前 serving（mem-fraction 0.80）的 `max_total_num_tokens` 是 895,488，扣掉後剩約 600,576（**−33%**）。
   - 負載 (b)（輸入 512、輸出 512，max-running 128）最多同時需要 128×1,024＝131,072 token，遠低於 600 k，所以**容量不會成為限制**。負載 (a)（2048／256）需要 294,912，也還在 600 k 以內。
   - 只有在加大 max-running 或用長 context 時才會先撞到上限。
+
+## X3（續十五）：PDL＋權重先讀能不能補回「單一 GEMM 太短」的損失（`x3pf pdl`，job 851716 hgpn；只讀）
+- **方法。** 兩個只讀 kernel 串接：up 大小 368 MB，接著 down 大小 184 MB。每 SM 1 個 CTA，W 個 issuer warp，2 層 ring。
+  - (i) **一般串接**。
+  - (ii) **PDL**：up 一開頭就 `griddepcontrol.launch_dependents`；down 用 programmatic stream serialization 啟動，所有讀取前先 `griddepcontrol.wait`。
+  - (iii) **PDL＋權重先讀**：down 先發前 S 個權重 chunk 的 TMA，再 `griddepcontrol.wait`，之後讀一小塊「activation」（0 或 4 KB），再繼續讀權重。
+  - 每點 4 次取最小值，跑前先 flush L2。上限參照是 640 MB 連續讀的 85%。
+
+| 分區 | 組態（up W／down W，chunk） | up 單獨 | down 單獨 | (i) 串接 | (ii) PDL | (iii) PDL＋權重先讀 |
+|--|--|--:|--:|--:|--:|--:|
+| 40 SM | 4／4，16 KB | 101.1 µs | 57.5 µs | 148.6 µs（**80.9%**） | 146.2（82.3%） | **145.0（82.9%）** |
+| 40 SM | 2／2，32 KB | 101.0 | 57.3 | 148.7（80.8%） | 146.3（82.2%） | 145.4（82.7%） |
+| 40 SM | 4／2，16 KB（down 的 CTA 能和 up 同 SM 並存） | 101.0 | 73.9 | 160.9（74.8%） | 179.4（67.0%） | 176.9（68.0%） |
+| 48 SM | 4／4，16 KB | 94.8 | 55.7 | 139.0（86.5%） | 136.2（88.3%） | 135.0（89.1%） |
+| 整卡 | 4／4，16 KB | 94.9 | 54.9 | 138.6（86.8%） | 135.0（89.0%） | 133.3（90.2%） |
+
+- 百分比是合計 552 MB ÷ 串接時間 ÷ 4,591 GB/s。40 SM 最佳的 (iii) 是 95 GB/s/SM。
+- **判讀。【已證】**
+  - **(i) 一般串接本身已經有 81%**（40 SM）。續十四量的單一 GEMM 偏低（up 76%、down 67%），在兩個 kernel 接著跑時已經被同一條 stream 的連續 launch 吃掉大半：串接時間 148.6 µs，小於單獨相加的 158.6 µs。
+  - **PDL 再多 1.4 個百分點，權重先讀再多 0.6 個點**，40 SM 到 82.9%，離 85% 上限只差約 2 個點。48 SM 與整卡也是同一個走向（+2.6、+3.4 個點）。
+  - **反例：** 讓 down 的 CTA 能和 up 的 CTA 同 SM 並存（smem 夠小）時，PDL 反而變差（74.8%→67%）。提早放進來的 CTA 搶到 SM，down 自己又因為 issuer 少（W＝2）而慢。所以 PDL 要搭配「下一個 kernel 的每 CTA 讀取能力不比上一個差」。【推論】
+- **套到真實 decode 一層 kernel 鏈的評估（不實作）。**
+  - **SGLang 現況：**
+    - `fused_moe_kernel` 已支援 PDL。Hopper 上 `is_arch_support_pdl()` 為真時會帶 `USE_GDC＝True`、`launch_pdl＝True`；M≤512 時再加 `GDC_EARLY＝True`，也就是 kernel 一開頭先 `gdc_wait()`，再立刻 `gdc_launch_dependents()`。
+    - DeepGEMM 的 dense GEMM 有 `SGLANG_DEEPGEMM_PDL`（預設 True）。
+    - sgl_kernel 的 norm 類 kernel 有 `enable_pdl`。
+    - **FA3 decode（`flash_attn_with_kvcache`）沒有 PDL 參數**；v6／v3 也都沒有。
+  - **所以現有的 decode 鏈大部分已經是 (ii)。** 缺的是兩點：
+    - attention 這一環不放行也不等待：要在 v6 開頭加 `griddepcontrol.launch_dependents`，在讀 Q 之前加 `griddepcontrol.wait`，KV 的 TMA 可以排在 wait 之前發；launch 時加 programmatic serialization 屬性；
+    - fused_moe 的 `gdc_wait()` 在 kernel 最開頭，權重沒有先讀。
+  - **要改成 (iii) 的地方：**
+    1. fused_moe（Triton，SGLang 原始碼）：把第一個 k 迭代的 B（權重）tile 的 descriptor load 或 `cp.async.bulk.prefetch.L2` 移到 `gdc_wait()` 之前；A（activation）與 `sorted_ids`／`expert_ids` 的讀取留在 wait 之後。
+       - 注意：`expert_ids` 由上一個 kernel（moe_align）產生，**權重要讀哪一塊取決於 expert_ids**，所以 wait 前其實不知道要讀哪個 expert。
+       - 只有 down GEMM 例外：它的 `expert_ids` 和 up 是同一份，在 up 開始前就已經算好。所以 (iii) 對 down 可行，對 up 要先把 moe_align 移到更早（例如 attention 之前）。
+    2. v6（自寫）：加上面說的兩個 griddepcontrol，並用 `cudaLaunchKernelEx` 帶 programmatic serialization 屬性。在 CUDA graph 內也有效（graph 的 kernel node 支援 programmatic dependency）。
+    3. 預估效益：用這個 microbench 換算，40 SM 一層內每個交界約省 2～3 µs，在 0.52 ms 的 decode 一層裡約 1%，和續十一 nsys 量到的交界空窗 0.7% 同量級。
+  - **建議：** 效益約 1%，而且 up 的權重先讀會被 expert_ids 依賴擋住。**列為低優先，暫不實作。**

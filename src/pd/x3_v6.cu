@@ -54,6 +54,10 @@ __device__ __forceinline__ void mma16816(float* c, uint32_t a0, uint32_t a1, uin
 __device__ __forceinline__ uint32_t pack_bf16(float lo, float hi) {
   __nv_bfloat162 v = __floats2bfloat162_rn(lo, hi); return *reinterpret_cast<uint32_t*>(&v); }
 
+// drain diagnostic: when g_vp_ts != 0 every CTA writes {start ns, end ns, smid} at g_vp_ts[3 * linear block id]
+__device__ unsigned long long* g_vp_ts = nullptr;
+__device__ __forceinline__ unsigned long long gtimer() { unsigned long long t; asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t)); return t; }
+extern "C" int vp6_set_ts(unsigned long long p) { return (int)cudaMemcpyToSymbol(g_vp_ts, &p, sizeof(p)); }
 // KVS: K and V of a stage complete on separate mbarriers (S = K.Q^T starts before V has landed).
 // PERSIST: the grid is smaller than the work; each CTA walks work items w = blockIdx.x, + gridDim.x, ... (item =
 //   (kv head, request, split), heads fastest) and the producer keeps the ring running across items, so a CTA's next
@@ -67,7 +71,7 @@ vp6_kernel(const __grid_constant__ CUtensorMap mapK, const __grid_constant__ CUt
            const __nv_bfloat16* __restrict__ Q, const char* __restrict__ K, const char* __restrict__ V,
            const int* __restrict__ PT, const int* __restrict__ SL, __nv_bfloat16* __restrict__ Out,
            float* __restrict__ WO, float* __restrict__ WL, int hq, int hk, int ldpt, int page, int splits, float scale_log2,
-           int bs, int nocomp, int skiprs) {
+           int bs, int nocomp, int skiprs, int mi) {
   constexpr int BN = 16 * NW * J;
   extern __shared__ __align__(128) unsigned char sm[];
   uint64_t* full = (uint64_t*)sm; uint64_t* empty = full + STAGES; uint64_t* fullv = empty + STAGES;
@@ -89,6 +93,8 @@ vp6_kernel(const __grid_constant__ CUtensorMap mapK, const __grid_constant__ CUt
     const int ntile_all = (seqlen + BN - 1) / BN, per = (ntile_all + splits - 1) / splits;
     t0 = sp * per; ntile = max(0, min(ntile_all, t0 + per) - t0);
   };
+  const unsigned lbid = blockIdx.x + gridDim.x * (blockIdx.y + gridDim.y * blockIdx.z);
+  if (threadIdx.x == 0 && g_vp_ts) { unsigned sid; asm volatile("mov.u32 %0, %%smid;" : "=r"(sid)); g_vp_ts[3 * lbid] = gtimer(); g_vp_ts[3 * lbid + 2] = sid; }
   if (threadIdx.x == 0) {
     for (int s = 0; s < STAGES; ++s) { mbar_init(&full[s], 1); mbar_init(&empty[s], NW); if (KVS) mbar_init(&fullv[s], 1); }
     asm volatile("fence.proxy.async.shared::cta;");
@@ -111,7 +117,17 @@ vp6_kernel(const __grid_constant__ CUtensorMap mapK, const __grid_constant__ CUt
       pg = __shfl_sync(0xffffffffu, pg, 0);
       __syncwarp();
       if constexpr (TMA) {
-        if (lane == 0) {
+        if (mi) {   // multi-issuer (flags & 32): each box of the tile from its own lane (2-D: 4 lanes, B3: 2 lanes)
+          const int y = pg * page + (n0 % page);
+          if (B3) {
+            if (lane == 0) tma3d(kbuf + (size_t)s * TILEB, &mapK, 0, y, 2 * h, &full[s]);
+            if (lane == 1) tma3d(vbuf + (size_t)s * TILEB, &mapV, 0, y, 2 * h, KVS ? &fullv[s] : &full[s]);
+          } else if (lane < 4) {
+            const int hf = lane & 1;
+            if (lane < 2) tma2d(kbuf + (size_t)s * TILEB + hf * BN * 128, &mapK, h * D + hf * 64, y, &full[s]);
+            else tma2d(vbuf + (size_t)s * TILEB + hf * BN * 128, &mapV, h * D + hf * 64, y, KVS ? &fullv[s] : &full[s]);
+          }
+        } else if (lane == 0) {
           const int y = pg * page + (n0 % page);
           if (B3) {
             tma3d(kbuf + (size_t)s * TILEB, &mapK, 0, y, 2 * h, &full[s]);
@@ -259,6 +275,7 @@ vp6_kernel(const __grid_constant__ CUtensorMap mapK, const __grid_constant__ CUt
   }
   if (PERSIST) asm volatile("bar.sync 1, %0;" :: "n"(32 * NW));      // merge area reused by the next item
   }
+  if (g_vp_ts) { asm volatile("bar.sync 1, %0;" :: "n"(32 * NW)); if (threadIdx.x == 0) g_vp_ts[3 * lbid + 1] = gtimer(); }
 }
 
 __global__ void vp6_combine(const float* __restrict__ WO, const float* __restrict__ WL, __nv_bfloat16* __restrict__ Out, int splits) {
@@ -313,7 +330,7 @@ static CUtensorMap make_map(const void* base, long long rows, int hk, int bn) {
 template <int NW, int STAGES, bool TMA, int J = 1, bool KVS = false, bool PERSIST = false, bool B3 = false>
 static int launch(const void* q, const void* k, const void* v, const int* pt, const int* sl, void* out, float* wo, float* wl,
                   int bs, int hq, int hk, int ldpt, int page, int splits, float scale_log2, long long rows, cudaStream_t st,
-                  int pgrid = 0, int nocomp = 0, int skiprs = 0) {
+                  int pgrid = 0, int nocomp = 0, int skiprs = 0, int mi = 0) {
   constexpr int BN = 16 * NW * J;
   constexpr int TILEB = TMA ? BN * ROWB : BN * ROWS;
   constexpr bool ALIAS = !PERSIST && (size_t)NW * (2 + D) * GQA * 4 <= 2 * (size_t)STAGES * TILEB;
@@ -327,7 +344,7 @@ static int launch(const void* q, const void* k, const void* v, const int* pt, co
   }
   dim3 grid = PERSIST ? dim3(min(pgrid > 0 ? pgrid : 1, hk * bs * splits)) : dim3(hk, bs, splits);
   vp6_kernel<NW, STAGES, TMA, J, KVS, PERSIST, B3><<<grid, 32 * (NW + 1), smem, st>>>(mk, mv, (const __nv_bfloat16*)q, (const char*)k, (const char*)v, pt, sl,
-      (__nv_bfloat16*)out, wo, wl, hq, hk, ldpt, page, splits, scale_log2, bs, nocomp, skiprs);
+      (__nv_bfloat16*)out, wo, wl, hq, hk, ldpt, page, splits, scale_log2, bs, nocomp, skiprs, mi);
   if (splits > 1) vp6_combine<<<bs * hq, D, 0, st>>>(wo, wl, (__nv_bfloat16*)out, splits);
   return (int)cudaGetLastError();
 }
@@ -363,17 +380,17 @@ extern "C" int vp6_decode2(unsigned long long q, unsigned long long k, unsigned 
   if (hq != hk * GQA) return -1;
   auto Q = (const void*)q; auto Kp = (const void*)k; auto Vp = (const void*)v;
   auto P = (const int*)pt; auto S = (const int*)sl; auto O = (void*)out; auto st = (cudaStream_t)stream;
-  const int key = cfg * 10 + (flags & 7); const int nc = (flags & 8) ? 1 : 0, sk = (flags & 16) ? 1 : 0;
+  const int key = cfg * 10 + (flags & 7); const int nc = (flags & 8) ? 1 : 0, sk = (flags & 16) ? 1 : 0, mi = (flags & 32) ? 1 : 0;
   switch (key) {
 #define C3(c, nw, stg, j) \
-    case c * 10 + 0: return launch<nw, stg, true, j, false, false>(Q, Kp, Vp, P, S, O, (float*)wo, (float*)wl, bs, hq, hk, ldpt, page, splits, scale_log2, rows, st, pgrid, nc, sk); \
-    case c * 10 + 1: return launch<nw, stg, true, j, true, false>(Q, Kp, Vp, P, S, O, (float*)wo, (float*)wl, bs, hq, hk, ldpt, page, splits, scale_log2, rows, st, pgrid, nc, sk); \
-    case c * 10 + 2: return launch<nw, stg, true, j, false, true>(Q, Kp, Vp, P, S, O, (float*)wo, (float*)wl, bs, hq, hk, ldpt, page, splits, scale_log2, rows, st, pgrid, nc, sk); \
-    case c * 10 + 3: return launch<nw, stg, true, j, true, true>(Q, Kp, Vp, P, S, O, (float*)wo, (float*)wl, bs, hq, hk, ldpt, page, splits, scale_log2, rows, st, pgrid, nc, sk); \
-    case c * 10 + 4: return launch<nw, stg, true, j, false, false, true>(Q, Kp, Vp, P, S, O, (float*)wo, (float*)wl, bs, hq, hk, ldpt, page, splits, scale_log2, rows, st, pgrid, nc, sk); \
-    case c * 10 + 5: return launch<nw, stg, true, j, true, false, true>(Q, Kp, Vp, P, S, O, (float*)wo, (float*)wl, bs, hq, hk, ldpt, page, splits, scale_log2, rows, st, pgrid, nc, sk); \
-    case c * 10 + 6: return launch<nw, stg, true, j, false, true, true>(Q, Kp, Vp, P, S, O, (float*)wo, (float*)wl, bs, hq, hk, ldpt, page, splits, scale_log2, rows, st, pgrid, nc, sk); \
-    case c * 10 + 7: return launch<nw, stg, true, j, true, true, true>(Q, Kp, Vp, P, S, O, (float*)wo, (float*)wl, bs, hq, hk, ldpt, page, splits, scale_log2, rows, st, pgrid, nc, sk);
+    case c * 10 + 0: return launch<nw, stg, true, j, false, false>(Q, Kp, Vp, P, S, O, (float*)wo, (float*)wl, bs, hq, hk, ldpt, page, splits, scale_log2, rows, st, pgrid, nc, sk, mi); \
+    case c * 10 + 1: return launch<nw, stg, true, j, true, false>(Q, Kp, Vp, P, S, O, (float*)wo, (float*)wl, bs, hq, hk, ldpt, page, splits, scale_log2, rows, st, pgrid, nc, sk, mi); \
+    case c * 10 + 2: return launch<nw, stg, true, j, false, true>(Q, Kp, Vp, P, S, O, (float*)wo, (float*)wl, bs, hq, hk, ldpt, page, splits, scale_log2, rows, st, pgrid, nc, sk, mi); \
+    case c * 10 + 3: return launch<nw, stg, true, j, true, true>(Q, Kp, Vp, P, S, O, (float*)wo, (float*)wl, bs, hq, hk, ldpt, page, splits, scale_log2, rows, st, pgrid, nc, sk, mi); \
+    case c * 10 + 4: return launch<nw, stg, true, j, false, false, true>(Q, Kp, Vp, P, S, O, (float*)wo, (float*)wl, bs, hq, hk, ldpt, page, splits, scale_log2, rows, st, pgrid, nc, sk, mi); \
+    case c * 10 + 5: return launch<nw, stg, true, j, true, false, true>(Q, Kp, Vp, P, S, O, (float*)wo, (float*)wl, bs, hq, hk, ldpt, page, splits, scale_log2, rows, st, pgrid, nc, sk, mi); \
+    case c * 10 + 6: return launch<nw, stg, true, j, false, true, true>(Q, Kp, Vp, P, S, O, (float*)wo, (float*)wl, bs, hq, hk, ldpt, page, splits, scale_log2, rows, st, pgrid, nc, sk, mi); \
+    case c * 10 + 7: return launch<nw, stg, true, j, true, true, true>(Q, Kp, Vp, P, S, O, (float*)wo, (float*)wl, bs, hq, hk, ldpt, page, splits, scale_log2, rows, st, pgrid, nc, sk, mi);
     C3(1402, 4, 2, 1) C3(1403, 4, 3, 1) C3(1202, 2, 2, 1) C3(1203, 2, 3, 1) C3(1204, 2, 4, 1) C3(11202, 2, 2, 2) C3(11203, 2, 3, 2)
     C3(1802, 8, 2, 1) C3(1803, 8, 3, 1) C3(11402, 4, 2, 2) C3(11403, 4, 3, 2) C3(11102, 1, 2, 2) C3(11103, 1, 3, 2)
 #undef C3

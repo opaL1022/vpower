@@ -23,6 +23,7 @@ for bs in (1, 7, 64, 128):
     vlist += [(c, f, 0) for c in (1402, 1203, 11202, 1802, 11402, 11102) for f in (4, 5)]
     vlist += [(c, f, p) for c in (1803, 11403) for f in (5, 7) for p in (40, 132)]
     vlist += [(c, f, 0) for c in (1402, 11202, 1203) for f in (17, 21)]
+    vlist += [(c, f, 0) for c in (1402, 1203) for f in (33, 37)]
     vlist = [(c, 0, 0, "v8") for c in (1402, 1404, 3404, 3403, 4403, 1204, 5204, 6203, 1802, 2802)] + [(c, f, p, "v7") for c in (12, 13, 14, 16, 22, 23) for f, p in ((0, 0), (16, 0), (2, 40), (18, 120))] + [(c, f, p, "v6") for c, f, p in vlist]
     for cfg, fl, pg, kind in vlist:
         for sp in (1, 2, 4):

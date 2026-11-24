@@ -118,6 +118,58 @@ __global__ void k_pf(const char* g, size_t seg, unsigned chunk, int S, int R, co
   }
 }
 
+// ---------------------------------------------------------------- issuer microbench (which unit caps ~3.5 M ops/s/CTA)
+// One CTA per SM, blockDim = W warps; lanes < T of every warp are issuers -> NS = W*T independent TMA bulk streams per
+// CTA, each reading its own contiguous segment with an S-stage ring of `chunk` bytes. shared = 1: all streams of the CTA
+// use ONE mbarrier per stage index (count NS, lock-step); shared = 0: every stream has its own S mbarriers.
+__global__ void k_iss(const char* g, size_t seg, unsigned chunk, int S, int T, int shared, unsigned* ctr) {
+  extern __shared__ __align__(128) unsigned char sm[];
+  const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31, NS = (blockDim.x >> 5) * T;
+  u64* bars = (u64*)sm; const int nb = shared ? S : NS * S;
+  unsigned char* buf = sm + ((nb * 8 + 127) / 128) * 128;
+  if (threadIdx.x == 0) {
+    for (int i = 0; i < nb; ++i) asm volatile("mbarrier.init.shared.b64 [%0], %1;" :: "r"(s32(&bars[i])), "r"(shared ? NS : 1));
+    asm volatile("fence.proxy.async.shared::cta;");
+  }
+  __syncthreads();
+  if (lane >= T) return;
+  const int j = warp * T + lane;
+  const char* base = g + ((size_t)blockIdx.x * NS + j) * seg;
+  const unsigned nch = (unsigned)(seg / chunk);
+  auto bar = [&](int st) { return s32(&bars[shared ? st : j * S + st]); };
+  auto issue = [&](unsigned c) {
+    const int st = c % S; const unsigned b = bar(st);
+    asm volatile("mbarrier.arrive.expect_tx.shared.b64 _, [%0], %1;" :: "r"(b), "r"(chunk) : "memory");
+    asm volatile("cp.async.bulk.shared::cluster.global.mbarrier::complete_tx::bytes [%0], [%1], %2, [%3];"
+                 :: "r"(s32(buf + ((size_t)j * S + st) * chunk)), "l"(base + (size_t)c * chunk), "r"(chunk), "r"(b) : "memory");
+  };
+  for (unsigned c = 0; c < (unsigned)S && c < nch; ++c) issue(c);
+  for (unsigned c = 0; c < nch; ++c) {
+    const unsigned b = bar(c % S), ph = (c / S) & 1; unsigned ok = 0;
+    while (!ok) asm volatile("{ .reg .pred p; mbarrier.try_wait.parity.shared.b64 p, [%1], %2; selp.u32 %0, 1, 0, p; }" : "=r"(ok) : "r"(b), "r"(ph) : "memory");
+    if (c + S < nch) issue(c + S);
+  }
+  atomicAdd(ctr, 1u);
+}
+// LDGSTS control: every thread issues cp.async.cg 16 B, S groups in flight per thread; warp w of the CTA reads 512 B
+// contiguous per step (coalesced) from the CTA's own segment.
+template <int S>
+__global__ void k_lgsts(const char* g, size_t seg, unsigned* ctr) {
+  extern __shared__ __align__(128) unsigned char sm[];
+  const int W = blockDim.x >> 5, warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
+  const char* base = g + (size_t)blockIdx.x * seg;
+  const size_t steps = seg / ((size_t)W * 512);
+  unsigned char* mybuf = sm + (size_t)threadIdx.x * S * 16;
+  for (size_t k = 0; k < steps; ++k) {
+    const char* src = base + (k * W + warp) * 512 + lane * 16;
+    asm volatile("cp.async.cg.shared.global [%0], [%1], 16;" :: "r"(s32(mybuf + (k % S) * 16)), "l"(src) : "memory");
+    asm volatile("cp.async.commit_group;" ::: "memory");
+    asm volatile("cp.async.wait_group %0;" :: "n"(S - 1) : "memory");   // keep S groups in flight per thread
+  }
+  asm volatile("cp.async.wait_all;" ::: "memory");
+  if (threadIdx.x == 0) atomicAdd(ctr, 1u);
+}
+
 // interference: grid-stride 16-B loads over `region` until *stop, adds bytes to *bytes; times with globaltimer
 __global__ void k_intf(const int4* g, size_t n16, const volatile unsigned* stop, u64* bytes, u64* tspan) {
   u64 t0; asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t0));
@@ -175,6 +227,53 @@ int main(int argc, char** argv) {
   auto fresh = [&](size_t nb) { if (off + nb > BUF - 2048 * MB) off = 64 * MB; char* p = buf + off; off += (nb + MB - 1) / MB * MB; return p; };
   char* ibuf = buf + BUF - 2048 * MB;                       // last 2 GB: interference stream
 
+  if (what == "iss") {   // issuer microbench, 40 SM, 1 CTA per SM, pure read
+    const int nsm = 40; cudaStream_t sR = gc_stream(0, nsm / 8);
+    CK(cudaFuncSetAttribute(k_iss, cudaFuncAttributeMaxDynamicSharedMemorySize, smax - 1024));
+    const size_t win = 192 * 1024;                            // landing space per SM, fixed for every config
+    printf("iss,kind,W,T,shared,chunk,S,streams_per_sm,window_kb,us,gbps,per_sm_gbps,pct_hbm,mops_per_cta,ok\n");
+    auto timeit = [&](auto launch, size_t total) {
+      double best = 1e30;
+      for (int rep = 0; rep < 4; ++rep) {
+        CK(cudaMemset(scr, 0x5a, 256 * MB)); CK(cudaMemset(ctr, 0, 64)); CK(cudaDeviceSynchronize());
+        CK(cudaEventRecord(e0, sR)); launch(); CK(cudaEventRecord(e1, sR)); CK(cudaDeviceSynchronize()); CK(cudaGetLastError());
+        float ms; CK(cudaEventElapsedTime(&ms, e0, e1)); if (rep > 0) best = std::min(best, (double)ms * 1e3);
+      }
+      return best; (void)total;
+    };
+    for (unsigned ch : {8192u, 16384u, 32768u}) for (int W : {1, 2, 4, 8}) for (int T : {1, 4, 32}) for (int sh : {0, 1}) {
+      const int NS = W * T; const int S = (int)(win / ((size_t)NS * ch));
+      if (S < 2) continue;
+      const size_t seg = (size_t)16 * MB / NS / ch * ch; const size_t total = seg * NS * nsm;
+      char* src = fresh(total);
+      const size_t sh_b = ((size_t)(sh ? S : NS * S) * 8 + 127) / 128 * 128 + (size_t)NS * S * ch;
+      double us = timeit([&] { k_iss<<<nsm, W * 32, sh_b, sR>>>(src, seg, ch, S, T, sh, ctr); }, total);
+      unsigned done_h; CK(cudaMemcpy(&done_h, ctr, 4, cudaMemcpyDeviceToHost));
+      const double gb = total / us / 1e3;
+      printf("iss,tma,%d,%d,%d,%u,%d,%d,%zu,%.2f,%.1f,%.1f,%.1f,%.2f,%d\n", W, T, sh, ch, S, NS, win / 1024, us, gb, gb / nsm, gb / HBM * 100,
+             total / ch / (double)nsm / us, (int)done_h == nsm * NS ? 1 : 0);
+      fflush(stdout);
+    }
+    // LDGSTS control: W warps x 32 threads, S x 16 B groups in flight per thread
+    for (int W : {1, 2, 4, 8, 16, 32}) for (int Sx : {4, 8, 16}) {
+      const size_t seg = (size_t)16 * MB / (W * 512) * (W * 512); const size_t total = seg * nsm;
+      const size_t shb = (size_t)W * 32 * Sx * 16;
+      if (shb > (size_t)smax - 1024) continue;
+      CK(cudaFuncSetAttribute(k_lgsts<4>, cudaFuncAttributeMaxDynamicSharedMemorySize, smax - 1024));
+      CK(cudaFuncSetAttribute(k_lgsts<8>, cudaFuncAttributeMaxDynamicSharedMemorySize, smax - 1024));
+      CK(cudaFuncSetAttribute(k_lgsts<16>, cudaFuncAttributeMaxDynamicSharedMemorySize, smax - 1024));
+      char* src = fresh(total);
+      auto L = [&] {
+        if (Sx == 4) k_lgsts<4><<<nsm, W * 32, shb, sR>>>(src, seg, ctr);
+        else if (Sx == 8) k_lgsts<8><<<nsm, W * 32, shb, sR>>>(src, seg, ctr);
+        else k_lgsts<16><<<nsm, W * 32, shb, sR>>>(src, seg, ctr);
+      };
+      double us = timeit(L, total); const double gb = total / us / 1e3;
+      printf("iss,lgsts,%d,32,0,16,%d,%d,%zu,%.2f,%.1f,%.1f,%.1f,%.2f,1\n", W, Sx, W * 32, shb / 1024, us, gb, gb / nsm, gb / HBM * 100, total / 16.0 / nsm / us);
+      fflush(stdout);
+    }
+    return 0;
+  }
   for (int nsm : nsms) {
     cudaStream_t sR = nsm >= g_total ? nullptr : gc_stream(0, nsm / 8);
     if (!sR) CK(cudaStreamCreateWithFlags(&sR, cudaStreamNonBlocking));

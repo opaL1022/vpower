@@ -287,6 +287,72 @@
   - MoE／GEMM 的 kernel 設定依 batch 的 token 數而定，batch 不同，數值就不同。
   - 判定為「非錯誤」並進入全套；這是我的判斷，依據是 solo 逐 token 相同，以及 warm 的差異可以由批次組成解釋。
 
+## 同卡 PD 之間的比較（job 849099 (a)、849100 (b)、849101＋849147 (c)；每 job 四臂同節點，一卡一臂；tuned MoE；max-running 128）
+
+**臂。**
+- mixed4096：最強的 colocate。
+- **muxwise_pub**：既有最快同卡 PD 的打平目標。
+  - 用 0.5.19 pdmux 原樣（lockstep 迴圈、prefill 走 eager、逐層 split），只加 `VP_PDMUX_FIX` 修 bit-rot，`--sm-group-num 8`。
+  - 分區用 MuxWise `slo_config/sharegpt.yml` 的六組 (prefill SM, decode SM)：112/20、104/28、96/36、80/52、64/68、56/76。實測 SM 數與表相同（`VP_PDMUX_SMIDS`）。
+  - **門檻換算**：MuxWise 的 decode_bs 門檻是 1、5、10、15、20、25，它的自動切分在 `decode_bs_divisor`＝36 時飽和。我把 36 對應到我們的 `--max-running-requests` 128，第 2～6 個門檻乘以 128/36，得到 1、18、36、53、71、89。
+  - 第一個門檻必須留 1：上游 `adjust_stream_groups` 在 decode_bs 小於第一個門檻時不會設定 stream_idx。
+- **pd_spread_g**：解耦迴圈＋green ctx 固定 68｜64 spread layout＋prefill graph（P1＋P2＋P4 的固定切分版）。
+  - 沒有用 MuxWise 的查表換組：prefill graph 只錄在 68 SM 那組，換到別組就會碰到 graph 陷阱。
+- **pd_prio_g**：解耦迴圈＋整卡＋decode 高優先權＋prefill graph（P1＋P2＋P3）。
+- 對照：舊的 pd_prio（A0 主比較，不同 job、不同節點）。
+
+**(c) 的設定。**
+- in 8192／out 256，context length 9216。
+- 每個 rate 點只送 300 個 request，不是 SCOREBOARD 的 1,000，否則 1 req/s 一點就要 1,000 秒。
+- muxwise 的 4、5 req/s 兩點，因 849101 撞到 29 分鐘上限，另在 849147 補跑（不同節點，solo 仍用 849101 的；本機把兩點的 JSON 併進 `a0gc1_849101_g1/`）。補上之後 muxwise (c) 的 loose 90% 是 4.13，tight 不變（3.10，交叉點在 3～3.5 之間）。
+
+**goodput（tight 90%，req/s；門檻＝同 job mixed4096 的 solo）**
+
+| 負載 | mixed4096 | muxwise_pub | pd_spread_g | pd_prio_g | 舊 pd_prio（別的 job） |
+|--|--:|--:|--:|--:|--:|
+| (a) 2048/256 | **17.20** | 11.49 | 10.80 | 13.28 | 13.80／13.95 |
+| (b) 512/512 | **17.42** | 6.25 | 13.43 | 15.02 | <6 |
+| (c) 8192/256 | 4.11 | 3.10 | 2.81 | **4.25** | （沒跑） |
+
+| 負載 | 指標 | mixed4096 | muxwise_pub | pd_spread_g | pd_prio_g |
+|--|--|--:|--:|--:|--:|
+| (a) | tight 99% | 17.02 | 8.00 | 6.89 | 8.18 |
+| (a) | Sarathi cap m=5（P99 TBT ≤18 ms） | <6 | <6 | 6 | 6 |
+| (b) | tight 99% | 16.45 | <6 | 13.04 | 13.22 |
+| (c) | tight 99% | 4.01 | 2.68 | 2.52 | 4.03 |
+| (c) | Sarathi cap m=5（≤19 ms） | <1 | <1 | 2.5 | 1.5 |
+| (c) | P99 TBT @ 2 req/s（ms） | 78.0 | 29.3 | 17.2 | 21.1 |
+
+**觀察。【已證】**
+1. **(c) 長 prompt：pd_prio_g 4.25，比最強 colocate mixed4096 的 4.11 高 3%。** 這是同卡 PD 第一次在 goodput 上贏 colocate。
+   - 兩臂的交叉點都落在 4 與 5 req/s 之間，網格太粗，所以 3% 的差距在內插誤差之內。
+   - TBT 差很多：2 req/s 時 P99 TBT 是 21 對 78 ms。mixed4096 每一步都併進 4,096 token 的 prefill chunk，decode 步因此被撐長。
+2. **(b)：prefill graph 讓 pd_prio 從 <6 變成 15.02**，但仍低於 mixed4096 的 17.42（−14%）。
+3. **(a)：pd_prio_g 13.28，沒有比舊 pd_prio（13.80／13.95，不同節點）好。** 雖然 solo TTFT 減半（43 對 97 ms），負載下的 prefill 服務時間卻跟著負載上升：
+   - 1 條序列的 batch，6 req/s 時 62 ms，13 req/s 時 91 ms，17 req/s 時 118 ms。舊 pd_prio 是 90～122 ms，幾乎不變。
+   - 所以 13 req/s 以上兩者的 prefill 時間差不多，忙碌率也差不多（0.86 對 0.87）。
+   - 逐點拆解用的是 `a0_pdprio_ttft.py` 的同一套方法。
+4. **muxwise_pub 在三種負載都是同卡 PD 裡最差或接近最差**（(b) 只有 6.25）。lockstep 迴圈加上 eager prefill，13 req/s 時 TPOT 22 ms；(b) 15 req/s 時 TTFT p50 達 9 s。
+5. **pd_spread_g 在 (a)(c) 輸給 pd_prio_g**，但 P99 TBT 最低（(c) 的 Sarathi m=5 到 2.5 req/s）。固定切分的代價是 prefill 只有 68 SM。
+
+**推論。**
+- (a) 去掉 CPU launch 之後，瓶頸換成 GPU 上的爭用：prefill 是低優先權 stream，與高優先權的 decode 共用整張卡；負載越高 decode 越重，prefill 被擠得越多。這與 3. 的服務時間隨負載上升一致，但沒有另外的直接量測。
+- 所以下一個瓶頸仍是「單一 prefill 槽」（P5）與 prefill 被 decode 擠的程度。
+- 同卡 PD 只有在 prefill 重、需要壓 TBT 的長 prompt 負載贏；短 prompt 仍是 mixed-chunk 勝。
+
+**8B mixed4096（849102 hgpn018）。** (a) 13.21，與 mixed2048 的 13.23 打平，8B 的最強 baseline 仍是 mixed2048。
+
+## `--page-size 256` smoke（job 849147 hgpn？，(a) 負載，同一卡上依序跑 page 1 與 page 256）
+
+| 臂 | warm 相同 | solo 相同 | solo TTFT（ms） | 13 req/s（300 個 request）TPOT p50（ms） |
+|--|--|--|--|--|
+| mixed4096 vs mixed4096_p256 | **64/64** | **64/64** | 42.1 → 42.3 | 14.37 → 13.96 |
+| pd_prio_g vs pd_prio_g_p256 | 61/64 | **64/64** | 42.9 → 43.2 | 15.31 → 15.32 |
+
+- **pdmux 支援 page 256。** server_args 生效值是 `page_size: 256`，prefill 仍走 graph（`cuda graph: True`）。
+- solo 都逐 token 相同。pd_prio_g 的 warm 3 條不同，與先前「prefill 速度變了、batch 分組跟著變」是同一類現象。
+- 依 coordinator 決定，下一輪（round H）所有臂都套 page 256 與 max-running 256。
+
 ## 限制
 
 - 每個 rate 點 1,000 request，丟前後 10% 後各 800 筆；goodput 是 rate 網格上線性內插，網格間距 2～4 req/s。標「>=」或「<」的是落在網格外。

@@ -63,6 +63,7 @@ bench() {  # bench <name> <seed> <nprompts> <rate|inf> [max-concurrency]
 }
 for arm in $ARMS; do
   envp="X=1"; extra=""; base=${arm%_r2}; ov=""
+  pg=""; case $base in *_p256) base=${base%_p256}; pg="--page-size 256";; esac
   case $base in *_noov) base=${base%_noov}; ov="--disable-overlap-schedule";; esac
   case $base in
     chunk*)  extra="--chunked-prefill-size ${base#chunk}" ;;
@@ -80,7 +81,7 @@ for arm in $ARMS; do
              envp="PYTHONPATH=$VP_DIR/pyhook8 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=$VP_DIR/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_PGRAPH=1 VP_PDMUX_LOG=$OUT/$arm.ctl.csv" ;;
   esac
   echo "== arm $arm $(date +%T) $(nvidia-smi -i ${CUDA_VISIBLE_DEVICES:-0} --query-gpu=temperature.gpu,clocks_event_reasons.active --format=csv,noheader)"
-  extra="$extra $ov"
+  extra="$extra $ov $pg"
   echo "   env: $envp  args: $BASE $extra  (taskset -c $SRV)" | sed "s#$HOME#~#g"
   env $envp timeout 1700 taskset -c $SRV $PY -m sglang.launch_server $BASE $extra > $OUT/$arm.server.log 2>&1 &
   sp=$! ok=0

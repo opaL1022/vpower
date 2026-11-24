@@ -1,0 +1,14 @@
+== node 25a-hgpn003 2026-11-24T08:22:35+08:00 port 31199 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=c in=8192 out=256 arms=muxwise rates=1 1.5 2 2.5 3 3.5 4 5 nreq=300 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 38, 123.60 W, 1980 MHz, 0x0000000000000000
+   cpus: server 30,31,32,33,34,35,36,37 | client 38,39 ; triton 3.7.1
+== arm muxwise 08:22:35 38, 0x0000000000000000
+   env: PYTHONPATH=/work/<user>/vp/pyhook7 VP_PDMUX_FIX=1 VP_GC_LIB=/work/<user>/vp/vp_gc.so VP_PDMUX_SMIDS=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 31199 --mem-fraction-static 0.80 --context-length 9216 --max-running-requests 128 --disable-radix-cache --chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path /work/<user>/vp/a0gc1_849101_g1/muxwise.yaml --sm-group-num 8   (taskset -c 30,31,32,33,34,35,36,37)
+   healthy=1 after ~495 s
+   muxwise.warm rc=0 08:31:24 Output token throughput (tok/s)=1020.54 Median TTFT (ms)=4866.61 Median TPOT (ms)=25.62 P99 ITL (ms)=37.02 
+   muxwise.solo rc=0 08:32:52 Output token throughput (tok/s)=234.56 Median TTFT (ms)=163.25 Median TPOT (ms)=4.50 P99 ITL (ms)=4.77 
+   muxwise.r1 rc=0 08:38:11 Output token throughput (tok/s)=257.60 Median TTFT (ms)=194.92 Median TPOT (ms)=5.54 P99 ITL (ms)=18.69 
+   muxwise.r1.5 rc=0 08:41:47 Output token throughput (tok/s)=393.52 Median TTFT (ms)=207.26 Median TPOT (ms)=6.49 P99 ITL (ms)=22.76 
+   muxwise.r2 rc=0 08:44:30 Output token throughput (tok/s)=541.86 Median TTFT (ms)=214.88 Median TPOT (ms)=8.67 P99 ITL (ms)=33.06 
+   muxwise.r2.5 rc=0 08:46:48 Output token throughput (tok/s)=653.09 Median TTFT (ms)=213.08 Median TPOT (ms)=9.04 P99 ITL (ms)=29.63 
+   muxwise.r3 rc=0 08:48:50 Output token throughput (tok/s)=756.30 Median TTFT (ms)=262.51 Median TPOT (ms)=12.01 P99 ITL (ms)=44.84 
+   muxwise.r3.5 rc=0 08:50:37 Output token throughput (tok/s)=887.35 Median TTFT (ms)=330.59 Median TPOT (ms)=16.65 P99 ITL (ms)=52.11 

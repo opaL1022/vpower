@@ -1195,6 +1195,7 @@ def dgsms(mr, reps, ns):
 #   VP_ASYNC_VALIDATE_ONLY = 1: stop after the validation pass
 _ASYNC_MARGIN = [0]
 _ASYNC = {}
+TOP2 = []
 
 
 def _gc_streams(K):
@@ -1349,7 +1350,12 @@ def asyncbench(mr, T, corpus, dec_all, pctx, off, bss, pcfg, nsteps):
         with torch.cuda.stream(s):
             o = mr.forward(st.fb)
             if rec is not None:
-                rec.append(o.logits_output.next_token_logits.argmax(-1))
+                lg = o.logits_output.next_token_logits
+                if os.environ.get("VP_ASYNC_TOP2") == "1":
+                    tv, ti = lg.float().topk(2, dim=-1)
+                    rec.append(ti[:, 0].clone()); TOP2.append((tv.clone(), ti.clone()))
+                else:
+                    rec.append(lg.argmax(-1))
 
     def pstep(st, s, m, rec=None):
         _ASYNC_MARGIN[0] = m
@@ -1498,13 +1504,27 @@ def asyncbench(mr, T, corpus, dec_all, pctx, off, bss, pcfg, nsteps):
                     alone.append(dict(dec_steps=len(ad), dec_steps_mismatch=bd, dec_tokens_mismatch=td, dec_bad_idx=wd,
                                       prefills=len(ap), prefill_mismatch=bp))
             cd, cp = [], []
+            TOP2.clear()
             r = loop(D[bs], P[k], VS, sD, sP, margin, drec=cd, prec=cp)
             bad_d, ntok_d, wd = cnt(cd, ref_d)
+            diag = []
+            if TOP2 and len(TOP2) == len(cd):
+                # VP_ASYNC_TOP2=1: for every mismatching step, the top-1/top-2 logit gap of each mismatching row and
+                # whether the next step is back to the reference (inputs are identical every step)
+                badset = set(i for i, x in enumerate(cd) if not torch.equal(x, ref_d))
+                for i in sorted(badset):
+                    tv, ti = TOP2[i]
+                    rows = (cd[i] != ref_d).nonzero().flatten().tolist()
+                    for rr in rows:
+                        refv = tv[rr, 1].item() if ti[rr, 1].item() == ref_d[rr].item() else float("nan")
+                        diag.append(dict(step=i, row=rr, top1=tv[rr, 0].item(), top2=tv[rr, 1].item(),
+                                         gap=tv[rr, 0].item() - tv[rr, 1].item(), ref_is_top2=bool(ti[rr, 1].item() == ref_d[rr].item()),
+                                         ref_logit=refv, next_step_matches=(i + 1 < len(cd) and (i + 1) not in badset)))
             bad_p, _, _ = cnt(cp, ref_p)
             v = dict(bs=bs, c=k[0], n=k[1], dec_steps=len(cd), dec_steps_mismatch=bad_d, dec_tokens_mismatch=ntok_d,
                      dec_bad_idx=wd, prefills=len(cp), prefill_mismatch=bad_p,
                      overlap_prefills_in_dec_window=sum(1 for t in r["ptimes"] if t <= (r["dec_window_ms"] or 0)),
-                     alone=alone)
+                     alone=alone, top2_diag=diag)
             if DET:
                 ar_d = max(a["dec_steps_mismatch"] / max(1, a["dec_steps"]) for a in alone)
                 ar_p = max(a["prefill_mismatch"] / max(1, a["prefills"]) for a in alone)

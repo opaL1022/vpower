@@ -1,0 +1,21 @@
+== node 25a-hgpn013 2026-11-24T08:53:14+08:00 port 32734 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=a in=2048 out=256 arms=mixed4096 mixed4096_p256 rates=13 nreq=300 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 38, 147.73 W, 1980 MHz, 0x0000000000000000
+   cpus: server 14,17,24,25,26,56,57,62 | client 63,64 ; triton 3.7.1
+== arm mixed4096 08:53:15 38, 0x0000000000000000
+   env: X=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 32734 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 128 --disable-radix-cache --chunked-prefill-size 4096 --enable-mixed-chunk    (taskset -c 14,17,24,25,26,56,57,62)
+   healthy=1 after ~144 s
+   mixed4096.warm rc=0 08:56:01 Output token throughput (tok/s)=3589.79 Median TTFT (ms)=975.91 Median TPOT (ms)=13.53 P99 ITL (ms)=56.95 
+   mixed4096.solo rc=0 08:57:21 Output token throughput (tok/s)=265.74 Median TTFT (ms)=42.14 Median TPOT (ms)=3.61 P99 ITL (ms)=3.72 
+   mixed4096.r13 rc=0 08:58:05 Output token throughput (tok/s)=3066.79 Median TTFT (ms)=70.92 Median TPOT (ms)=14.37 P99 ITL (ms)=53.53 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"d0e8d798110e4255
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+== arm mixed4096_p256 08:58:13 36, 0x0000000000000001
+   env: X=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 32734 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 128 --disable-radix-cache --chunked-prefill-size 4096 --enable-mixed-chunk  --page-size 256  (taskset -c 14,17,24,25,26,56,57,62)
+   healthy=1 after ~78 s
+   mixed4096_p256.warm rc=0 08:59:53 Output token throughput (tok/s)=3064.49 Median TTFT (ms)=1720.82 Median TPOT (ms)=13.66 P99 ITL (ms)=55.55 
+   mixed4096_p256.solo rc=0 09:01:11 Output token throughput (tok/s)=274.89 Median TTFT (ms)=42.31 Median TPOT (ms)=3.48 P99 ITL (ms)=3.68 
+   mixed4096_p256.r13 rc=0 09:01:55 Output token throughput (tok/s)=3076.66 Median TTFT (ms)=69.88 Median TPOT (ms)=13.96 P99 ITL (ms)=52.74 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"5b97a132f5834408
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+6.2M	/work/<user>/vp/a0pgid_849147_g1
+== done 2026-11-24T09:02:03+08:00

@@ -1058,3 +1058,28 @@ bs=64 與 prefill 512 的拆帳同樣是 MoE 與 attention 各 +25%～+40%（全
 - 這兩種假設都還沒查。量級是每 1～4 萬個 token 差 1 個，數值上可能只是平手 logit 翻轉，但單跑完全一致，所以不能直接當作雜訊。
 
 **SU。** 849012：billing 12 × 3.5 分 × 5 ≈ 3.5 SU。
+
+### top-2 logit 差診斷（coordinator 決定 3；job 849159 hgpn001；`VP_ASYNC_TOP2=1`，每一步在 decode stream 上另做 `topk(2)` 並把結果留在 list 裡）
+
+| 臂 | bs／prefill | 單跑對單跑（2×300 步） | 並行 300 步裡不一致的步數 | 每個不一致步裡不一致的列數 |
+|--|--|--|--|--|
+| (1) 整卡 | 64／512 | 0、0 | **81** | 幾乎都是 64/64 |
+| (1) | 64／2048 | 0、0 | **79** | 64/64 |
+| (1) | 128／512 | 0、0 | **25** | 128/128 |
+| (1) | 128／2048 | 0、0 | **26** | 128/128 |
+
+另一張卡（48｜84 SM 限 grid）的結果相同量級，全表見 `results/a0/pqf_849159_g*/async_validation.jsonl`。
+
+**觀察。【已證】**
+- 開了 top-2 記錄之後，並行時不一致從「每 300 步 0～3 步、每步 1 個 token」，變成「每 300 步 25～81 步、整個 batch 每一列都不同」，而且連續好幾步。
+- 單跑對單跑仍然 0 不一致。prefill 也仍然 0 不一致。
+- 記下的 top-2 值本身就不合理：gap 中位數 0、有負值（top1 < top2，`topk` 不可能這樣輸出），ref token 從不在 top-2 裡。代表**在 decode stream 上、graph 之外新配置的 tensor（topk 的輸出）在並行時被別的寫入蓋掉**。
+- 依 coordinator 的判準：差很大，而且會延續，屬於**共用狀態損壞**，不是數值不決定性。**停下回報。**
+
+**推論。**
+- 先前那每 300 步 0～3 個 token 的不一致，可能是同一個損壞，只是命中的機會小：graph 外的配置只有 argmax 的輸出。
+- 最可疑的是 caching allocator 跨 stream 的重用。例如 breakable prefill graph 的 eager 段（attention）配置的暫存 tensor，與 decode stream 上剛配置的 tensor 落在同一塊記憶體：區塊在一條 stream 上被釋放、又被另一條 stream 拿去用，中間沒有 `record_stream`。
+- 這只在 pdm.py 這個單執行緒、兩條 stream 交錯送出的 harness 裡驗到，沒有查到是哪一塊。
+- **serving 端（pyhook8）目前沒有看到損壞的跡象。** 849099 (a) 13 req/s 的 1,000 個輸出，pd_prio_g 與舊 chunk8192 有 997/1000 相同，與 mixed4096 有 989/1000 相同，和任兩個非 PD 臂之間的一致程度（988～999）同一量級。但這不是決定性的證明。
+
+**SU。** 849159：billing 8 × 2.7 分 × 5 ≈ 1.8 SU。

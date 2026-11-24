@@ -2707,3 +2707,63 @@ pd_prio_g_v3 解耦迴圈一步的 CPU 分段（中位數，ms）：
 - v6 對 v3 同節點：(a) +4.7% goodput（TPOT −5～−11%），(b)(c) 持平。先前單趟 smoke 的 −20% 沒有被複現。
 - pd_prio_go_v3 對 mixed4096_v3：(a) 輸 20% 以上、(b) −8.2%、(c) +2.7%。TPOT 底線已解決，剩下的差距在 TTFT（(a) p50 176 對 79 ms）。
 - 下一個可問的問題：prefill 在 overlap 迴圈裡的合併時機，以及低優先權 stream 讓 prefill 拖長多少。可以拿 `VP_FWDLOG` 量 prefill forward 的時間跨度，對照 mixed 的 extend 段。還沒做。
+
+## pd_prio_go_v3 的 TTFT 組成（job 851110 hgpn011，單卡；(a) 13 req/s，1000 個 request；`VP_PFLOG`，`src/pyhook15`，分析 `src/pd/ttft_breakdown.py`）
+
+**方法。**
+- overlap 迴圈對每個被 prefill 的 request 記 perf_counter 時間戳（與 SGLang 的 `SchedulerReqTimeStats` 同一個時鐘）：
+  - wq：進入 scheduler 等待佇列
+  - form0／form1：開始／完成組 prefill batch
+  - wstart：worker thread 開始
+  - gdone：prefill 的 GPU 工作完成（worker 自己 sync）
+  - merge：結果處理完，first token 交給 detokenizer
+- 另記 prefill stream 上的 CUDA event 時間。
+- 限制：
+  - `created_time` 在 scheduler 端是 0，所以 tokenize＋送進 scheduler 這段量不到。用 client TTFT 減 server 端總和推估。
+  - 這一版 log 有 64 KB 緩衝，server 被 kill 時最後約 180 列沒有寫出。之後的 pyhook16 改成逐行寫。
+
+| 段（ms） | 平均 | p50 | p90 | p99 |
+|--|--:|--:|--:|--:|
+| 排隊等 prefill 槽（wq→form0） | 37.4 | 23.7 | 94.0 | 178 |
+| 組 batch＋啟動 worker | 1.0 | 1.0 | 1.1 | 1.3 |
+| prefill 執行（wstart→gdone） | 96.5 | 85.7 | 179 | 287 |
+| 完成到合併（gdone→merge） | 6.1 | 6.2 | 9.0 | 10.0 |
+| server 端合計（wq→merge） | 141 | 124 | 247 | 416 |
+| client TTFT | — | 147 | 288 | — |
+
+- **prefill 被 decode 擠【已證】**：
+  - 每 1k token 的 prefill GPU 時間，solo 是 14.3 ms，13 req/s（decode bs p50 47）是 23.5 ms，拉長 1.65 倍。
+  - 換算成同 token 數的 solo 執行時間，平均 64.7 ms，實際 96.5 ms。
+- **排隊是執行拉長的連帶結果【推論】**：只有一個 prefill 在途，prefill 槽有 65% 的時間在執行。
+- **合併延遲小【已證】**：p50 6 ms，約半個 decode 步。
+- client 與 server 端 p50 相差約 23 ms，是 tokenize、送進 scheduler 與 detokenize／HTTP，兩臂都有。
+- **結論**：主因是低優先權的 prefill 被高優先權 decode 擠慢。依 coordinator 的分支，下一步試 pd_spread40＋overlap（`pdspread40go_auto`）。「立刻合併」最多只能省約 6 ms，先不做。
+
+### pd_spread40＋overlap（`pdspread40go_p256_auto`）smoke：TTFT 沒有改善，停下回報（job 851135 hgpn011，單卡；(a)；`src/pyhook16`）
+
+**做法。** pyhook16 讓 overlap 的 forward_stream 跟著 stream group 切換：
+- 沒有 prefill 時用 decode-only group（132 SM，走 v3）；有 prefill 時用分區 group 的 40 SM（走 v6）。
+- 兩個 decode stream 之間用 `wait_stream` 保證第 i+1 步在第 i 步之後。
+
+**正確性。**
+- job log 顯示生效的 kernel：`132 SM -> v3`、`40 SM -> v6`，v6 被呼叫 1000 次以上。
+- 輸出與 pdspread40_auto（850879）相比：solo 64/64 相同，warm 49/64 相同。
+  - warm 的不同點都是早期分岔、內容通順的另一種寫法。
+  - 推論：overlap 改變了每一步落在 v3（整卡）還是 v6（40 SM）。對照組 v3 對 v6 的 warm 也只有 52/64 相同。
+
+**結果（13 req/s，300 個 request；與 pd_prio_go_v3 的 851110 不同 job，但同一台 hgpn011）**
+
+| | pd_prio_go_v3（851110，1000 req） | pdspread40go_auto（851135，300 req） |
+|--|--:|--:|
+| client TTFT p50 | 147 ms | 143 ms（pd_prio_go 的 300 req smoke 是 130） |
+| TPOT p50 | 13.86 ms | 14.38 ms |
+| solo TPOT | 3.60 ms | 3.63 ms |
+| 排隊 平均／p50 | 37.4／23.7 ms | 39.2／30.8 ms |
+| prefill 執行 平均／p50 | 96.5／85.7 ms | 93.6／85.8 ms |
+| 完成到合併 p50 | 6.2 ms | 11.0 ms |
+| 每 1k token prefill GPU 時間：solo → 負載下 | 14.3 → 23.5 ms（132 SM，1.65 倍） | 18.0 → 22.7 ms（92 SM，1.26 倍） |
+
+- **prefill 有自己的 92 SM，負載下仍被拉長 1.26 倍【已證】**。green context 分開了 SM，但 DRAM 與 L2 仍然共用（拉長的原因是推論）。
+- 92 SM 本身又比整卡慢 26%（solo 18.0 對 14.3）。兩者相乘，負載下的 prefill 速度和 PRIO 版幾乎一樣，所以 TTFT 沒有改善。
+- 合併延遲變大（11 對 6 ms），因為 decode 在 40 SM 上一步更久。
+- 依「結果不符預期就停」：沒有跑 (a)(b)(c) 全網格，先回報。

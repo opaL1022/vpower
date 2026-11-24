@@ -113,6 +113,8 @@ for arm in $ARMS; do
              envp="PYTHONPATH=$VP_DIR/pyhook7 VP_PDMUX_FIX=1 VP_GC_LIB=$VP_DIR/vp_gc.so VP_PDMUX_SMIDS=1" ;;
     pdspread40) extra="--chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path $OUT/pdmux40.yaml --cuda-graph-bs-prefill ${PGBS:-128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3584 4096 4608 5120 6144 7168 8192 10240 12288 16384}"
              envp="PYTHONPATH=$VP_DIR/pyhook8 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=$VP_DIR/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_LAYOUT=spread40 VP_PDMUX_SMIDS=1 VP_PDMUX_PGRAPH=1 VP_PGRAPH_GROUP=1 VP_PDMUX_LOG=$OUT/$arm.ctl.csv" ;;
+    pdspread40go) extra="--chunked-prefill-size -1 --enable-pdmux --pdmux-config-path $OUT/pdmux40.yaml --cuda-graph-bs-prefill ${PGBS:-128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3584 4096 4608 5120 6144 7168 8192 10240 12288 16384}"
+             envp="PYTHONPATH=$VP_DIR/pyhook8 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=$VP_DIR/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_LAYOUT=spread40 VP_PDMUX_SMIDS=1 VP_PDMUX_PGRAPH=1 VP_PDMUX_OVERLAP=1 VP_PGRAPH_GROUP=1 VP_PDMUX_LOG=$OUT/$arm.ctl.csv" ;;
     pdpriog) extra="--chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path $OUT/pdmux.yaml --cuda-graph-bs-prefill ${PGBS:-128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3584 4096 4608 5120 6144 7168 8192 10240 12288 16384}"
              envp="PYTHONPATH=$VP_DIR/pyhook8 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=$VP_DIR/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_PGRAPH=1 VP_PDMUX_LOG=$OUT/$arm.ctl.csv" ;;
     pdpriogo) extra="--chunked-prefill-size -1 --enable-pdmux --pdmux-config-path $OUT/pdmux.yaml --cuda-graph-bs-prefill ${PGBS:-128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3584 4096 4608 5120 6144 7168 8192 10240 12288 16384}"
@@ -122,6 +124,7 @@ for arm in $ARMS; do
   esac
   envp=$(echo "$envp" | sed "s#PYTHONPATH=$VP_DIR/pyhook[0-9]*#PYTHONPATH=$VP_DIR/${HOOK:-pyhook11}#"); case "$envp" in *PYTHONPATH=*) ;; *) envp="$envp PYTHONPATH=$VP_DIR/${HOOK:-pyhook11}";; esac
   envp="$envp $v3"
+  [ "${PFLOG:-0}" = 1 ] && envp="$envp VP_PFLOG=$OUT/$arm.pf.csv"
   echo "== arm $arm $(date +%T) $(nvidia-smi -i ${CUDA_VISIBLE_DEVICES:-0} --query-gpu=temperature.gpu,clocks_event_reasons.active --format=csv,noheader)"
   extra="$extra $ov $pg $fi"
   echo "   env: $envp  args: $BASE $extra  (taskset -c $SRV)" | sed "s#$HOME#~#g"
@@ -135,6 +138,9 @@ for arm in $ARMS; do
   if [ $ok = 1 ]; then
     curl -s -m 10 http://127.0.0.1:$PORT/get_server_info > $OUT/$arm.server_info.json
     bench $arm.warm 3 64 inf
+    # effective decode-attention kernel(s) of this arm, from the server log (custom .so arms must show their kernel)
+    tr '\r' '\n' < $OUT/$arm.server.log | grep -aoE "\[vp_dec_attn\] (installed mode [a-z0-9]+|auto: stream [0-9a-fx]+ [0-9]+ SM -> v[0-9]+|calls v3 [0-9]+ v6 [0-9]+ fa3 fallbacks [0-9]+|fallback to FA3: v6 no VP_V6_LIB)" | sort | uniq -c | sed 's/^/   kernel: /'
+    case $arm in *_auto*) tr '\r' '\n' < $OUT/$arm.server.log | grep -aq -- "-> v6" || echo "   kernel: WARNING arm $arm never selected v6";; esac
     [ "${NSOLO:-64}" -gt 0 ] && bench $arm.solo 7 ${NSOLO:-64} inf 1
     j=0
     for r in $RATES; do

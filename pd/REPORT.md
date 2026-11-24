@@ -112,7 +112,7 @@
 - **P5（多個 prefill 同時在途）：** 機率性 IMA，已暫停。重啟條件：每個設定重複 3 次以上，並對每個寫入點逐一用 event 二分。
 - **拉高 prefill 份額**（優先權、decode 讓出、依佇列觸發）：只在一條 TTFT 換 TBT 的曲線上移動。
 - **P6 依 SLO 切模式：** α=0 就等於 mixed4096，所以保底成立。α>0 兩頭都拿不到，因為 P99 TBT 會被偶發的 mixed 步決定。
-- **功耗回饋（NVML、650 W）：未測到，不是負結果。** 觸發條件幾乎沒成立過，整趟只讓出 12 步；程式也沒檢查 NVML 的回傳碼。原因可能是 NVML 更新太慢，或讀值失效，未查明。
+- **功耗回饋（NVML、650 W）：未測到，不是負結果。** 原因後來查出來了，是 pyhook17～21 的 bug：判斷「prefill 在途」的旗標在 CPU 送出時就設上，不是等 GPU 做完。pyhook22 已改用 GPU event，但功耗回饋沒有重跑。851325、851425 那兩條讓出曲線因為開了 PFLOG，判斷剛好正確，仍然有效。
 - **kernel 端：** fused_moe 的 config、warp_specialize、自寫 GEMV、雙份權重排列、L2 prefetch、PDL（≤1%），以及 v6 的尾段修正、深環、暫存器落地，都沒有勝過現行版。
 - **零頭配比（多卡 PD 的小數 P:D）：** 現有條件下切分卡只抵約 0.85 張整卡，收益和零頭卡改跑 colocate 同級（`docs/fractional-pd-ratio-estimate.md`）。
 
@@ -130,3 +130,36 @@
 2. MoE decode 改用 DeepGEMM／CUTLASS 那類 grouped GEMM（計算端才是差距）。
 3. 換一個 prefill 不會自己就撞到功耗上限的模型或 GPU，也可以用持續重負載驗證：在什麼負載下功耗會取代記憶體頻寬，成為共用瓶頸。
 4. 頻寬分配：SM 分開後，prefill 仍被 HBM／L2 拉長 ×1.23～1.32，這是下一個要分配的共用資源。
+
+## 10. 補：同節點總比較、機制、Pareto（hgpn002／hgpn027，每點 1,000 個 request）
+
+**同節點四臂**（成績 % 的格式是 tight 90% goodput／good tok/s，正值代表較好）
+
+| 負載 | pd_prio_go 相對 chunk8192（論文常用的 baseline） | 相對 mixed4096（最強 colocate） | muxwise_pub 相對 mixed4096 |
+|--|--|--|--|
+| (a) | −9.5%／−7.8% | −17.5%／−16.4% | −33.5%／−36.1% |
+| (b) | −3.6%／+3.0% | −16.9%／−9.5% | −73.3%／−70.1% |
+| (c) | +21.3%／+24.4% | +2.2%／+0.9%（在雜訊範圍內） | −31.9%／−33.8% |
+
+- 拿 chunk8192 當 baseline 會高估 PD 的收益。
+- 既有的同卡 PD 公開版（muxwise）在三種負載都是最差。
+
+**干擾機制（nsys 記錄 kernel 時間軸，加上 10 kHz 的 PM 取樣）**
+- **pd_prio【已證】：** 同一個 prefill kernel 不和 decode 重疊時，速度和單獨跑相同（181.9 對 186.2 µs）；完全重疊時慢 1.5～1.8 倍。
+  - 重疊期間 SMs Active 幾乎沒變，Tensor pipe 掉 21%，L2 hit 掉 4 個百分點。
+  - 推論是同一批 SM 被兩邊共用，每個 kernel 都變慢。
+  - prefill kernel 之間的空檔從 7.6% 增加到 14.3%，推論是 CPU 端搶 GIL。
+- **pdspread40：** MoE GEMM 在並行時只多 7～9%，L2 hit 沒有下降。主要的代價是 prefill 只拿到 92 個 SM（×1.38）。
+
+**同一個 rate 下的延遲**：PD 的 TTFT 是 mixed 的 1.8～2.1 倍，P99 TBT 是 0.5～0.8 倍，TPOT 是 0.80～0.98 倍。圖在 `results/a0/latency_vs_load_*.png`。
+
+**TTFT 對 P99 TBT 的 Pareto 前緣**（hgpn027，pyhook22）
+- 兩側前緣交錯，沒有一邊全面支配。
+  - 低 TBT 那一端只有 PD 到得了：P99 TBT 在 (a) 是 27 ms，在 (c) 是 50 ms。
+  - 中段同樣的 TBT 下，colocate 的 TTFT 較低。
+- 達標率：
+  - (a) 13 req/s：PD 讓出越多越接近 100%，但只追平，沒超過。
+  - (c) 4 req/s：PD 不讓出時是 91.6%，mixed 是 73.7%，高 18 個百分點。
+- 圖在 `results/a0/pareto_{a,c}.png`。
+
+**預先登記的調參空間**：寫在 A0.md，還沒跑。

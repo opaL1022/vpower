@@ -113,8 +113,10 @@ bench() {  # bench <name> <seed> <nprompts> <rate|inf> [max-concurrency]
   local mc=""; [ -n "$5" ] && mc="--max-concurrency $5"
   nswin $1
   spywin $1
-  timeout ${BTO:-900} taskset -c $CLI $PY -m sglang.bench_serving --backend sglang --host 127.0.0.1 --port $PORT --dataset-name random-ids \
-    --random-input-len $IN --random-output-len $OL --random-range-ratio 1.0 --num-prompts $3 --request-rate $4 $mc --seed $2 \
+  local ds="--dataset-name random-ids --random-input-len $IN --random-output-len $OL --random-range-ratio 1.0"
+  [ "${TEXT:-0}" = 1 ] && ds="--dataset-name sharegpt --dataset-path $VP_DIR/x3/x3_text_${WL:-a}.json --sharegpt-output-len $OL --sharegpt-context-len ${CTXLEN:-4096}"
+  timeout ${BTO:-900} taskset -c $CLI $PY -m sglang.bench_serving --backend sglang --host 127.0.0.1 --port $PORT $ds \
+    --num-prompts $3 --request-rate $4 $mc --seed $2 \
     --tokenizer $M --disable-tqdm --output-file $OUT/$1.json --output-details > $OUT/$1.bench.log 2>&1
   echo "   $1 rc=$? $(date +%T) $(grep -E "Output token throughput|Median TTFT|Median TPOT|P99 ITL" $OUT/$1.bench.log | awk -F: '{gsub(/ /,"",$2); printf "%s=%s ", $1, $2}')"
 }
@@ -123,10 +125,10 @@ for arm in $ARMS; do
   envp="X=1"; extra=""; base=${arm%_r2}; ov=""; v3=""
   # prefill-share knobs (pyhook17): trailing _kBeq/_kBgt (boost), _kY<k> (yield every k decode steps), _kT<q> (trigger);
   # P6 (pyhook18): _kP (on), _kA<alpha>, _kS1 (shrink chunk to the TBT budget); thresholds from VP_P6_TTFT_MS / VP_P6_TBT_MS (pack line)
-  kn=""; PGBS_ARM=""
+  kn=""; PGBS_ARM=""; spx=""
   while :; do case $base in
-    *_k[BYTPASDWZGEFM]*) t=${base##*_k}; base=${base%_k*}
-      case $t in F*) kn="$kn VP_DYN_FORCE=${t#F}";; M*) kn="$kn VP_DYN_TARGET_MS=${t#M}";; G*) kn="$kn VP_SWITCH_US=${t#G}";; E) PGBS_ARM="$PGBS_DENSE";; Z) kn="$kn VP_PF_PAUSE=1";; D) kn="$kn VP_PDMUX_DEC_PIN=1";; W*) kn="$kn VP_PF_PWR_W=${t#W}";; P) kn="$kn VP_P6=1";; A*) kn="$kn VP_P6_ALPHA=${t#A}";; S*) kn="$kn VP_P6_SHRINK=${t#S}";; B*) kn="$kn VP_PF_BOOST=${t#B}";; Y*) kn="$kn VP_PF_YIELD_K=${t#Y}";; T*) kn="$kn VP_PF_TRIG=${t#T}";; esac;;
+    *_k[BYTPASDWZGEFMN]*) t=${base##*_k}; base=${base%_k*}
+      case $t in N*) spx="--speculative-algorithm NGRAM --speculative-num-draft-tokens ${t#N} --speculative-ngram-max-bfs-breadth 1";; F*) kn="$kn VP_DYN_FORCE=${t#F}";; M*) kn="$kn VP_DYN_TARGET_MS=${t#M}";; G*) kn="$kn VP_SWITCH_US=${t#G}";; E) PGBS_ARM="$PGBS_DENSE";; Z) kn="$kn VP_PF_PAUSE=1";; D) kn="$kn VP_PDMUX_DEC_PIN=1";; W*) kn="$kn VP_PF_PWR_W=${t#W}";; P) kn="$kn VP_P6=1";; A*) kn="$kn VP_P6_ALPHA=${t#A}";; S*) kn="$kn VP_P6_SHRINK=${t#S}";; B*) kn="$kn VP_PF_BOOST=${t#B}";; Y*) kn="$kn VP_PF_YIELD_K=${t#Y}";; T*) kn="$kn VP_PF_TRIG=${t#T}";; esac;;
     *) break;; esac; done
   fi=""
   case $base in *_v3t*) t=${base##*_v3t}; base=${base%_v3t*}; v3="VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 VP_DEC_ATTN_MIN_BS=$t";; esac
@@ -164,7 +166,7 @@ for arm in $ARMS; do
   envp="$envp $v3$kn"
   [ "${PFLOG:-0}" = 1 ] && envp="$envp VP_PFLOG=$OUT/$arm.pf.csv"
   echo "== arm $arm $(date +%T) $(nvidia-smi -i ${CUDA_VISIBLE_DEVICES:-0} --query-gpu=temperature.gpu,clocks_event_reasons.active --format=csv,noheader)"
-  extra="$extra $ov $pg $fi"
+  extra="$extra $ov $pg $fi $spx"
   echo "   env: $envp  args: $BASE $extra  (taskset -c $SRV)" | sed "s#$HOME#~#g"
   NSL=""; [ "${NSYS:-0}" = 1 ] && { NSS="vp${SLURM_JOB_ID}${SUBID:-}${arm//[^a-z0-9]/}"; NSL="nsys launch --session-new=$NSS --trace=cuda --cuda-graph-trace=node --wait=all"; }
   env $envp timeout ${SRV_TO:-1700} taskset -c $SRV $NSL $PY -m sglang.launch_server $BASE $extra > $OUT/$arm.server.log 2>&1 &

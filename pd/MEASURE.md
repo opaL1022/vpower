@@ -3376,3 +3376,52 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 - 換手成本為 0 時，獨佔分區（pd_dyn 的上限）在相同 decode 步時間下，prefill 只比 pd_prio 式共用快 −2%～+9%，沒有達到「快 ≥ 15%」的門檻。
 - 原因是兩種配置都被 700 W 功耗上限壓在同樣的時脈（約 1,700 MHz）。獨佔分區雖然免去 SM 共用，但 prefill 的 SM 少了 18～32%，兩者大致抵消。
 - 依此判準，不做 pd_dyn v2。
+
+## Speculative decoding 第一階段：可行性（讀碼＋單卡 smoke，job 853742 hgpn？）
+
+**1. SGLang 0.5.19 支援矩陣**（路徑相對於 `site-packages/sglang/srt/`）
+
+| 演算法 | `--enable-mixed-chunk` | overlap schedule | pdmux |
+|--|--|--|--|
+| EAGLE／EAGLE3 | **可以並用**。讀碼確認：`speculative/spec_info.py:132-143` 的 `supports_mixed_chunk` 包含 EAGLE、EAGLE3、DFLASH、DSPARK；`arg_groups/speculative_hook.py:675-683` 只對不支援的演算法關掉 mixed-chunk | 可以，預設就是 overlap 的 spec v2。讀碼確認：`speculative_hook.py:660-665`，只有關掉 overlap 時才改用同步 v2 | 沒有明確擋，但推論不能用。讀碼：`speculative/eagle_draft_cuda_graph_runner.py:141` 把 draft graph 的 `enable_pdmux` 寫死 False；`speculative/adaptive_spec_params.py:84-87` 直接拒絕 pdmux；pdmux 的 split prefill（`multiplex/multiplexing_mixin.py`）沒有 draft-extend。未實測 |
+| NGRAM | **不能**。讀碼確認：`speculative_hook.py:839-843` 強制 `enable_mixed_chunk=False`；`spec_info.py:135` 註明 ngram 的 overlap relay 會跳過 mixed batch 需要的 `output_tokens_buf`。實測：mixed4096 開 ngram 時 log 印出「mixed chunked prefill are disabled」 | 可以。讀碼：`speculative_hook.py:827` 只在 CPU 上關 overlap。實測：mixed4096＋ngram 在 overlap 開啟下正常跑完 | 我們的解耦迴圈實測失敗：`speculative/ngram_worker.py:271` `_prepare_draft_tokens` 出現 `AttributeError: 'NoneType' object has no attribute 'accept_tokens'`。推論：prefill 走 `tp_worker.forward_batch_split_prefill`，繞過了 ngram worker 對新 request 的初始化 |
+| STANDALONE | 不能，不在 `supports_mixed_chunk` 清單內（讀碼確認，同上） | 可以，屬於 eagle 系（讀碼確認） | 同 EAGLE，推論不能用；未實測 |
+
+- coordinator 的推測「colocate 不能同時開 mixed-chunk 和 spec」：
+  - 對 ngram 與 standalone 成立。
+  - 對 EAGLE／EAGLE3 不成立，它們在 colocate 下可以和 mixed-chunk 並用。
+  - 所以「同卡 PD 能 prefill 走 graph、decode 走 spec」的結構性優勢，只在 ngram／standalone 上存在。EAGLE3 時 colocate 也能兩者並用。
+
+**2. drafter 盤點（沒有下載任何東西）**
+- `/work/$USER/models`：只有 Qwen3-30B-A3B-Instruct-2507-FP8 與 Qwen3-8B-FP8。
+- HF cache `~/hfh/hub`：只有一個空的 Qwen3-4B 目錄（4 KB）。
+- `~/rel0523-models/eagle3-lmsys-7f8040f`：EAGLE3 drafter，但 config 的 hidden_size 4096、aux layer ids [1, 46, 90]，是給 94 層、hidden 4096 的目標模型（推論是 Qwen3-235B-A22B 系），**不適用於 Qwen3-30B-A3B**（hidden 2048、48 層）。
+- Qwen3-8B-FP8 可以當 STANDALONE drafter（同 tokenizer），但它是 dense 8B，每 token 的計算量比目標模型的 3B 啟動參數還大，沒有意義。
+- 結論：沒有可用的 30B-A3B drafter，第一階段只能用 ngram。
+
+**3. SCOREBOARD v2 草案**：`pd/SCOREBOARD_v2_draft.md`
+- 本地技術散文（943 段、約 64 萬 token）組成真實文本 prompt，保留 (a)(b)(c) 的長度，輸出固定長度。
+- 檔案在 nano4 `/work/$USER/vp/x3/x3_text_{a,b,c}.json`。
+
+**4. smoke（真實文本 (a)；ngram，draft 8 token，bfs breadth 1；page 256 的 FA3 不能用 topk > 1）**
+
+| 臂 | solo TPOT p50 | 8 req/s TPOT p50 | 8 req/s TTFT p50 | 8 req/s P99 TBT | 接受長度（decode log） | 與不開 spec 的 greedy 輸出相同 |
+|--|--:|--:|--:|--:|--|--|
+| mixed4096_v3（不開 spec） | 3.62 | 10.67 | 53 | 32.5 | — | — |
+| mixed4096＋ngram（mixed-chunk 被強制關掉，等於 chunk4096＋ngram） | **1.94** | **5.10** | 52 | 42.8 | bs 1：平均 2.91；bs ≥ 8：平均 2.74 | solo 54/64、warm 14/64、8 req/s 39/300 |
+| pd_prio_go_v3＋bucket 加密（不開 spec） | 3.58 | 10.29 | 84 | 17.3 | — | — |
+| pd_prio_go_v3＋ngram | 起不來（見上表 pdmux 欄） | — | — | — | — | — |
+
+- **ngram 在真實文本上效果很大【已證】**：solo TPOT −46%，8 req/s 時 TPOT −52%。
+  - warm（一次湧入 64 個 request）時 TPOT 41 ms、P99 ITL 553 ms，明顯變差，原因未查。
+- **輸出不完全一致【已證】**：8 req/s 時只有 13% 逐字相同，分岔點中位數在第 44 個字元。
+  - 例子：兩邊在同一句後走向不同但通順的續寫。
+  - 推論：verify 一次算 9 個 token，GEMM 形狀、批次組成都不同，FP8 MoE 的數值順序跟著變，greedy 在接近平手的位置分岔。不是錯誤，但「輸出一致」這個判準要改成「品質相當」，或改用 accuracy 評估。
+
+**第二階段建議**（尚未執行）
+1. **修 pd_prio_go＋ngram**：讓解耦迴圈的 prefill 完成後補上 ngram worker 對新 request 的初始化（`accept_tokens` 等）。單卡 smoke 約 7 SU。
+2. **同 job 同節點比較**，真實文本 (a)(b)(c)，兩段式網格：
+   - 臂：mixed4096（不開 spec）、chunk4096＋ngram（colocate 能開的最強 spec）、pd_prio_go（不開 spec）、pd_prio_go＋ngram。
+   - 每個 job ≤ 30 分鐘、4 卡；第一段 1 個 job，第二段 3 個 job（每個負載一個）。合計約 300～350 SU。
+3. ngram draft 長度掃描（4／8／12）：只在第 2 步勝出的組合上做，約 70 SU。
+4. EAGLE3：需要 30B-A3B 的 drafter，目前沒有，也不能下載，所以先不做。

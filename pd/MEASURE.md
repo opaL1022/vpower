@@ -1791,9 +1791,11 @@ bs=64 與 prefill 512 的拆帳同樣是 MoE 與 attention 各 +25%～+40%（全
 **修法（`src/pyhook9`）。**
 - N>1 時，合併與 `process_batch_result` 改在 decode stream 上做。合併前 batch 1 的 completion event 已經完成，所以合併的結果按順序排在下一個 decode 步之前，不必等 batch 2。
 - 沒有加等待 batch 2 的柵欄。
-- smoke：job 850012，(a) 13／15 req/s，pd_prio_g 對 pd_prio_g2，結果見下一次更新。
-
-**SU。** 849968 約 10、849990 約 3、849976 約 0.2。850012 最多約 21。
+- **smoke 失敗（job 850012 hgpn？，(a) 13／15 req/s）**：pd_prio_g 正常；pd_prio_g2 在 13 req/s 又出現 IMA，位置相同（decode 步後的 `decode_stream.synchronize()`）。**上面的推論至少不是唯一原因。停下回報。**
+  - 其他候選，都沒查：
+    - batch 2 組裝時，從 running batch 釋放的 KV slot 被重新分配給 batch 2。decode stream 上前一步的 kernel 若還沒完成，就和 prefill stream 上的寫入衝突。
+    - `update_running_batch` 在 decode stream 上改 running batch，同時 worker 2 的 ForwardBatch 正在讀 req_to_token。
+- **SU。** 849968 7.7、849990 3.1、849976 0.2、850012 11.4，合計約 22 SU（≤30）。
 
 ### v2 結果（job 850006 hgpn001 掃描；850010 hgpn004 ncu）
 
@@ -1904,3 +1906,15 @@ bs=64 與 prefill 512 的拆帳同樣是 MoE 與 attention 各 +25%～+40%（全
   - v2～v5 換了 tile 大小、stage 數、TMA、WS、多條流，40 SM 時每 SM 讀入都在 60～66 GB/s 之間。
   - 卡住的不是在途 byte 的上限，而是每個 tile 的串行成本：等 TMA、dot、softmax、dot，一個 warpgroup 依序做完，下一個 tile 的 TMA 要等這一輪的 consumer 釋放 buffer。
   - Triton 沒辦法讓 producer 不受 consumer 牽制，而且提前好幾個 tile（WS 版在 Hopper 上反而慢）。
+
+### CuTe 版的計畫（排在 serving 接入之後；使用者 11-24 決定先接 v3）
+- 從 FA3 的 Hopper 骨架（`hopper/mainloop_fwd_sm90_tma_gmma_ws.hpp`）改，編譯沿用 `jobs/x3fb.job.sh`，在計算節點並行編。
+- **producer warp。** TMA 一次讀一頁裡的 K／V tile（page 256 時連續），stage 數依 smem 設到 4～6，不受 consumer 牽制。
+- **swap-AB 的 wgmma。**
+  - S^T＝K·Q^T：M＝64 個 key、N＝8 個 q head、K＝128。
+  - O^T＝V^T·P^T：M＝128、N＝8、K＝key。
+  - V 用 MN-major 運算元；P^T 每輪寫 smem（wgmma 的 B 只能從 smem 讀）。
+- **softmax。** 沿 M（key）歸約，要寫跨 warp 的 smem 歸約（FA3 原本沿 N、在 thread 內歸約）。
+- **輸出。** epilogue 轉置寫回。
+- **其他。** split-KV 只在需要時用，combine 計時。介面沿用 FA3 page 256。
+- **成本。** 不是改參數，是重寫 mainloop 的 MMA／softmax，預計要多個工作階段。

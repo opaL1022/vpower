@@ -33,6 +33,7 @@ case "${WL:-a}" in
   a) IN=2048; OL=256 ;;
   b) IN=512; OL=512 ;;
   c) IN=8192; OL=256; CTXLEN=${CTXLEN:-9216} ;;
+  d) IN=512; OL=32 ;;   # short-output smoke / repro workload
 esac
 PORT=$((31000 + RANDOM % 2000))
 echo "== node $(hostname) $(date -Is) port $PORT model $M wl=$WL in=$IN out=$OL arms=$ARMS rates=$RATES nreq=${NREQ:-1000} moecfg=${MOECFG:-default}"

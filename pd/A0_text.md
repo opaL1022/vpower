@@ -459,6 +459,27 @@ coordinator 決定：
 - 修正共用 logits buffer 之後，PD 臂的延遲與 goodput 與 round H 同量級。這符合「修正只改正確性、不改工作量」。
 - 同卡 PD 只有在長 prompt 負載 (c) 打平到小勝；短 prompt 仍輸約 17%。
 
+## (c) 確認輪：同卡 PD 贏 colocate 的證據（job 849989、849993，**同一台 hgpn001**，每點 1,000 個 request）
+
+- 臂：mixed4096、pd_prio_g（849989），以及 mixed2048、mixed1024（849993，coordinator 要求補 chunk 大小，用 -w 指定同一台節點）。
+- rate 3.5、4、4.5。page 256，max-running 256。
+- 門檻＝mixed4096 的 solo（TTFT_solo 174.8 ms、TPOT_solo 3.77 ms → tight 1,311 ms／28.2 ms）。
+
+| 臂 | 3.5 req/s 達標 | 4 req/s | 4.5 req/s | goodput tight 90% | tight 99% | loose 90% |
+|--|--:|--:|--:|--:|--:|--:|
+| **pd_prio_g** | 100.0% | 95.8% | 77.4% | **4.16** | 3.62 | 4.25 |
+| mixed4096 | 97.3% | 88.2% | 57.6% | 3.90 | <3.5 | 4.19 |
+| mixed2048 | 86.5% | 73.0% | 16.3% | <3.5 | <3.5 | 4.04 |
+| mixed1024 | 93.1% | 75.0% | 8.4% | 3.59 | <3.5 | 3.94 |
+
+**觀察。【已證，同節點、每點 1,000 個 request】**
+- **pd_prio_g 比最強 colocate（mixed4096）高 6.7%（4.16 對 3.90）**，而且三個 rate 點的達標率都比較高（100／95.8／77.4 對 97.3／88.2／57.6）。
+- **較小的 chunk 沒有讓 colocate 變強。** mixed2048、mixed1024 都比 mixed4096 差：chunk 小，TTFT 要多走幾步；TPOT p99 也沒有比較好（4 req/s 時是 44.6、29.3 對 35.1 ms）。
+- 4 req/s 時 P99 TBT：pd_prio_g 44.5 ms，mixed 系列 56～86 ms。
+- 與 round H（+19%）、round I（+7%，每點 300 個）方向一致，這一輪的量級是 +7%。
+
+**推論。** 在長 prompt（8192 in／256 out）、TPOT 尾巴吃緊時，解耦的 pd_prio_g（prefill 走 graph，decode 高優先權）贏過 colocate 的所有 chunk 大小，約 +7%。這是目前唯一的贏面。
+
 ## P5（多個 prefill 同時在途）smoke：失敗，停下（job 849763 hgpn005）
 
 - **實作**：`src/pyhook8` 複製成 `src/pyhook9`，加 `VP_PDMUX_INFLIGHT=N`。
@@ -473,6 +494,7 @@ coordinator 決定：
 
 - 依規則停下，沒有進下一輪。
 - 推論：第二個 prefill batch 是在第一個還沒合併前就組好的。可能與 req_to_token／KV 配置、ForwardBatch 的建立，或 prefill graph runner 的靜態 buffer 有交互。還沒查。
+- 後續（MEASURE「P5 的 IMA」）：短輸出、低 rate，以及加 `CUDA_LAUNCH_BLOCKING` 時都不會出錯。讀碼找到一個競爭（merge 後 running-batch tensor 排在下一個 prefill 後面），修了之後在 (a) 13 req/s 仍然 IMA，停下。
 
 ## 限制
 
@@ -502,4 +524,5 @@ coordinator 決定：
 - **round I＋smoke（10:20～11:55）：約 440 SU。**
   - 849625 13、849677 37、849678 52、849679 77、849741（作廢）44、849742 75、849763 23、849789 52、849818 55、849851 11、849747（我取消）1。
   - 849747 是我送出後才發現會超過 3 個並行 job，立刻取消，跑了 25 秒。
+- **(c) 確認輪＋P5 診斷＋健康檢查校準（11:40～12:15）：約 87 SU。** 849989 33、849993 32、849968 8、849990 3、850012 11、849976 0.2。
 

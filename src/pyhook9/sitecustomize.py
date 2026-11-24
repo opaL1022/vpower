@@ -331,7 +331,11 @@ def _install_async(cls, mod):
                     raise job["err"]
                 if not job["ev"].query():
                     break
-                with torch.cuda.stream(job["stream"]):
+                # N>1: merge on the DECODE stream. The merged running-batch tensors (torch.cat of seq_lens,
+                # req_pool_indices, ...) feed the next decode step; enqueued on the prefill stream they would sit
+                # behind the next in-flight prefill while decode reads them (N=1 avoided this with a full sync after
+                # every merge). This batch's own results are complete (its event has fired).
+                with torch.cuda.stream(job["stream"] if NIF == 1 else decode_stream):
                     set_status(True)
                     b = job["batch"]
                     self.process_batch_result(b, job["res"])

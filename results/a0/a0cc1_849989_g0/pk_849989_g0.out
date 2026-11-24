@@ -1,0 +1,21 @@
+== node 25a-hgpn001 2026-11-24T11:48:55+08:00 port 32282 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=c in=8192 out=256 arms=mixed4096_p256 rates=3.5 4 4.5 nreq=1000 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 48, 156.45 W, 1980 MHz, 0x0000000000000000
+   cpus: server 2,3,4,5,6,7,8,9 | client 10,11 ; triton 3.7.1
+== arm mixed4096_p256 11:48:56 46, 0x0000000000000000
+   env: X=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 32282 --mem-fraction-static 0.80 --context-length 9216 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size 4096 --enable-mixed-chunk  --page-size 256  (taskset -c 2,3,4,5,6,7,8,9)
+   healthy=1 after ~141 s
+   mixed4096_p256.warm rc=0 11:51:48 Output token throughput (tok/s)=1305.18 Median TTFT (ms)=3425.58 Median TPOT (ms)=28.08 P99 ITL (ms)=89.20 
+   mixed4096_p256.solo rc=0 11:53:09 Output token throughput (tok/s)=271.84 Median TTFT (ms)=172.85 Median TPOT (ms)=3.76 P99 ITL (ms)=4.01 
+   mixed4096_p256.r3.5 rc=0 11:58:11 Output token throughput (tok/s)=930.96 Median TTFT (ms)=220.15 Median TPOT (ms)=14.46 P99 ITL (ms)=83.01 
+   mixed4096_p256.r4 rc=0 12:02:40 Output token throughput (tok/s)=1051.92 Median TTFT (ms)=236.63 Median TPOT (ms)=17.92 P99 ITL (ms)=85.78 
+   mixed4096_p256.r4.5 rc=0 12:06:55 Output token throughput (tok/s)=1118.08 Median TTFT (ms)=287.69 Median TPOT (ms)=24.66 P99 ITL (ms)=97.75 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"b62e82bb8856469a
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   log: [2026-11-24 11:51:35] [http_server] Error: Requested token count exceeds the model's maximum context length of 9216 tokens. You requested a total of 9267 tokens: 9011 tokens from the input messages and 256 tokens for the completion. Please reduce the
+   log: [2026-11-24 11:51:35] [http_server] Error: The input (9740 tokens) is longer than the model's context length (9216 tokens).
+   log: [2026-11-24 11:51:35] [http_server] Error: The input (9515 tokens) is longer than the model's context length (9216 tokens).
+   log: [2026-11-24 11:51:35] [http_server] Error: The input (9611 tokens) is longer than the model's context length (9216 tokens).
+   log: [2026-11-24 11:51:35] [http_server] Error: The input (10203 tokens) is longer than the model's context length (9216 tokens).
+   log: [2026-11-24 11:51:35] [http_server] Error: The input (9944 tokens) is longer than the model's context length (9216 tokens).
+18M	/work/<user>/vp/a0cc1_849989_g0
+== done 2026-11-24T12:07:04+08:00

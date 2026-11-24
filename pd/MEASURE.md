@@ -3160,3 +3160,71 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 - 在同一個節點上，g_v3 和 go_v3 幾乎相同（差 1.2%）。
 - round J 的 13.74 和 round K 的「<13」，差在節點與網格。round K 的網格從 13 起，而 hgpn013 上 13 req/s 只有 86.8% 達標。不是 overlap 造成的退步。
 - overlap 讓 TPOT 變低（例如 13 req/s 時 13.5 對 16.0 ms），但 TTFT 變高（145 對 123 ms）。兩者在 goodput 上抵消。
+
+## 干擾機制的直接量測（job 852001 hgpn008，單卡；(a) 13 req/s；`jobs/jsrv12.job.sh`、`src/pd/nsys_mech.py`、`src/pd/kernel_cmp.py`、`src/pd/prefill_gaps.py`）
+
+**方法與選擇理由。**
+- 沒有用 ncu。ncu 會把 kernel 序列化（replay），量不到並行時的干擾。
+- 改用 nsys：
+  - **CUPTI kernel activity**：不序列化，每個 kernel 都有實際的起訖時間與 stream。CUDA graph 內的 kernel 用 `--cuda-graph-trace=node` 展開。
+  - **PM sampling**：`--gpu-metrics-set=gh100-ct`，10 kHz，全卡指標，包括 L2 hit rate、DRAM 頻寬、SMs Active、Tensor pipe、warp 佔用。
+- server 掛在 `nsys launch` 下；每個階段開始 15 秒後取 8 秒的視窗：
+  - solo：prefill 單獨跑。
+  - r13：並行。
+  - c48e：decode 單獨跑，in 256／out 1024，並行 48，對應 r13 的 decode bs 中位數 47。
+- 限制：
+  - 拿不到每個 CTA 的 %smid。要拿到得改 Triton／CUTLASS kernel 原始碼，這次沒做。所以「分到幾個 SM」只能從全卡指標間接判斷。
+  - nsys 的 GPU metrics 匯入有 ChronologicalOrderError（非致命），PM 取樣與 kernel 時間對齊的精度有限。
+  - nsys 本身有額外負擔：r13 的 TTFT p50 164 ms（不掛 nsys 時約 145～160 ms）。
+  - pdspread40go 的 solo 視窗沒有抓到完整的 prefill forward，所以它的基準改用 r13 視窗裡「完全沒有和 decode 重疊」的 prefill kernel，每種只有 3 個樣本。
+
+**(i) pd_prio_go（共用 SM）：同一個 prefill kernel，solo 對 r13，依它和 decode kernel 的重疊比例分組（中位數 µs）**
+
+| prefill kernel（grid） | solo | r13，重疊 0% | r13，重疊 ≥ 90% | ≥90% ÷ solo |
+|--|--:|--:|--:|--:|
+| fused_moe（4980，MoE 第一個 GEMM） | 186.2 | 181.9 | 279.1 | ×1.50 |
+| fused_moe（6640，MoE 第二個 GEMM） | 106.7 | 103.2 | 189.8 | ×1.78 |
+| act_and_mul（9960） | 27.3 | 27.5 | 41.0 | ×1.50 |
+| fused_qknorm（2112） | 11.2 | 11.3 | 28.6 | ×2.54 |
+
+- **在負載下，只要沒有和 decode 重疊，prefill kernel 就和 solo 一樣快**（181.9 對 186.2、103.2 對 106.7）。【已證】
+  - 所以拉長不是時脈或任何持續性的狀態（功耗、溫度），而是「和 decode kernel 同時在 GPU 上」造成的。這和缺口 1 的時脈迴歸一致。
+- 一次 prefill forward：solo 的 span 32.6 ms、kernel 忙碌 29.3 ms；r13 是 52.3／44.6 ms。【已證】
+  - kernel 忙碌時間 ×1.52，kernel 之間的空檔從 7.6% 增加到 14.3%。
+  - 空檔推論來自 breakable prefill graph 斷點處的 CPU 送出，和 decode 迴圈搶 GIL。
+- **全卡 PM 取樣**（r13 視窗，「prefill＋decode 同時」對「只有 prefill」）：
+
+| | prefill＋decode | 只有 prefill |
+|--|--:|--:|
+| SMs Active | 95.4% | 93.5% |
+| SM Warps Active | 39.2% | 36.5% |
+| Tensor pipe | 24.2% | 30.8% |
+| L2 hit rate | 24.9% | 29.0% |
+| DRAM 頻寬（L2→device） | 66.3% | 60.9% |
+
+- **推論（未證）**：
+  - SM 並沒有閒下來（SMs Active 都在 93～95%），所以不是 SM 被讓出來空著。
+  - 高優先權的 decode CTA 插進 prefill 的 wave 之間，和 prefill CTA 在同一批 SM 上分享 issue slot、L1 與 L2。L2 hit 降 4 個百分點，DRAM 多 5 個百分點。
+  - 結果是每個 prefill kernel 變慢，Tensor pipe 從 30.8% 掉到 24.2%（−21%）。
+  - 沒有 %smid，無法精確拆成「分到的 SM 變少」和「同一個 SM 上每個 CTA 變慢」；從 SMs Active 不變來看，比較像後者，也就是同一批 SM 被兩邊共用。
+- decode kernel 和 prefill 重疊時也變慢 ×1.1～1.9：v3 attention ×1.62、fp8 GEMM ×1.57。【已證】
+
+**(ii) pdspread40go（prefill 固定 92 SM）**
+
+| prefill kernel（grid） | r13，重疊 0%（n＝3） | r13，重疊 ≥ 90% | 比 | 參考：pd_prio solo（132 SM） |
+|--|--:|--:|--:|--:|
+| fused_moe（4980） | 256.4 | 279.3 | ×1.09 | 186.2 |
+| fused_moe（6640） | 146.2 | 156.9 | ×1.07 | 106.7 |
+| act_and_mul（9960） | 29.4 | 36.4 | ×1.24 | 27.3 |
+| fused_qknorm（2112） | 15.2 | 22.7 | ×1.49 | 11.2 |
+
+- **MoE GEMM 在 92 SM 上和 decode 並行，只多 7～9%**。主要的慢在「只有 92 SM」本身：256.4 ÷ 186.2＝×1.38，接近 132／92＝×1.43。【已證，樣本少】
+- PM 取樣（prefill＋decode 對只有 prefill）：L2 hit 25.0% 對 24.8%、DRAM 65.7% 對 65.1%、L1 stall 11.8% 對 12.5%。**L2 hit 沒有下降**；但「只有 prefill」只有 980 個取樣。【已證，樣本少】
+- **推論**：pdspread40 下 prefill 的拉長，MoE GEMM 這部分不是 L2 hit 下降，量級也小（×1.07～1.09）。比較大的是頻寬型的小 kernel（qknorm、act_and_mul，×1.24～1.49）。這和「每個 load 的延遲變長」的方向一致，但沒有直接量到延遲。
+- **反方向的干擾比較大【已證】**：decode 在 40 SM 上和 prefill 重疊時，fp8 GEMM ×2.82、MoE ×1.84、FA3 ×2.01、v6 attention ×1.33。
+
+**兩個問題的回答。**
+- **(i)** pd_prio 下 prefill 被拉長，是因為和 decode kernel 同時在同一批 SM 上。【已證】
+  - 不重疊時就是 solo 速度。
+  - SMs Active 不變，Tensor pipe 降 21%，比較像「同樣的 SM 但被兩邊共用、每個 kernel 變慢」。這一點是推論，沒有 %smid 不能完全排除「分到的 SM 變少」。
+- **(ii)** pdspread40 下 prefill 的 MoE GEMM 只慢 7～9%，L2 hit 沒有下降。主要代價是 92 SM 本身（×1.38）。並行干擾集中在頻寬型小 kernel 和 decode 那一側。

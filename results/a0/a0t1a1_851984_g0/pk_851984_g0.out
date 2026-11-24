@@ -1,0 +1,135 @@
+==== jsrvm: wl a rates 6 8 10 12 14 16 18 20 20:22:07
+== node 25a-hgpn004 2026-11-24T20:22:07+08:00 port 32082 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=a in=2048 out=256 arms=chunk8192_p256_v3 rates=6 8 10 12 14 16 18 20 nreq=300 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 43, 267.02 W, 1980 MHz, 0x0000000000000000
+== health2: 0,0x0000000000000001,38,85.47,1.385,1455,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+   60 s load clock 1455 MHz (record only)
+== decode-attention gate 20:23:11
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0004901961074210703, "max_rel_graph": 0.0004901961074210703, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0012886597542092204, "max_rel_graph": 0.0006443298771046102, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0013661201810464263, "max_rel_graph": 0.0005482456181198359, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 32,33,34,35,36,37,38,39 | client 40,41 ; triton 3.7.1
+== arm chunk8192_p256_v3 20:23:17 38, 0x0000000000000000
+   env: X=1 PYTHONPATH=/work/<user>/vp/pyhook20 VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 32082 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size 8192  --page-size 256   (taskset -c 32,33,34,35,36,37,38,39)
+   healthy=1 after ~87 s
+   chunk8192_p256_v3.warm rc=0 20:25:06 Output token throughput (tok/s)=3653.67 Median TTFT (ms)=1003.88 Median TPOT (ms)=13.55 P99 ITL (ms)=13.48 
+   kernel:       1 [vp_dec_attn] calls v3 1000 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] calls v3 1 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] installed mode v3
+   chunk8192_p256_v3.solo rc=0 20:26:27 Output token throughput (tok/s)=265.72 Median TTFT (ms)=42.82 Median TPOT (ms)=3.61 P99 ITL (ms)=3.67 
+   chunk8192_p256_v3.r6 rc=0 20:27:37 Output token throughput (tok/s)=1504.58 Median TTFT (ms)=50.34 Median TPOT (ms)=7.69 P99 ITL (ms)=37.27 
+   chunk8192_p256_v3.r8 rc=0 20:28:36 Output token throughput (tok/s)=2023.81 Median TTFT (ms)=52.88 Median TPOT (ms)=10.52 P99 ITL (ms)=47.11 
+   chunk8192_p256_v3.r10 rc=0 20:29:26 Output token throughput (tok/s)=2542.50 Median TTFT (ms)=56.59 Median TPOT (ms)=12.80 P99 ITL (ms)=72.37 
+   chunk8192_p256_v3.r12 rc=0 20:30:12 Output token throughput (tok/s)=2903.19 Median TTFT (ms)=59.71 Median TPOT (ms)=14.66 P99 ITL (ms)=72.84 
+   chunk8192_p256_v3.r14 rc=0 20:30:56 Output token throughput (tok/s)=3216.31 Median TTFT (ms)=67.99 Median TPOT (ms)=18.98 P99 ITL (ms)=107.27 
+   chunk8192_p256_v3.r16 rc=0 20:31:37 Output token throughput (tok/s)=3612.15 Median TTFT (ms)=72.49 Median TPOT (ms)=22.96 P99 ITL (ms)=111.05 
+   chunk8192_p256_v3.r18 rc=0 20:32:19 Output token throughput (tok/s)=3745.14 Median TTFT (ms)=78.33 Median TPOT (ms)=27.04 P99 ITL (ms)=151.37 
+   chunk8192_p256_v3.r20 rc=0 20:32:58 Output token throughput (tok/s)=4097.51 Median TTFT (ms)=86.01 Median TPOT (ms)=34.37 P99 ITL (ms)=225.56 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"985b47264f8b4f73
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   log: [vp_dec_attn] installed mode v3 v6 max SM 64 v6 cfg 1402 flags 1 (BLOCK_N 128, warps 4, stages 2, min bs 32)
+   log:   0%|          | 0/36 [00:00<?, ?it/s]Capturing batches (bs=256 avail_mem=25.80 GB):   0%|          | 0/36 [00:00<?, ?it/s][vp_dec_attn] calls v3 1 v6 0 fa3 fallbacks 0
+   log: Capturing batches (bs=256 avail_mem=25.80 GB):   3%|▎         | 1/36 [00:00<00:09,  3.84it/s]Capturing batches (bs=248 avail_mem=25.80 GB):   3%|▎         | 1/36 [00:00<00:09,  3.84it/s]Capturing batches (bs=248 avail_mem=25.80 GB):   6%|▌        
+   log: Capturing batches (bs=208 avail_mem=25.79 GB):  19%|█▉        | 7/36 [00:01<00:07,  4.11it/s]Capturing batches (bs=200 avail_mem=25.79 GB):  19%|█▉        | 7/36 [00:01<00:07,  4.11it/s]Capturing batches (bs=200 avail_mem=25.79 GB):  22%|██▏      
+   log: [vp_dec_attn] fallback to FA3: bs<32
+   log: [vp_dec_attn] fallback to FA3: bs<32
+== compare 20:33:06
+   r10   chunk8192_p256_v3        done=300 tpot_p50=12.80ms ttft_p50=56.6ms out_tok/s=2542
+   r12   chunk8192_p256_v3        done=300 tpot_p50=14.66ms ttft_p50=59.7ms out_tok/s=2903
+   r14   chunk8192_p256_v3        done=300 tpot_p50=18.98ms ttft_p50=68.0ms out_tok/s=3216
+   r16   chunk8192_p256_v3        done=300 tpot_p50=22.96ms ttft_p50=72.5ms out_tok/s=3612
+   r18   chunk8192_p256_v3        done=300 tpot_p50=27.04ms ttft_p50=78.3ms out_tok/s=3745
+   r20   chunk8192_p256_v3        done=300 tpot_p50=34.37ms ttft_p50=86.0ms out_tok/s=4098
+   r6    chunk8192_p256_v3        done=300 tpot_p50=7.69ms ttft_p50=50.3ms out_tok/s=1505
+   r8    chunk8192_p256_v3        done=300 tpot_p50=10.52ms ttft_p50=52.9ms out_tok/s=2024
+   solo  chunk8192_p256_v3        done=64 tpot_p50=3.61ms ttft_p50=42.8ms out_tok/s=266
+   warm  chunk8192_p256_v3        done=64 tpot_p50=13.55ms ttft_p50=1003.9ms out_tok/s=3654
+17M	/work/<user>/vp/a0t1a1_851984_g0
+== done 2026-11-24T20:33:06+08:00
+==== jsrvm: wl b rates 8 12 16 20 24 28 32 20:33:06
+== node 25a-hgpn004 2026-11-24T20:33:06+08:00 port 31371 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=b in=512 out=512 arms=chunk8192_p256_v3 rates=8 12 16 20 24 28 32 nreq=300 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 36, 78.13 W, 345 MHz, 0x0000000000000001
+== health2: 0,0x0000000000000001,36,78.16,1.383,1470,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+   60 s load clock 1470 MHz (record only)
+== decode-attention gate 20:34:10
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0006410256610251963, "max_rel_graph": 0.0006410256610251963, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0005605381447821856, "max_rel_graph": 0.0005605381447821856, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0012690355069935322, "max_rel_graph": 0.0006097560981288552, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 32,33,34,35,36,37,38,39 | client 40,41 ; triton 3.7.1
+== arm chunk8192_p256_v3 20:34:16 39, 0x0000000000000000
+   env: X=1 PYTHONPATH=/work/<user>/vp/pyhook20 VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 31371 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size 8192  --page-size 256   (taskset -c 32,33,34,35,36,37,38,39)
+   healthy=1 after ~84 s
+   chunk8192_p256_v3.warm rc=0 20:36:02 Output token throughput (tok/s)=7199.41 Median TTFT (ms)=290.08 Median TPOT (ms)=8.28 P99 ITL (ms)=9.50 
+   kernel:       1 [vp_dec_attn] calls v3 1000 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] calls v3 1 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] installed mode v3
+   chunk8192_p256_v3.solo rc=0 20:38:17 Output token throughput (tok/s)=281.06 Median TTFT (ms)=19.91 Median TPOT (ms)=3.53 P99 ITL (ms)=3.59 
+   chunk8192_p256_v3.r8 rc=0 20:39:18 Output token throughput (tok/s)=3770.01 Median TTFT (ms)=28.06 Median TPOT (ms)=8.14 P99 ITL (ms)=20.97 
+   chunk8192_p256_v3.r12 rc=0 20:40:05 Output token throughput (tok/s)=5507.90 Median TTFT (ms)=30.44 Median TPOT (ms)=10.33 P99 ITL (ms)=33.36 
+   chunk8192_p256_v3.r16 rc=0 20:40:47 Output token throughput (tok/s)=6927.85 Median TTFT (ms)=31.67 Median TPOT (ms)=11.88 P99 ITL (ms)=37.02 
+   chunk8192_p256_v3.r20 rc=0 20:41:26 Output token throughput (tok/s)=7791.20 Median TTFT (ms)=34.30 Median TPOT (ms)=14.09 P99 ITL (ms)=42.46 
+   chunk8192_p256_v3.r24 rc=0 20:42:03 Output token throughput (tok/s)=8546.31 Median TTFT (ms)=35.05 Median TPOT (ms)=15.40 P99 ITL (ms)=54.21 
+   chunk8192_p256_v3.r28 rc=0 20:42:39 Output token throughput (tok/s)=9239.68 Median TTFT (ms)=36.70 Median TPOT (ms)=16.88 P99 ITL (ms)=48.06 
+   chunk8192_p256_v3.r32 rc=0 20:43:15 Output token throughput (tok/s)=9258.67 Median TTFT (ms)=36.44 Median TPOT (ms)=17.10 P99 ITL (ms)=56.47 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"c34db4b5be0c4448
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   log: [vp_dec_attn] installed mode v3 v6 max SM 64 v6 cfg 1402 flags 1 (BLOCK_N 128, warps 4, stages 2, min bs 32)
+   log:   0%|          | 0/36 [00:00<?, ?it/s]Capturing batches (bs=256 avail_mem=25.80 GB):   0%|          | 0/36 [00:00<?, ?it/s][vp_dec_attn] calls v3 1 v6 0 fa3 fallbacks 0
+   log: Capturing batches (bs=256 avail_mem=25.80 GB):   3%|▎         | 1/36 [00:00<00:08,  3.90it/s]Capturing batches (bs=248 avail_mem=25.80 GB):   3%|▎         | 1/36 [00:00<00:08,  3.90it/s]Capturing batches (bs=248 avail_mem=25.80 GB):   6%|▌        
+   log: Capturing batches (bs=208 avail_mem=25.79 GB):  19%|█▉        | 7/36 [00:01<00:06,  4.23it/s]Capturing batches (bs=200 avail_mem=25.79 GB):  19%|█▉        | 7/36 [00:01<00:06,  4.23it/s]Capturing batches (bs=200 avail_mem=25.79 GB):  22%|██▏      
+   log: [vp_dec_attn] fallback to FA3: bs<32
+   log: [vp_dec_attn] fallback to FA3: bs<32
+== compare 20:43:24
+   r12   chunk8192_p256_v3        done=300 tpot_p50=10.33ms ttft_p50=30.4ms out_tok/s=5508
+   r16   chunk8192_p256_v3        done=300 tpot_p50=11.88ms ttft_p50=31.7ms out_tok/s=6928
+   r20   chunk8192_p256_v3        done=300 tpot_p50=14.09ms ttft_p50=34.3ms out_tok/s=7791
+   r24   chunk8192_p256_v3        done=300 tpot_p50=15.40ms ttft_p50=35.1ms out_tok/s=8546
+   r28   chunk8192_p256_v3        done=300 tpot_p50=16.88ms ttft_p50=36.7ms out_tok/s=9240
+   r32   chunk8192_p256_v3        done=300 tpot_p50=17.10ms ttft_p50=36.4ms out_tok/s=9259
+   r8    chunk8192_p256_v3        done=300 tpot_p50=8.14ms ttft_p50=28.1ms out_tok/s=3770
+   solo  chunk8192_p256_v3        done=64 tpot_p50=3.53ms ttft_p50=19.9ms out_tok/s=281
+   warm  chunk8192_p256_v3        done=64 tpot_p50=8.28ms ttft_p50=290.1ms out_tok/s=7199
+29M	/work/<user>/vp/a0t1b1_851984_g0
+== done 2026-11-24T20:43:24+08:00
+==== jsrvm: wl c rates 1.5 2.5 3.5 4.5 5.5 20:43:24
+== node 25a-hgpn004 2026-11-24T20:43:24+08:00 port 32415 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=c in=8192 out=256 arms=chunk8192_p256_v3 rates=1.5 2.5 3.5 4.5 5.5 nreq=300 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 36, 78.06 W, 345 MHz, 0x0000000000000001
+== health2: 0,0x0000000000000001,36,77.99,1.385,1455,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+   60 s load clock 1455 MHz (record only)
+== decode-attention gate 20:44:28
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0006476683774963021, "max_rel_graph": 0.0006476683774963021, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.000621890532784164, "max_rel_graph": 0.000621890532784164, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.000469924823846668, "max_rel_graph": 0.000469924823846668, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 32,33,34,35,36,37,38,39 | client 40,41 ; triton 3.7.1
+== arm chunk8192_p256_v3 20:44:34 38, 0x0000000000000000
+   env: X=1 PYTHONPATH=/work/<user>/vp/pyhook20 VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 32415 --mem-fraction-static 0.80 --context-length 9216 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size 8192  --page-size 256   (taskset -c 32,33,34,35,36,37,38,39)
+   healthy=1 after ~87 s
+   chunk8192_p256_v3.warm rc=0 20:46:30 Output token throughput (tok/s)=1397.21 Median TTFT (ms)=3223.01 Median TPOT (ms)=28.21 P99 ITL (ms)=17.63 
+   kernel:       1 [vp_dec_attn] calls v3 1000 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] calls v3 1 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] installed mode v3
+   chunk8192_p256_v3.solo rc=0 20:47:51 Output token throughput (tok/s)=273.10 Median TTFT (ms)=167.26 Median TPOT (ms)=3.76 P99 ITL (ms)=3.99 
+   chunk8192_p256_v3.r1.5 rc=0 20:51:32 Output token throughput (tok/s)=385.66 Median TTFT (ms)=173.30 Median TPOT (ms)=5.36 P99 ITL (ms)=18.38 
+   chunk8192_p256_v3.r2.5 rc=0 20:53:51 Output token throughput (tok/s)=653.00 Median TTFT (ms)=176.89 Median TPOT (ms)=8.27 P99 ITL (ms)=141.60 
+   chunk8192_p256_v3.r3.5 rc=0 20:55:35 Output token throughput (tok/s)=925.61 Median TTFT (ms)=194.50 Median TPOT (ms)=16.32 P99 ITL (ms)=288.37 
+   chunk8192_p256_v3.r4.5 rc=0 20:57:03 Output token throughput (tok/s)=1152.37 Median TTFT (ms)=193.11 Median TPOT (ms)=21.85 P99 ITL (ms)=334.62 
+   chunk8192_p256_v3.r5.5 rc=0 20:58:24 Output token throughput (tok/s)=1278.78 Median TTFT (ms)=373.12 Median TPOT (ms)=47.49 P99 ITL (ms)=718.22 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"bbd50172b60e42e2
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   log: [vp_dec_attn] installed mode v3 v6 max SM 64 v6 cfg 1402 flags 1 (BLOCK_N 128, warps 4, stages 2, min bs 32)
+   log:   0%|          | 0/36 [00:00<?, ?it/s]Capturing batches (bs=256 avail_mem=25.78 GB):   0%|          | 0/36 [00:00<?, ?it/s][vp_dec_attn] calls v3 1 v6 0 fa3 fallbacks 0
+   log: Capturing batches (bs=256 avail_mem=25.78 GB):   3%|▎         | 1/36 [00:00<00:09,  3.69it/s]Capturing batches (bs=248 avail_mem=25.78 GB):   3%|▎         | 1/36 [00:00<00:09,  3.69it/s]Capturing batches (bs=248 avail_mem=25.78 GB):   6%|▌        
+   log: Capturing batches (bs=208 avail_mem=25.77 GB):  19%|█▉        | 7/36 [00:01<00:06,  4.23it/s]Capturing batches (bs=200 avail_mem=25.77 GB):  19%|█▉        | 7/36 [00:01<00:06,  4.23it/s]Capturing batches (bs=200 avail_mem=25.77 GB):  22%|██▏      
+   log: [vp_dec_attn] fallback to FA3: bs<32
+   log: [vp_dec_attn] fallback to FA3: bs<32
+== compare 20:58:32
+   solo  chunk8192_p256_v3        done=64 tpot_p50=3.76ms ttft_p50=167.3ms out_tok/s=273
+   warm  chunk8192_p256_v3        done=64 tpot_p50=28.21ms ttft_p50=3223.0ms out_tok/s=1397
+9.8M	/work/<user>/vp/a0t1c1_851984_g0
+== done 2026-11-24T20:58:32+08:00
+==== jsrvm done 20:58:32

@@ -1,0 +1,118 @@
+== /work/<user>/vp/a0mech_852001_g0/pdpriogo_p256_v3.c48e.sqlite: 889361 kernels
+   window 8.07 s; busy us per stream: 16:6795ms, 29:236ms, 49:18ms; prefill stream 29
+   | stream | kernel | grid | block | n | mean us | p50 us | total ms |
+   |--|--|--:|--:|--:|--:|--:|--:|
+   | 16 | fused_moe_kernel | 3480 | 128 | 38581 | 49.7 | 48.9 | 1916.5 |
+   | 16 | fused_moe_kernel | 2320 | 128 | 38581 | 28.5 | 28.1 | 1099.1 |
+   | 16 | _vp_dec_kernel | 192 | 128 | 38582 | 22.8 | 23.0 | 881.5 |
+   | 16 | act_and_mul_kernel | 870 | 256 | 38581 | 15.1 | 16.1 | 583.8 |
+   | 16 | sm90_fp8_gemm_1d2d_impl | 132 | 256 | 82444 | 7.0 | 6.9 | 573.0 |
+   | 16 | kernel_cutlass_kernel_flashinfernormkernelsfused_add_rmsnorm | 12 | 128 | 77163 | 2.7 | 2.7 | 209.3 |
+   | 16 | nvjet_sm90_tst_64x8_64x16_2x4_h_bz_TNT | 16 | 384 | 38582 | 5.4 | 5.3 | 206.7 |
+   | 16 | nvjet_sm90_tst_384x48_64x3_2x1_v_bz_TNT | 132 | 384 | 803 | 155.2 | 155.2 | 124.6 |
+   | 16 | per_token_group_quant_flat_kernel | 24 | 256 | 79035 | 1.5 | 1.5 | 117.6 |
+   | 16 | moe_align_block_size_kernel | 2 | 1024 | 39350 | 2.8 | 2.8 | 111.9 |
+   | 16 | _router_triton_kernel | 24 | 32 | 38582 | 2.8 | 2.8 | 106.5 |
+   | 16 | elementwise_kernel | 384 | 128 | 38582 | 2.5 | 2.4 | 94.9 |
+   | 16 | per_token_group_quant_flat_kernel | 435 | 256 | 38581 | 2.2 | 2.2 | 86.4 |
+   | 16 | moe_sum_reduce_kernel | 384 | 256 | 38581 | 2.1 | 2.1 | 80.8 |
+   | 16 | fused_rope_store_kernel | 240 | 128 | 38582 | 2.1 | 2.0 | 80.3 |
+   | 16 | fused_qknorm_warp | 432 | 128 | 38582 | 1.8 | 1.8 | 69.2 |
+   | 16 | per_token_group_quant_flat_kernel | 48 | 256 | 38582 | 1.6 | 1.6 | 63.2 |
+   | 16 | count_and_sort_expert_tokens_kernel | 2 | 256 | 38582 | 1.4 | 1.3 | 52.5 |
+   | 29* | fused_moe_kernel | 16884 | 128 | 48 | 998.2 | 1002.7 | 47.9 |
+   | 16 | vectorized_elementwise_kernel | 1 | 128 | 42164 | 0.9 | 0.8 | 36.7 |
+   | 29* | fused_moe_kernel | 22512 | 128 | 48 | 636.2 | 636.7 | 30.5 |
+   | 16 | fused_moe_kernel | 2304 | 128 | 768 | 39.0 | 38.6 | 29.9 |
+   | 16 | device_kernel | 132 | 256 | 2640 | 9.0 | 7.0 | 23.8 |
+   | 29* | sm90_fp8_gemm_1d2d_impl | 132 | 384 | 384 | 61.8 | 38.7 | 23.7 |
+   | metric | pre+other | pre only | other only | idle |
+   |--|--:|--:|--:|--:|
+   | Active SM Unused Warp Slots [Throughput %] | 58.0 (n=1635) | 58.2 (n=702) | 38.4 (n=61191) | 6.0 (n=17642) |
+   | Async Compute Active [Throughput %] | 100.0 (n=1635) | 98.3 (n=702) | 99.1 (n=61191) | 17.5 (n=17642) |
+   | Clusters Active [Throughput %] | 0.8 (n=1635) | 1.3 (n=702) | 0.8 (n=61191) | 0.1 (n=17642) |
+   | Clusters Completed [Throughput %] | 0.6 (n=1635) | 0.6 (n=702) | 0.6 (n=61191) | 0.1 (n=17642) |
+   | Clusters Launched [Throughput %] | 0.6 (n=1635) | 0.5 (n=702) | 0.6 (n=61191) | 0.1 (n=17642) |
+   | FE Active [Throughput %] | 3.0 (n=1635) | 4.8 (n=702) | 4.2 (n=61191) | 1.5 (n=17642) |
+   | FE Go Idle [Throughput %] | 0.2 (n=1635) | 0.4 (n=702) | 0.1 (n=61191) | 0.0 (n=17642) |
+   | FE Output Ops [Throughput %] | 0.4 (n=1635) | 0.7 (n=702) | 0.4 (n=61191) | 0.2 (n=17642) |
+   | FE Stalled [Throughput %] | 0.0 (n=1635) | 0.0 (n=702) | 0.0 (n=61191) | 0.0 (n=17642) |
+   | GR Active [Throughput %] | 100.0 (n=1635) | 99.4 (n=702) | 100.0 (n=61191) | 18.6 (n=17642) |
+   | GR Context Switches [Throughput %] | 0.0 (n=1635) | 0.0 (n=702) | 0.0 (n=61191) | 0.0 (n=17642) |
+   | GR Kernel Launch [Throughput %] | 1.0 (n=1635) | 0.9 (n=702) | 1.0 (n=61191) | 0.2 (n=17642) |
+   | Idle SM Unused Warp Slots [Throughput %] | 4.1 (n=1635) | 10.1 (n=702) | 27.8 (n=61191) | 87.2 (n=17642) |
+   | L1 LSU Data-Stage Throughput [Throughput %] | 36.1 (n=1635) | 36.2 (n=702) | 21.0 (n=61191) | 4.0 (n=17642) |
+   | L1 LSU Writeback-Stage Throughput [Throughput %] | 6.1 (n=1635) | 5.7 (n=702) | 4.6 (n=61191) | 0.7 (n=17642) |
+   | L1 Local+Global+Distributed Shared Data-Stage Throughput [Throughput %] | 12.1 (n=1635) | 9.4 (n=702) | 5.9 (n=61191) | 1.2 (n=17642) |
+   | L1 Local+Global+Distributed Shared Writeback-Stage Throughput [Throughput %] | 4.1 (n=1635) | 3.4 (n=702) | 1.9 (n=61191) | 0.4 (n=17642) |
+   | L1 M-Stage Sectors Read [Throughput %] | 18.9 (n=1635) | 17.2 (n=702) | 10.6 (n=61191) | 2.0 (n=17642) |
+   | L1 M-Stage to XBAR Active (Distributed Shared) [Throughput %] | 0.6 (n=1635) | 0.7 (n=702) | 0.7 (n=61191) | 0.1 (n=17642) |
+   | L1 M-Stage to XBAR Active [Throughput %] | 19.9 (n=1635) | 18.5 (n=702) | 7.4 (n=61191) | 1.3 (n=17642) |
+   | L1 Sector Hit Rate [Ratio %] | 27.0 (n=1635) | 34.3 (n=702) | 44.7 (n=61191) | 8.2 (n=17642) |
+   | L1 Sector Requests Hit [Throughput %] | 1.0 (n=1635) | 1.0 (n=702) | 1.0 (n=61191) | 0.2 (n=17642) |
+   | L1 Sector Requests Missed [Throughput %] | 1.6 (n=1635) | 1.3 (n=702) | 1.0 (n=61191) | 0.2 (n=17642) |
+   | L1 Sector Requests [Throughput %] | 2.0 (n=1635) | 1.7 (n=702) | 1.0 (n=61191) | 0.2 (n=17642) |
+   | L1 Shared+Attribute Data-Stage Throughput [Throughput %] | 27.2 (n=1635) | 28.8 (n=702) | 17.5 (n=61191) | 3.3 (n=17642) |
+   | L1 Texture Data-Stage Throughput [Throughput %] | 0.0 (n=1635) | 0.0 (n=702) | 0.0 (n=61191) | 0.0 (n=17642) |
+   | L1 Texture Writeback-Stage Throughput [Throughput %] | 0.0 (n=1635) | 0.0 (n=702) | 0.0 (n=61191) | 0.0 (n=17642) |
+   | L1 Throughput [Throughput %] | 36.1 (n=1635) | 36.2 (n=702) | 21.0 (n=61191) | 4.0 (n=17642) |
+   | L2 Bandwidth [Throughput %] | 44.2 (n=1635) | 39.5 (n=702) | 28.6 (n=61191) | 5.3 (n=17642) |
+   | L2 Bandwidth from FBP [Throughput %] | 9.3 (n=1635) | 8.9 (n=702) | 8.9 (n=61191) | 1.7 (n=17642) |
+   | L2 Bandwidth from GCC [Throughput %] | 1.0 (n=1635) | 0.9 (n=702) | 1.0 (n=61191) | 0.2 (n=17642) |
+   | L2 Bandwidth from GPC [Throughput %] | 52.4 (n=1635) | 46.0 (n=702) | 29.5 (n=61191) | 5.4 (n=17642) |
+   | L2 Bandwidth from HUB [Throughput %] | 1.0 (n=1635) | 0.8 (n=702) | 0.2 (n=61191) | 0.1 (n=17642) |
+   | L2 Bandwidth from TEX [Throughput %] | 51.8 (n=1635) | 45.6 (n=702) | 29.2 (n=61191) | 5.4 (n=17642) |
+   | L2 Bandwidth to Device Memory [Throughput %] | 66.2 (n=1635) | 59.2 (n=702) | 42.8 (n=61191) | 7.9 (n=17642) |
+   | L2 Bandwidth to System/Peer Memory [Throughput %] | 1.0 (n=1635) | 1.0 (n=702) | 1.0 (n=61191) | 0.2 (n=17642) |
+   | L2 Sector Hit Rate [Ratio %] | 27.3 (n=1635) | 27.2 (n=702) | 8.2 (n=61191) | 4.1 (n=17642) |
+   | L2 Sector Hit Rate from L1 [Ratio %] | 28.9 (n=1635) | 28.4 (n=702) | 8.7 (n=61191) | 1.5 (n=17642) |
+   | L2 Sectors (Device Memory) [Ratio %] | 100.0 (n=1635) | 99.7 (n=702) | 100.0 (n=61191) | 19.3 (n=17642) |
+   | L2 Sectors (System/Peer Memory) [Ratio %] | 1.0 (n=1635) | 1.2 (n=702) | 1.0 (n=61191) | 4.2 (n=17642) |
+   | L2 Sectors from FBP [Ratio %] | 22.1 (n=1635) | 23.5 (n=702) | 31.1 (n=61191) | 8.3 (n=17642) |
+   | L2 Sectors from GCC [Ratio %] | 1.0 (n=1635) | 1.1 (n=702) | 1.0 (n=61191) | 0.4 (n=17642) |
+   | L2 Sectors from GPC [Ratio %] | 77.9 (n=1635) | 76.5 (n=702) | 68.9 (n=61191) | 12.5 (n=17642) |
+   | L2 Sectors from HUB [Ratio %] | 1.0 (n=1635) | 0.9 (n=702) | 0.2 (n=61191) | 2.6 (n=17642) |
+   | L2 Sectors from TEX [Ratio %] | 77.0 (n=1635) | 75.6 (n=702) | 68.1 (n=61191) | 12.1 (n=17642) |
+   | NVLink RX Requests Protocol Data [Throughput %] | 0.0 (n=1635) | 0.0 (n=702) | 0.0 (n=61191) | 0.0 (n=17642) |
+   | NVLink RX Requests User Data [Throughput %] | 0.0 (n=1635) | 0.0 (n=702) | 0.0 (n=61191) | 0.0 (n=17642) |
+   | NVLink RX Responses Protocol Data [Throughput %] | 0.0 (n=1635) | 0.0 (n=702) | 0.0 (n=61191) | 0.0 (n=17642) |
+   | NVLink RX Responses User Data [Throughput %] | 0.0 (n=1635) | 0.0 (n=702) | 0.0 (n=61191) | 0.0 (n=17642) |
+   | NVLink TX Requests Protocol Data [Throughput %] | 0.0 (n=1635) | 0.0 (n=702) | 0.0 (n=61191) | 0.0 (n=17642) |
+   | NVLink TX Requests User Data [Throughput %] | 0.0 (n=1635) | 0.0 (n=702) | 0.0 (n=61191) | 0.0 (n=17642) |
+   | NVLink TX Responses Protocol Data [Throughput %] | 0.0 (n=1635) | 0.0 (n=702) | 0.0 (n=61191) | 0.0 (n=17642) |
+   | NVLink TX Responses User Data [Throughput %] | 0.0 (n=1635) | 0.0 (n=702) | 0.0 (n=61191) | 0.0 (n=17642) |
+   | PCIe Bandwidth [Throughput %] | 12.1 (n=1635) | 8.9 (n=702) | 1.2 (n=61191) | 1.1 (n=17642) |
+   | PCIe Read Bandwidth [Throughput %] | 11.8 (n=1635) | 7.9 (n=702) | 1.1 (n=61191) | 0.2 (n=17642) |
+   | PCIe Write Bandwidth [Throughput %] | 1.5 (n=1635) | 2.3 (n=702) | 1.1 (n=61191) | 1.1 (n=17642) |
+   | Register Quanta Allocated by Active CS Warps [Throughput %] | 76.6 (n=1635) | 75.5 (n=702) | 40.6 (n=61191) | 7.5 (n=17642) |
+   | SM ALU Pipe Throughput [Throughput %] | 16.5 (n=1635) | 14.3 (n=702) | 7.9 (n=61191) | 1.5 (n=17642) |
+   | SM FMA Heavy Pipe Throughput [Throughput %] | 13.1 (n=1635) | 12.2 (n=702) | 6.5 (n=61191) | 1.3 (n=17642) |
+   | SM FMA Light Pipe Throughput [Throughput %] | 9.6 (n=1635) | 10.7 (n=702) | 2.8 (n=61191) | 0.5 (n=17642) |
+   | SM FMA Pipe Throughput [Throughput %] | 11.3 (n=1635) | 11.4 (n=702) | 4.7 (n=61191) | 0.9 (n=17642) |
+   | SM FP64 Pipe Active [Throughput %] | 0.0 (n=1635) | 0.0 (n=702) | 0.0 (n=61191) | 0.0 (n=17642) |
+   | SM Issue Active [Throughput %] | 32.3 (n=1635) | 29.3 (n=702) | 18.3 (n=61191) | 3.5 (n=17642) |
+   | SM Registers per Thread [Registers] | 1119522068.3 (n=1635) | 1118807100.2 (n=702) | 1115042468.6 (n=61191) | 203904254.3 (n=17642) |
+   | SM Tensor Pipe Active (HMMA ops) [Throughput %] | 22.1 (n=1635) | 26.4 (n=702) | 5.5 (n=61191) | 1.0 (n=17642) |
+   | SM Tensor Pipe Active (IMMA ops) [Throughput %] | 0.0 (n=1635) | 0.0 (n=702) | 0.0 (n=61191) | 0.0 (n=17642) |
+   | SM Tensor Pipe Active FP64 [Throughput %] | 0.0 (n=1635) | 0.0 (n=702) | 0.0 (n=61191) | 0.0 (n=17642) |
+   | SM Tensor Pipe Active [Throughput %] | 22.1 (n=1635) | 26.4 (n=702) | 5.5 (n=61191) | 1.0 (n=17642) |
+   | SM Thread Block Average Duration [Cycles] | 1170799398.6 (n=1635) | 1117069099.2 (n=702) | 1169961852.5 (n=61191) | 210537514.5 (n=17642) |
+   | SM Thread Block Average Shared Memory [Ratio %] | 39.8 (n=1635) | 30.9 (n=702) | 35.9 (n=61191) | 5.9 (n=17642) |
+   | SM Thread Blocks Active [Throughput %] | 12.1 (n=1635) | 11.1 (n=702) | 9.4 (n=61191) | 1.9 (n=17642) |
+   | SM Thread Blocks Launched [Throughput %] | 6.0 (n=1635) | 4.8 (n=702) | 3.5 (n=61191) | 0.6 (n=17642) |
+   | SM Thread Instructions Executed [Throughput %] | 29.3 (n=1635) | 27.0 (n=702) | 15.9 (n=61191) | 3.1 (n=17642) |
+   | SM Throughput [Throughput %] | 33.6 (n=1635) | 34.2 (n=702) | 18.4 (n=61191) | 3.5 (n=17642) |
+   | SM Uniform Pipe Throughput [Throughput %] | 9.6 (n=1635) | 7.6 (n=702) | 7.9 (n=61191) | 1.6 (n=17642) |
+   | SM Warp Launched CS [Throughput %] | 1.1 (n=1635) | 1.0 (n=702) | 1.0 (n=61191) | 0.2 (n=17642) |
+   | SM Warps Active CS [Throughput %] | 29.1 (n=1635) | 27.1 (n=702) | 21.9 (n=61191) | 4.3 (n=17642) |
+   | SM Warps Active [Throughput %] | 38.2 (n=1635) | 31.9 (n=702) | 33.8 (n=61191) | 6.8 (n=17642) |
+   | SM Warps Stalled on L1 Operation [Throughput %] | 14.7 (n=1635) | 13.2 (n=702) | 11.1 (n=61191) | 2.3 (n=17642) |
+   | SM Warps Stalled on MIO Operation [Throughput %] | 1.5 (n=1635) | 1.4 (n=702) | 1.0 (n=61191) | 0.2 (n=17642) |
+   | SM XU Pipe Throughput [Throughput %] | 3.8 (n=1635) | 3.4 (n=702) | 1.8 (n=61191) | 0.3 (n=17642) |
+   | SMs Active [Throughput %] | 96.2 (n=1635) | 90.1 (n=702) | 72.2 (n=61191) | 12.8 (n=17642) |
+   | Semaphore Acquire Stalled Async [Throughput %] | 64.3 (n=1635) | 71.3 (n=702) | 93.7 (n=61191) | 15.9 (n=17642) |
+   | Semaphore Releases Async [Throughput %] | 0.0 (n=1635) | 0.0 (n=702) | 0.0 (n=61191) | 0.0 (n=17642) |
+   | Shared Memory Allocated for Compute [Bytes] | 0.0 (n=1635) | 0.0 (n=702) | 0.0 (n=61191) | 0.0 (n=17642) |
+   | Shared Memory Available for Compute [Bytes] | 0.0 (n=1635) | 0.0 (n=702) | 0.0 (n=61191) | 0.0 (n=17642) |
+   | Sync Compute Active [Throughput %] | 0.0 (n=1635) | 0.0 (n=702) | 0.0 (n=61191) | 0.0 (n=17642) |
+   | WFI Stalled Async [Throughput %] | 0.0 (n=1635) | 0.0 (n=702) | 0.0 (n=61191) | 0.0 (n=17642) |

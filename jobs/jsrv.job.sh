@@ -84,8 +84,21 @@ bench_txt() {  # bench_txt <name> <seed> <nprompts> <rate>: real-text prompts (x
     --tokenizer $M --disable-tqdm --output-file $OUT/$1.json --output-details > $OUT/$1.bench.log 2>&1
   echo "   $1 rc=$? $(date +%T) $(grep -E "Output token throughput|Median TTFT|Median TPOT|P99 ITL" $OUT/$1.bench.log | awk -F: '{gsub(/ /,"",$2); printf "%s=%s ", $1, $2}')"
 }
+nswin() {  # nswin <phase name>: if NSYS=1 and the phase is in NSYS_PHASES, capture an nsys window (kernels + 10 kHz GPU
+  # metrics, gh100-ct set) of NSYS_WIN s starting NSYS_DELAY s after the phase starts; runs in the background
+  [ "${NSYS:-0}" = 1 ] || return 0
+  case " ${NSYS_PHASES:-} " in *" ${1##*.} "*) ;; *) return 0;; esac
+  ( sleep ${NSYS_DELAY:-15}
+    nsys start --session=$NSS -o $OUT/$1 --gpu-metrics-devices=cuda-visible --gpu-metrics-set=gh100-ct --gpu-metrics-frequency=10000 > $OUT/$1.nsys.log 2>&1 \
+      || nsys start --session=$NSS -o $OUT/$1 >> $OUT/$1.nsys.log 2>&1
+    sleep ${NSYS_WIN:-8}; nsys stop --session=$NSS >> $OUT/$1.nsys.log 2>&1 ) &
+}
+bench_e() {  # bench_e <name> <seed> <conc>: decode-heavy reference (in 256 / out 1024) at fixed concurrency
+  local IN=256 OL=1024; bench $1 $2 $3 inf $3
+}
 bench() {  # bench <name> <seed> <nprompts> <rate|inf> [max-concurrency]
   local mc=""; [ -n "$5" ] && mc="--max-concurrency $5"
+  nswin $1
   timeout ${BTO:-900} taskset -c $CLI $PY -m sglang.bench_serving --backend sglang --host 127.0.0.1 --port $PORT --dataset-name random-ids \
     --random-input-len $IN --random-output-len $OL --random-range-ratio 1.0 --num-prompts $3 --request-rate $4 $mc --seed $2 \
     --tokenizer $M --disable-tqdm --output-file $OUT/$1.json --output-details > $OUT/$1.bench.log 2>&1
@@ -97,8 +110,8 @@ for arm in $ARMS; do
   # P6 (pyhook18): _kP (on), _kA<alpha>, _kS1 (shrink chunk to the TBT budget); thresholds from VP_P6_TTFT_MS / VP_P6_TBT_MS (pack line)
   kn=""
   while :; do case $base in
-    *_k[BYTPASDW]*) t=${base##*_k}; base=${base%_k*}
-      case $t in D) kn="$kn VP_PDMUX_DEC_PIN=1";; W*) kn="$kn VP_PF_PWR_W=${t#W}";; P) kn="$kn VP_P6=1";; A*) kn="$kn VP_P6_ALPHA=${t#A}";; S*) kn="$kn VP_P6_SHRINK=${t#S}";; B*) kn="$kn VP_PF_BOOST=${t#B}";; Y*) kn="$kn VP_PF_YIELD_K=${t#Y}";; T*) kn="$kn VP_PF_TRIG=${t#T}";; esac;;
+    *_k[BYTPASDWZ]*) t=${base##*_k}; base=${base%_k*}
+      case $t in Z) kn="$kn VP_PF_PAUSE=1";; D) kn="$kn VP_PDMUX_DEC_PIN=1";; W*) kn="$kn VP_PF_PWR_W=${t#W}";; P) kn="$kn VP_P6=1";; A*) kn="$kn VP_P6_ALPHA=${t#A}";; S*) kn="$kn VP_P6_SHRINK=${t#S}";; B*) kn="$kn VP_PF_BOOST=${t#B}";; Y*) kn="$kn VP_PF_YIELD_K=${t#Y}";; T*) kn="$kn VP_PF_TRIG=${t#T}";; esac;;
     *) break;; esac; done
   fi=""
   case $base in *_v3t*) t=${base##*_v3t}; base=${base%_v3t*}; v3="VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 VP_DEC_ATTN_MIN_BS=$t";; esac
@@ -136,7 +149,8 @@ for arm in $ARMS; do
   echo "== arm $arm $(date +%T) $(nvidia-smi -i ${CUDA_VISIBLE_DEVICES:-0} --query-gpu=temperature.gpu,clocks_event_reasons.active --format=csv,noheader)"
   extra="$extra $ov $pg $fi"
   echo "   env: $envp  args: $BASE $extra  (taskset -c $SRV)" | sed "s#$HOME#~#g"
-  env $envp timeout 1700 taskset -c $SRV $PY -m sglang.launch_server $BASE $extra > $OUT/$arm.server.log 2>&1 &
+  NSL=""; [ "${NSYS:-0}" = 1 ] && { NSS="vp${SLURM_JOB_ID}${SUBID:-}${arm//[^a-z0-9]/}"; NSL="nsys launch --session-new=$NSS --trace=cuda --cuda-graph-trace=node --wait=all"; }
+  env $envp timeout ${SRV_TO:-1700} taskset -c $SRV $NSL $PY -m sglang.launch_server $BASE $extra > $OUT/$arm.server.log 2>&1 &
   sp=$! ok=0
   for i in $(seq 1 $(( ${HWAIT:-600} / 3 ))); do
     curl -s -m 2 http://127.0.0.1:$PORT/health > /dev/null 2>&1 && { ok=1; break; }
@@ -154,6 +168,7 @@ for arm in $ARMS; do
     for r in $RATES; do
       bench $arm.r$r $((1000 + j)) ${NREQ:-1000} $r; j=$((j + 1))
     done
+    for c in ${CONCS_E:-}; do bench_e $arm.c${c}e $((4000 + c)) $c; done
     for c in ${CONCS:-}; do   # fixed-concurrency waves; window epochs for the power ledger (gpu.csv)
       w0=$(date +%s.%N); bench $arm.c$c $((3000 + c)) $c inf $c; w1=$(date +%s.%N); echo "   cwin $arm.c$c $w0 $w1"
     done
@@ -161,7 +176,18 @@ for arm in $ARMS; do
     curl -s -m 30 http://127.0.0.1:$PORT/generate -H "Content-Type: application/json" \
       -d '{"text":"List the first five prime numbers:","sampling_params":{"temperature":0,"max_new_tokens":24}}' | head -c 200 | sed 's/^/   gen: /'; echo
   fi
+  [ "${NSYS:-0}" = 1 ] && sleep $(( ${NSYS_DELAY:-15} + ${NSYS_WIN:-8} + 5 ))
   kill $sp 2>/dev/null; sleep 5; kill -9 $sp 2>/dev/null; wait $sp 2>/dev/null
+  if [ "${NSYS:-0}" = 1 ]; then
+    nsys shutdown --session=$NSS --kill none > /dev/null 2>&1
+    for rep in $OUT/$arm.*.nsys-rep; do
+      [ -f "$rep" ] || continue
+      timeout 600 nsys export --type sqlite --force-overwrite true -o ${rep%.nsys-rep}.sqlite $rep > /dev/null 2>&1
+      timeout 600 $PY $VP_DIR/pd/nsys_mech.py ${rep%.nsys-rep}.sqlite > ${rep%.nsys-rep}.mech.txt 2>&1
+      echo "   nsys $(basename $rep): $(ls -la $rep | awk '{print $5}') bytes; $(head -2 ${rep%.nsys-rep}.mech.txt | tail -1 | cut -c1-150)"
+      rm -f ${rep%.nsys-rep}.sqlite
+    done
+  fi
   grep -hoE "(Config file not found at|Using MoE kernel config from|Fallback to triton version|Down MoE config file not found)[^,]*" $OUT/$arm.server.log | sed "s#$HOME#~#g" | sort -u | head -4 | sed 's/^/   moecfg: /'
   grep -hE "vp_pdmux|vp_fa3|vp_dec_attn|Traceback|Error" $OUT/$arm.server.log | grep -v "error_" | cut -c1-250 | head -6 | sed 's/^/   log: /'
   # keep outputs small: generated texts are not needed for scoring

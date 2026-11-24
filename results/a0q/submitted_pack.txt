@@ -100,3 +100,9 @@ queue empty 02:02:48
 18:48:15 851709 pack=pack_xint.lst gpus=1 :: interference split (x3_graphpd): prefill alone / +decode / +burn (power only) / +stream (bandwidth only), decode 40/48/64 SM
 19:10:35 851778 pack=pack_pf.lst gpus=3 :: power-feedback arm (decode yields while NVML power >= 650 W and a prefill is in flight): does it keep the SM clock up and where does it land on the yield TTFT-vs-TBT curve; controls mixed4096 / pdpriogo same node
 19:26:56 851817 pack=pack_gap.lst gpus=4 :: gaps before convergence report: (3) pd_prio_g_v3 vs pd_prio_go_v3 vs mixed4096 on (a) 9-17 req/s same node (round J 13.74 vs round K <13); (2) overload capacity (a) 22, (b) 32 mixed vs pdpriogo; PFLOG + 200 ms gpu.csv on all for the clock regression
+20:21:01 851984 pack=pack_t1.lst gpus=2 :: total comparison stage 1 (coarse, 300 req, not scored): locate crossings of chunk8192 and muxwise_pub (v3, page 256, max-run 256, tuned MoE) on (a)(b)(c); mixed4096/pd_prio_go crossings already known
+20:22:15 851991 pack=pack_mech.lst gpus=1 :: interference mechanism: nsys (CUPTI kernel activity, concurrent) + 10 kHz GPU metrics (gh100-ct) windows in solo (prefill alone), r13 (concurrent), c48e (decode alone bs48) for pd_prio_go_v3 and pdspread40go_auto
+20:29:39 852001 pack=pack_mech.lst gpus=1 :: interference mechanism resubmit (851991 hit hgpn007 power-brake GPU, health check requeued it)
+21:07:55 852071 pack=pack_t2.lst gpus=4 :: total comparison stage 2 (1000 req around each arm's crossing, same node): chunk8192 / mixed4096 / muxwise_pub / pd_prio_go, all v3 page 256 max-run 256 tuned MoE, (a)(b)(c)
+21:08:12 852072 pack=pack_parA.lst gpus=4 :: TTFT-vs-P99 TBT Pareto, colocate side: mixed 1024/2048/4096/8192 + chunk8192, (a) 13 and (c) 4 req/s
+21:08:44 852074 pack=pack_parB.lst gpus=4 node=25a-hgpn011 :: Pareto PD side: pd_prio_go k=inf/4/2/1 + pause-while-prefill, (a) 13 and (c) 4

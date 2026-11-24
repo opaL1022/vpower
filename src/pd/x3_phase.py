@@ -24,9 +24,21 @@ def gc_pair(ga, gb):
     rc = lib.vp_gc_streams(A, len(ga), B, len(gb), out, sms)
     return rc, out, sms
 # decode = groups 0..5 (48 SM); prefill = the other groups + the remainder (84 SM). Number of groups differs per node.
-for ng in (16, 15, 17):
-    rc, out, sms = gc_pair(list(range(6, ng + 1)), list(range(6)))
-    if rc == 0: break
+if os.environ.get("X3P_DEC_G") and os.environ.get("X3P_PRE_G"):
+    # explicit 8-SM group lists (id == number of groups is the remainder), e.g. decode "0,1,2,3,4" / prefill "5,...,14,15"
+    # a trailing "R" in X3P_PRE_G ("5,R") means: every group from the last listed id up to and including the remainder
+    # (the group count differs per node, 15..17, so try each)
+    _pg = os.environ["X3P_PRE_G"].split(","); _dg = [int(x) for x in os.environ["X3P_DEC_G"].split(",")]
+    if _pg[-1] == "R":
+        for ng in (16, 15, 17):
+            rc, out, sms = gc_pair(list(range(int(_pg[-2]), ng + 1)), _dg)
+            if rc == 0: break
+    else:
+        rc, out, sms = gc_pair([int(x) for x in _pg], _dg); ng = -1
+else:
+    for ng in (16, 15, 17):
+        rc, out, sms = gc_pair(list(range(6, ng + 1)), list(range(6)))
+        if rc == 0: break
 assert rc == 0, rc
 S_PRE = ExternalStream(stream_ptr=out[0], device=dev); S_DEC = ExternalStream(stream_ptr=out[1], device=dev)
 N_PRE, N_DEC = int(sms[0]), int(sms[1])

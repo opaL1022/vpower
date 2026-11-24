@@ -49,16 +49,26 @@ def capture(parts, n, s):
     return gph
 
 G = {}
-G["dec48"] = (capture(dec_parts, DEC_L, S_DEC), S_DEC, DEC_L)
-G["pre84"] = (capture(pre_parts, PRE_L, S_PRE), S_PRE, PRE_L)
+_need = os.environ.get("X3G_ARMS", "")
+_want = set(x for a_ in _need.split(";") if a_ for x in a_.split(":")[1].split("+")) if _need else None
+def want(n): return _want is None or n in _want
+if want("dec48"): G["dec48"] = (capture(dec_parts, DEC_L, S_DEC), S_DEC, DEC_L)
+if want("pre84"): G["pre84"] = (capture(pre_parts, PRE_L, S_PRE), S_PRE, PRE_L)
 S_FULL2 = torch.cuda.Stream()
-G["dec132"] = (capture(dec_parts, DEC_L, S_FULL), S_FULL, DEC_L)
-G["pre132"] = (capture(pre_parts, PRE_L, S_FULL2), S_FULL2, PRE_L)
-G["burn84"] = (capture(burner(N_PRE), 1, S_PRE), S_PRE, 1)
-G["burn48"] = (capture(burner(N_DEC), 1, S_DEC), S_DEC, 1)
-G["stream84"] = (capture(streamer(N_PRE), 4, S_PRE), S_PRE, 4)
-G["stream48"] = (capture(streamer(N_DEC), 4, S_DEC), S_DEC, 4)
-print(f"captured graphs: decode {DEC_L} layers, prefill {PRE_L} layers (partitions {N_DEC}/{N_PRE} SM)", flush=True)
+if want("dec132"): G["dec132"] = (capture(dec_parts, DEC_L, S_FULL), S_FULL, DEC_L)
+if want("pre132"): G["pre132"] = (capture(pre_parts, PRE_L, S_FULL2), S_FULL2, PRE_L)
+if want("burn84"): G["burn84"] = (capture(burner(N_PRE), 1, S_PRE), S_PRE, 1)
+if want("burn48"): G["burn48"] = (capture(burner(N_DEC), 1, S_DEC), S_DEC, 1)
+# software rate limit for prefill: a fixed GPU-side sleep after every prefill layer (same SMs; the sleep kernel holds
+# one CTA while it spins, so the partition is otherwise idle between layers) -> "preslp<us>" graphs
+for us in [int(x) for x in os.environ.get("X3G_PRE_SLEEP_US", "").split(",") if x]:
+    if want(f"preslp{us}"):
+        cyc = int(us * 1.98e3)
+        parts_s = pre_parts + [("sleep", lambda c=cyc: torch.cuda._sleep(c))]
+        G[f"preslp{us}"] = (capture(parts_s, PRE_L, S_PRE), S_PRE, PRE_L)
+if want("stream84"): G["stream84"] = (capture(streamer(N_PRE), 4, S_PRE), S_PRE, 4)
+if want("stream48"): G["stream48"] = (capture(streamer(N_DEC), 4, S_DEC), S_DEC, 4)
+print(f"captured graphs {sorted(G)}: decode {DEC_L} layers, prefill {PRE_L} layers (partitions {N_DEC}/{N_PRE} SM)", flush=True)
 
 SECS = float(os.environ.get("X3P_SECS", "12"))
 def arm(label, names):
@@ -92,6 +102,10 @@ def arm(label, names):
           + f",power_W_mean={statistics.mean(pw):.0f},power_W_max={max(pw):.0f},sm_MHz_median={statistics.median(ck):.0f},"
           f"sm_MHz_min={min(ck):.0f},samples={len(pw)},reasons={'|'.join(rs)}", flush=True)
 
+if _need:
+    for a_ in _need.split(";"):
+        if a_: lab, nm = a_.split(":"); arm(lab, nm.split("+"))
+    print("x3g done", flush=True); sys.exit(0)
 for label, names in (("dec48", ["dec48"]), ("pre84", ["pre84"]), ("both", ["dec48", "pre84"]),
                      ("dec132", ["dec132"]), ("pre132", ["pre132"]),
                      ("burn84", ["burn84"]), ("dec48+burn84", ["dec48", "burn84"]),

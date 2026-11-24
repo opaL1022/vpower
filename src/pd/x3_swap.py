@@ -16,9 +16,10 @@ from torch.cuda.streams import ExternalStream
 @triton.jit
 def _stage1(Q, Kp, Vp, PT, MidO, MidL, sm_scale_log2,
             stride_qb, stride_qh, stride_kp, stride_ks, stride_kh, stride_ptb,
-            stride_mb, stride_mh, stride_ms,
+            stride_mb, stride_mh, stride_ms, Out, stride_ob, stride_oh,
             CTX: tl.constexpr, PAGE: tl.constexpr, GQA: tl.constexpr, D: tl.constexpr, BH: tl.constexpr,
-            BLOCK_N: tl.constexpr, SPLITS: tl.constexpr, SWAP: tl.constexpr):
+            BLOCK_N: tl.constexpr, SPLITS: tl.constexpr, SWAP: tl.constexpr,
+            PRE_PT: tl.constexpr = 0, NPP2: tl.constexpr = 8):
     b = tl.program_id(0); hk = tl.program_id(1); sp = tl.program_id(2)
     offs_h = tl.arange(0, BH); offs_d = tl.arange(0, D); offs_n = tl.arange(0, BLOCK_N)
     hmask = offs_h < GQA
@@ -32,8 +33,15 @@ def _stage1(Q, Kp, Vp, PT, MidO, MidL, sm_scale_log2,
     else:
         m_i = tl.full([BH], -float("inf"), tl.float32); l_i = tl.zeros([BH], tl.float32)
         acc = tl.zeros([BH, D], tl.float32)
+    if PRE_PT:
+        # all page ids of this sequence in registers: no dependent global load inside the pipelined loop
+        offs_p = tl.arange(0, NPP2)
+        pages = tl.load(PT + b * stride_ptb + offs_p, mask=offs_p < CTX // PAGE, other=0)
     for n0 in range(k_start, k_start + L, BLOCK_N):
-        page = tl.load(PT + b * stride_ptb + n0 // PAGE)
+        if PRE_PT:
+            page = tl.sum(tl.where(offs_p == n0 // PAGE, pages, 0), 0)
+        else:
+            page = tl.load(PT + b * stride_ptb + n0 // PAGE)
         row = page.to(tl.int64) * stride_kp + ((n0 % PAGE) + offs_n).to(tl.int64) * stride_ks + hk * stride_kh
         k = tl.load(Kp + row[:, None] + offs_d[None, :])     # [BLOCK_N, D]
         v = tl.load(Vp + row[:, None] + offs_d[None, :])
@@ -53,6 +61,11 @@ def _stage1(Q, Kp, Vp, PT, MidO, MidL, sm_scale_log2,
             acc = acc * alpha[:, None] + tl.dot(p.to(v.dtype), v)               # [BH, D]
         m_i = m_new
     heads = hk * GQA + offs_h
+    if SPLITS == 1 and not SWAP:
+        # single split: write the final bf16 output directly, no combine kernel
+        o = acc / l_i[:, None]
+        tl.store(Out + b * stride_ob + heads[:, None] * stride_oh + offs_d[None, :], o.to(Out.dtype.element_ty), mask=hmask[:, None])
+        return
     if SWAP:
         o = acc / l_i[None, :]                                 # [D, BH]
         tl.store(MidO + b * stride_mb + heads[None, :] * stride_mh + sp * stride_ms + offs_d[:, None], o, mask=hmask[None, :])
@@ -72,8 +85,8 @@ def _stage2(MidO, MidL, Out, stride_mb, stride_mh, stride_ms, stride_ob, stride_
     tl.store(Out + b * stride_ob + h * stride_oh + offs_d, tl.sum(o * w[:, None], 0).to(Out.dtype.element_ty))
 
 class SwapDecode:
-    def __init__(self, bs, hq, hk, d, ctx, page, block_n, splits, warps, stages, swap, dev):
-        self.c = dict(bs=bs, hq=hq, hk=hk, d=d, ctx=ctx, page=page, block_n=block_n, splits=splits, warps=warps, stages=stages, swap=swap)
+    def __init__(self, bs, hq, hk, d, ctx, page, block_n, splits, warps, stages, swap, dev, pre_pt=1):
+        self.c = dict(bs=bs, hq=hq, hk=hk, d=d, ctx=ctx, page=page, block_n=block_n, splits=splits, warps=warps, stages=stages, swap=swap, pre_pt=pre_pt)
         assert ctx % splits == 0 and (ctx // splits) % block_n == 0 and page % block_n == 0
         self.mid_o = torch.empty(bs, hq, splits, d, device=dev, dtype=torch.float32)   # MidL shares the (b, h) index space
         self.mid_l = torch.empty(bs * hq * splits, device=dev, dtype=torch.float32)
@@ -85,9 +98,12 @@ class SwapDecode:
         _stage1[(c["bs"], c["hk"], c["splits"])](
             q, kp, vp, pt, mo, self.mid_l, self.scale,
             q.stride(0), q.stride(1), kp.stride(0), kp.stride(1), kp.stride(2), pt.stride(0),
-            mo.stride(0), mo.stride(1), mo.stride(2),
+            mo.stride(0), mo.stride(1), mo.stride(2), self.out, self.out.stride(0), self.out.stride(1),
             CTX=c["ctx"], PAGE=c["page"], GQA=c["hq"] // c["hk"], D=c["d"], BH=16, BLOCK_N=c["block_n"], SPLITS=c["splits"],
-            SWAP=c["swap"], num_warps=c["warps"], num_stages=c["stages"])
+            SWAP=c["swap"], PRE_PT=c["pre_pt"], NPP2=max(2, triton.next_power_of_2(c["ctx"] // c["page"])),
+            num_warps=c["warps"], num_stages=c["stages"])
+        if c["splits"] == 1 and not c["swap"]:
+            return self.out
         _stage2[(c["bs"], c["hq"])](mo, self.mid_l, self.out, mo.stride(0), mo.stride(1), mo.stride(2),
                                      self.out.stride(0), self.out.stride(1), D=c["d"], SPLITS=c["splits"],
                                      SP2=max(2, triton.next_power_of_2(c["splits"])), num_warps=4)
@@ -143,7 +159,7 @@ if __name__ == "__main__":
                 e0.record(s); o = fn(); e1.record(s); torch.cuda.synchronize(); ts.append(e0.elapsed_time(e1) * 1e3)
         return statistics.median(ts), min(ts), max(ts), o
     def mk(c): return lambda k=SwapDecode(BS, HQ, HK, D, CTX, P, *c, dev): k(q3, kp, vp, pt)
-    ref = timed(fa3(0), NSM, 3)[3].float().clone()
+    if not a.ncu: ref = timed(fa3(0), NSM, 3)[3].float().clone()   # (no timing kernels in ncu runs: app replay needs a fixed kernel set)
     if a.ncu:
         for item in a.ncu.split(","):
             cs, nsm = item.split("|"); nsm = int(nsm)
@@ -168,8 +184,12 @@ if __name__ == "__main__":
     for nsm in (40, 48, NSM):
         m = 0 if nsm >= NSM else NSM - nsm
         rec("fa3_p1", fa3(m, 1), nsm, a.reps); rec("fa3_p256", fa3(m, 256), nsm, a.reps)
-    space = [c for c in itertools.product((32, 64, 128), (1, 2, 3, 4, 6, 8, 12), (4, 8), (2, 3, 4), (0, 1))
-             if (CTX // c[1]) % c[0] == 0]
+    if os.environ.get("X3S_V2"):
+        # v2: preloaded page ids, direct write for 1 split; SWAP=0 only; deeper pipelines
+        space = [c for c in itertools.product((64, 128), (1, 2, 3, 6), (4, 8), (2, 3, 4, 5, 6), (0,)) if (CTX // c[1]) % c[0] == 0]
+    else:
+        space = [c for c in itertools.product((32, 64, 128), (1, 2, 3, 4, 6, 8, 12), (4, 8), (2, 3, 4), (0, 1))
+                 if (CTX // c[1]) % c[0] == 0]
     if os.environ.get("X3S_QUICK"): space = space[:int(os.environ["X3S_QUICK"])]
     best = {}
     for nsm in (40, 48, NSM):

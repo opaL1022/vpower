@@ -42,7 +42,7 @@ if [ "${DO_MOE:-1}" = 1 ]; then
   echo "== moe alt $(date +%T)"; timeout ${MOE_TO:-700} $PY $VP_DIR/pd/x3_moe_alt.py --out $OUT > $OUT/x3b.log 2>&1
   echo "   rc=$?"; grep -E "^\{" $OUT/x3b.log | cut -c1-260 | sed 's/^/   /'
 fi
-NM=gpu__time_duration.sum,dram__throughput.avg.pct_of_peak_sustained_elapsed,dram__bytes_read.sum,launch__grid_size,sm__warps_active.avg.pct_of_peak_sustained_active
+NM=${NM_OVERRIDE:-gpu__time_duration.sum,dram__throughput.avg.pct_of_peak_sustained_elapsed,dram__bytes_read.sum,dram__bytes_write.sum,launch__grid_size,launch__block_size,launch__waves_per_multiprocessor,launch__occupancy_limit_shared_mem,launch__occupancy_limit_registers,sm__warps_active.avg.pct_of_peak_sustained_active,sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_active,sm__inst_executed_pipe_xu.avg.pct_of_peak_sustained_active,smsp__issue_active.avg.pct_of_peak_sustained_active,smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio,smsp__average_warps_issue_stalled_short_scoreboard_per_issue_active.ratio,smsp__average_warps_issue_stalled_wait_per_issue_active.ratio,smsp__average_warps_issue_stalled_barrier_per_issue_active.ratio,smsp__average_warps_issue_stalled_math_pipe_throttle_per_issue_active.ratio,smsp__average_warps_issue_stalled_mio_throttle_per_issue_active.ratio,smsp__average_warps_issue_stalled_not_selected_per_issue_active.ratio,l1tex__m_xbar2l1tex_read_bytes.sum.per_second}
 if [ -n "${ATTN_NCU:-}" ]; then
   timeout 300 ncu --replay-mode application --nvtx --nvtx-include "x3a/" --clock-control none --metrics $NM --csv --page raw --log-file $OUT/ncu_attn.csv $PY $VP_DIR/pd/x3_attn_alt.py --out $OUT/ncu_run --ncu "$ATTN_NCU" > $OUT/ncu_attn.stdout 2>&1; echo "   ncu attn rc=$?"
 fi

@@ -1735,3 +1735,100 @@ bs=64 與 prefill 512 的拆帳同樣是 MoE 與 attention 各 +25%～+40%（全
   1. ncu 看這個版本在 40 SM 被什麼卡住（tensor／exp／long scoreboard）。
   2. 用 CuTe 寫 wgmma N＝8 版本，連 2 倍的浪費也拿掉，K／V 改 TMA（page 256 時每個 tile 是連續的）。
   3. 如果 ncu 顯示瓶頸不在算力，就要回頭看每 SM 的在途量（每個 program 只有一個 KV stream）。
+
+### x3_swap v1 的 ncu（job 850001 hgpn001，kernel replay；850000 用 application replay 失敗，作廢）
+
+| 設定 | kernel | µs | DRAM % | grid | 每 SM CTA 上限（smem/reg） | warp 活躍 | tensor % | XU（exp）% | issue % | xbar→L1 每 SM | 主要 stall（每 issue） |
+|--|--|--:|--:|--:|--|--:|--:|--:|--:|--:|--|
+| 40 SM，N128 S2 st3 | stage 1 | 171.3 | 49.9 | 1,024 | 3／4 | 18.2% | 20.2 | 7.7 | 29.8 | 59 GB/s | long sb 3.19、short sb 2.26、wait 1.54、barrier 0.71 |
+| 40 SM，N128 S2 st3 | stage 2（combine） | 11.0 | 8.0 | 4,096 | — | 86% | 0 | 13.6 | 63.4 | — | short sb 6.55、long sb 3.98 |
+| 40 SM，N128 S1 st3 | stage 1 | 172.4 | 49.1 | 512 | 3／4 | 17.8% | 21.0 | 8.0 | 28.3 | 59 GB/s | long sb 3.24、short sb 2.40、wait 1.62 |
+| 40 SM，N128 S1 st3 | stage 2 | 10.7 | 4.1 | 4,096 | — | 86% | 0 | 14.1 | 70.2 | — | short sb 5.54 |
+| 整卡，N64 S1 st4 | stage 1 | 96.6 | **87.4** | 512 | 5／6 | 24.3% | 11.3 | 4.7 | 19.1 | 32 GB/s | long sb 12.4 |
+| 整卡，N64 S1 st4 | stage 2 | 5.1 | 8.7 | 4,096 | — | 70% | 0 | 11.8 | 54.6 | — | — |
+
+**判讀。**
+- **40 SM 不是算力綁。【已證】** tensor 20%、XU 8%、issue 30%，都遠低於上限。主要 stall 是 long scoreboard（等 global load）、short scoreboard（shared memory／layout 轉換），以及 wait。每 SM 讀入只有 59 GB/s，每 SM 上限是 158。
+- **推論。**
+  - 每 SM 只駐留 3 個 program（smem 限制），每個 program 一次只有一條 KV 流。
+  - 迴圈裡的 page id 是相依的 global load（先讀 page table 才能算 K／V 位址），Triton 的軟體 pipeline 可能沒有把它提前。
+  - 依 coordinator 的規則，下一步是先在 Triton 版加大在途量，不寫 CuTe。
+- **combine 白花時間。【已證】** split 1 時 stage 2 純屬多餘，40 SM 時約 11 µs（佔 6%）。
+- **整卡。** stage 1 已到 DRAM 87%。
+
+### v2 的改動
+- page id 在迴圈前一次讀進暫存器，迴圈內用 `tl.where` 選，不再有相依 load。
+- split 1 時 stage 1 直接寫 bf16 輸出，不跑 combine。
+- 掃描 stages 到 6、BLOCK_N {64,128}、split {1,2,3,6}。
+
+### colocate 公平性（記錄）
+新 kernel 在整卡也比 FA3 快（v1：119.5→112.2 µs，約 6%），所以 colocate baseline 也能用它。之後比 serving 時，colocate 臂的 decode attention 也要換成同一個 kernel，否則 PD 分離臂的收益會被高估。
+
+### 健康檢查加「滿載 SM 時脈」：照設計沒有鑑別力（coordinator 決定 3；job 849968 hgpn001、849976 hgpn141）
+
+- **做法。** `src/pd/health2.py`（pack5 用）：閒置 GEMM 之外，再讓每張卡連續跑 60 秒 bf16 8192³ GEMM，取後半段 SM 時脈的中位數，記成 `load_mhz`。
+- **結果。**
+  - hgpn001（serving 時約 1,920 MHz，正常）：1,440 MHz，reason 0x4（撞功耗上限）。
+  - hgpn141（serving 時 1,725 MHz，慢節點）：1,470 MHz，同樣 0x4。
+  - 連續 GEMM 會讓每張 H200 都撞到 700 W 上限，好壞兩台的時脈幾乎相同，差異反而落在 serving 時的功耗效率上。【已證】
+- **結論。** coordinator 提的「<1,850 MHz 就排除」在這個負載下會排除所有節點，所以 `MIN_LOAD_MHZ` 預設為 0：只記錄，不排除。手動維持排除 hgpn101～177。
+  - 要能鑑別，需要接近 serving 的負載（記憶體綁、功耗約 600～650 W），再看時脈或「每瓦時脈」。還沒做。
+
+### P5（多個 prefill 同時在途）的 IMA（coordinator 決定 2）
+
+| job | 負載 | 結果 |
+|--|--|--|
+| 849763（上一輪） | (a) 2048/256，13 req/s | IMA，server 崩潰在 decode 步後的 `decode_stream.synchronize()` |
+| 849968 g0／g1 | (d) 512/32，4／8／16 req/s，有／無 `CUDA_LAUNCH_BLOCKING` | 都沒有出錯 |
+| 849990 | (a) 13 req/s，`CUDA_LAUNCH_BLOCKING=1` | 沒有出錯（launch blocking 把競爭藏掉了） |
+
+**讀碼找到的競爭。【推論，強】**
+- N=1 的解耦迴圈，每次把 prefill 合併進 running batch 之後，會 `prefill_stream.synchronize(); decode_stream.synchronize()`。
+- 我的 N>1 版只在「沒有東西在途」時才同步。所以 batch 1 合併時，`merge_batch` 產生的 running-batch tensor（`seq_lens`、`req_pool_indices` 等的 torch.cat）是排在 prefill stream 上、batch 2 的 prefill 後面。下一個 decode 步卻馬上在 decode stream 上讀它們，讀到的是還沒寫好的記憶體，於是 IMA。
+- 這也說明了三件事：launch blocking 讓一切變同步，所以不會出錯；短輸出、低 rate 時很少有兩個 prefill 同時在途；只有長 prompt 在負載下才撞得到。
+- 這不是 prefill graph 的靜態輸入 buffer 被覆寫：兩個 batch 都在同一條 stream 上依序跑。
+
+**修法（`src/pyhook9`）。**
+- N>1 時，合併與 `process_batch_result` 改在 decode stream 上做。合併前 batch 1 的 completion event 已經完成，所以合併的結果按順序排在下一個 decode 步之前，不必等 batch 2。
+- 沒有加等待 batch 2 的柵欄。
+- smoke：job 850012，(a) 13／15 req/s，pd_prio_g 對 pd_prio_g2，結果見下一次更新。
+
+**SU。** 849968 約 10、849990 約 3、849976 約 0.2。850012 最多約 21。
+
+### v2 結果（job 850006 hgpn001 掃描；850010 hgpn004 ncu）
+
+| kernel | 40 SM µs（有效 %） | 48 SM µs | 整卡 µs（有效 %） | 數值 |
+|--|--:|--:|--:|--|
+| FA3 page 1 | 217.5（40.3%） | 189.2 | 119.2（73.6%） | 參考 |
+| FA3 page 256 | 206.5（42.5%） | 177.4 | 117.2（74.9%） | 逐位元 |
+| x3_swap v1 | 186.9（46.9%） | 162.7 | 112.2（78.2%） | 3.7e-3 |
+| **x3_swap v2**（40／48：N128 S1 w4 st2；整卡：N64 S1 w4 st2） | **173.6（50.5%）** | **150.2（58.4%）** | **106.5（82.4%）** | 3.7e-3 |
+
+- v2 在 40 SM 比 FA3 page 1 快 20%、比 page 256 快 16%；整卡快 11%／9%。
+- ncu（40 SM，N128 S1 st2）：stage 1 169.1 µs、DRAM 50.0%、tensor 21%、XU 8%、issue 29%、每 SM 讀入 60 GB/s。主要 stall：long scoreboard 3.14、short scoreboard 2.67、wait 1.47。
+- 每 SM 的讀入速率和 v1 一樣，v2 的收益幾乎全來自拿掉 combine。也就是說「page id 提前讀」對 stall 沒有作用。【已證：數字；推論：原因】
+- 仍然卡在 long scoreboard，不是算力。
+
+### 整卡為什麼比 FA3 快（FA3 page 256 vs x3_swap v2，132 SM）
+
+- **job。** FA3 的 ncu 用 x3_attn_alt harness 的 application replay：850018 hgpn013 成功。850014、850016、850017 失敗（LaunchFailed／Unknown Error；指標多、或與 green context 混在同一個 process 時會出現；hgpn004 另有一次 prepare kernel 無法 profile）。
+- x3_swap 用 kernel replay：850010 hgpn004。
+
+| | FA3 page 256 | x3_swap v2（N64 S1 st2） |
+|--|--|--|
+| 額外 kernel | `prepare_varlen_num_blocks` 5.8 µs（grid 1，0 byte），在主 kernel 前序列執行；**沒有 combine**（num_splits=1） | 沒有（split 1 直接寫輸出） |
+| 主 kernel | 102.8 µs，DRAM 81.9% | 96.9 µs，DRAM 87.3% |
+| DRAM 讀／寫 | 403.8 MB／0.86 MB | 403.7 MB／2.72 MB |
+| grid／wave | 132 個 persistent CTA，每 SM 1 個；512 個 tile 平均每 CTA 3.88 個，最後一輪約 88% 滿 | 512 個 CTA 不 persistent，每 SM 最多 5 個（smem），0.78 wave，全部同時駐留 |
+| 主要 stall | （page 1，849720）long sb 5.59、wait 1.55、barrier 1.14 | long sb 13.25、short sb 2.61、barrier 2.06 |
+
+**結論。**
+- **【已證】** 兩邊讀的 KV 量相同（403.7～403.8 MB），所以快不是因為少讀。
+- **【已證】** event 時間差 10.7 µs（117.2→106.5）裡：
+  - 約 5.8 µs 是 FA3 在沒有 `scheduler_metadata` 時另外跑的 `prepare_varlen_num_blocks` kernel；
+  - 約 5.9 µs 是主 kernel 本身（DRAM 81.9%→87.3%）。
+- **【推論】** 主 kernel 的差距來自 FA3 的 persistent 排程：每 CTA 3.88 個 tile，最後一輪不滿，加上每個 tile 的起動成本。x3_swap 是一次駐留完的單一 wave。
+- **注意。**
+  - serving 時 SGLang 的 FA3 backend 每個 batch 會預先算一次 `scheduler_metadata`，各層共用，所以那 5.8 µs 在 serving 裡大多不存在。serving 中整卡的實際收益估計只有約 5%（主 kernel 那一半）。
+  - 帶 `scheduler_metadata` 時 FA3 的時間還沒有直接量（40 SM 的舊掃描裡，帶與不帶只差 <1%）。
+  - colocate 臂也應該換成這個 kernel（見前面「colocate 公平性」）。

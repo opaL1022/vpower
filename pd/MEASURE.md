@@ -1855,3 +1855,28 @@ bs=64 與 prefill 512 的拆帳同樣是 MoE 與 attention 各 +25%～+40%（全
 - **下一步。**
   1. Triton `tl.range(..., warp_specialize=True)`，讓 producer warp 獨立地提前發 TMA。
   2. 如果不夠，CuTe 版的 wgmma N=8＋warp-specialized TMA pipeline。
+
+### v4：Triton warp specialization（job 850067 hgpn013）
+
+- **改法。** 迴圈改成 `tl.range(..., warp_specialize=True)`（Triton 3.7），其餘同 v3（TMA）。在 sm_90a 編得過，數值相同（3.7e-3）。健康檢查 GEMM +1.5%。
+
+| 設定 | 40 SM µs（有效 %） | 48 SM µs | 整卡 µs |
+|--|--:|--:|--:|
+| v3 TMA，不做 WS（N128 S1 w4 st2） | **158.9（55.2%）** | **137.5（63.8%）** | 106.3（82.5%，N64） |
+| v4 TMA＋WS（最佳） | 178.3 | 148.3 | **105.8（82.9%，N128 st3～4）** |
+
+- **ncu（40 SM）。**
+  - v3：153.3 µs，DRAM 55.2%，每 SM 3 個 CTA（smem 與 reg 都限 3～4），warp 活躍 18%，tensor 24%、XU 9%、issue 23%，每 SM 讀入 66 GB/s。主要 stall：long scoreboard 5.19、short scoreboard 3.03、wait 1.95。
+  - v4：168.0 µs，DRAM 50.4%，long scoreboard 9.67。
+- **觀察。【已證】**
+  - WS 在 40 SM 反而慢 12%。整卡差 <0.5%。
+  - TMA 版仍然是 long scoreboard 為主（等 TMA 完成的 mbarrier），算力只用了 1/4。每 SM 只有 3 個 CTA、每個 CTA 一條 KV 流。
+- **推論。**
+  - Triton 這個結構能用的旋鈕（stages、BLOCK_N、split、TMA、WS）都試過了。40 SM 的上限約在 55%。
+  - 要再往上，需要每 SM 同時有更多 KV 在途，而不是更多 CTA：
+    - 一個 CTA 同時處理多個 kv head 或多個 batch row，多條 TMA 流共用一個 pipeline；
+    - 或用 CuTe 寫 producer warp 帶深 pipeline（stage 數不受 Triton 的 smem 配置限制），配合 wgmma N=8。
+- **到這裡的結果（Triton v3）。**
+  - 40 SM：158.9 µs、有效 55.2%（FA3 page 1 是 217.1 µs、40.4%）。
+  - 整卡：106.3 µs（FA3 119.3 µs）。
+  - 數值 max rel 3.7e-3。

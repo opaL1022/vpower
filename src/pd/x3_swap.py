@@ -19,7 +19,7 @@ def _stage1(Q, Kp, Vp, PT, MidO, MidL, sm_scale_log2,
             stride_mb, stride_mh, stride_ms, Out, stride_ob, stride_oh, KD, VD,
             CTX: tl.constexpr, PAGE: tl.constexpr, GQA: tl.constexpr, D: tl.constexpr, BH: tl.constexpr,
             BLOCK_N: tl.constexpr, SPLITS: tl.constexpr, SWAP: tl.constexpr,
-            PRE_PT: tl.constexpr = 0, NPP2: tl.constexpr = 8, USE_TMA: tl.constexpr = 0):
+            PRE_PT: tl.constexpr = 0, NPP2: tl.constexpr = 8, USE_TMA: tl.constexpr = 0, WS: tl.constexpr = 0):
     b = tl.program_id(0); hk = tl.program_id(1); sp = tl.program_id(2)
     offs_h = tl.arange(0, BH); offs_d = tl.arange(0, D); offs_n = tl.arange(0, BLOCK_N)
     hmask = offs_h < GQA
@@ -37,7 +37,7 @@ def _stage1(Q, Kp, Vp, PT, MidO, MidL, sm_scale_log2,
         # all page ids of this sequence in registers: no dependent global load inside the pipelined loop
         offs_p = tl.arange(0, NPP2)
         pages = tl.load(PT + b * stride_ptb + offs_p, mask=offs_p < CTX // PAGE, other=0)
-    for n0 in range(k_start, k_start + L, BLOCK_N):
+    for n0 in tl.range(k_start, k_start + L, BLOCK_N, warp_specialize=WS):
         if PRE_PT:
             page = tl.sum(tl.where(offs_p == n0 // PAGE, pages, 0), 0)
         else:
@@ -91,8 +91,8 @@ def _stage2(MidO, MidL, Out, stride_mb, stride_mh, stride_ms, stride_ob, stride_
     tl.store(Out + b * stride_ob + h * stride_oh + offs_d, tl.sum(o * w[:, None], 0).to(Out.dtype.element_ty))
 
 class SwapDecode:
-    def __init__(self, bs, hq, hk, d, ctx, page, block_n, splits, warps, stages, swap, dev, pre_pt=1, use_tma=0):
-        self.c = dict(bs=bs, hq=hq, hk=hk, d=d, ctx=ctx, page=page, block_n=block_n, splits=splits, warps=warps, stages=stages, swap=swap, pre_pt=pre_pt, use_tma=use_tma)
+    def __init__(self, bs, hq, hk, d, ctx, page, block_n, splits, warps, stages, swap, dev, pre_pt=1, use_tma=0, ws=0):
+        self.c = dict(bs=bs, hq=hq, hk=hk, d=d, ctx=ctx, page=page, block_n=block_n, splits=splits, warps=warps, stages=stages, swap=swap, pre_pt=pre_pt, use_tma=use_tma, ws=ws)
         self.desc = None
         assert ctx % splits == 0 and (ctx // splits) % block_n == 0 and page % block_n == 0
         self.mid_o = torch.empty(bs, hq, splits, d, device=dev, dtype=torch.float32)   # MidL shares the (b, h) index space
@@ -113,7 +113,7 @@ class SwapDecode:
             q.stride(0), q.stride(1), kp.stride(0), kp.stride(1), kp.stride(2), pt.stride(0),
             mo.stride(0), mo.stride(1), mo.stride(2), self.out, self.out.stride(0), self.out.stride(1), self.desc[0], self.desc[1],
             CTX=c["ctx"], PAGE=c["page"], GQA=c["hq"] // c["hk"], D=c["d"], BH=16, BLOCK_N=c["block_n"], SPLITS=c["splits"],
-            SWAP=c["swap"], PRE_PT=c["pre_pt"], USE_TMA=c["use_tma"], NPP2=max(2, triton.next_power_of_2(c["ctx"] // c["page"])),
+            SWAP=c["swap"], PRE_PT=c["pre_pt"], USE_TMA=c["use_tma"], WS=c["ws"], NPP2=max(2, triton.next_power_of_2(c["ctx"] // c["page"])),
             num_warps=c["warps"], num_stages=c["stages"])
         if c["splits"] == 1 and not c["swap"]:
             return self.out
@@ -122,7 +122,7 @@ class SwapDecode:
                                      SP2=max(2, triton.next_power_of_2(c["splits"])), num_warps=4)
         return self.out
 
-def cname(c): return f"N{c[0]}_S{c[1]}_w{c[2]}_st{c[3]}_sw{c[4]}" + (f"_tma{c[5]}" if len(c) > 5 else "")
+def cname(c): return f"N{c[0]}_S{c[1]}_w{c[2]}_st{c[3]}_sw{c[4]}" + (f"_tma{c[5]}" if len(c) > 5 else "") + (f"_ws{c[6]}" if len(c) > 6 else "")
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(); ap.add_argument("--out", required=True); ap.add_argument("--reps", type=int, default=15)
@@ -172,8 +172,8 @@ if __name__ == "__main__":
                 e0.record(s); o = fn(); e1.record(s); torch.cuda.synchronize(); ts.append(e0.elapsed_time(e1) * 1e3)
         return statistics.median(ts), min(ts), max(ts), o
     def mk(c):
-        c = tuple(c); tma = c[5] if len(c) > 5 else 0
-        return lambda k=SwapDecode(BS, HQ, HK, D, CTX, P, *c[:5], dev, use_tma=tma): k(q3, kp, vp, pt)
+        c = tuple(c); tma = c[5] if len(c) > 5 else 0; ws = c[6] if len(c) > 6 else 0
+        return lambda k=SwapDecode(BS, HQ, HK, D, CTX, P, *c[:5], dev, use_tma=tma, ws=ws): k(q3, kp, vp, pt)
     if not a.ncu: ref = timed(fa3(0), NSM, 3)[3].float().clone()   # (no timing kernels in ncu runs: app replay needs a fixed kernel set)
     if a.ncu:
         for item in a.ncu.split(","):
@@ -203,7 +203,10 @@ if __name__ == "__main__":
         md = get_scheduler_metadata(BS, 1, CTX, HQ, HK, D, sl, qkv_dtype=torch.bfloat16, page_size=P, causal=True, num_splits=1, sm_margin=m)
         rec("fa3_p256_meta", lambda: flash_attn_with_kvcache(q=q, k_cache=kp, v_cache=vp, page_table=pt, cache_seqlens=sl, max_seqlen_q=1,
                 softmax_scale=D ** -0.5, causal=True, num_splits=1, sm_margin=m, scheduler_metadata=md).view(BS, HQ, D), nsm, a.reps)
-    if os.environ.get("X3S_V3"):
+    if os.environ.get("X3S_V4"):
+        # v4: TMA + Triton warp specialization (producer warps issue the K/V TMA ahead of the MMA warps)
+        space = [c for c in itertools.product((64, 128), (1, 2), (4, 8), (2, 3, 4), (0,), (1,), (0, 1)) if (CTX // c[1]) % c[0] == 0]
+    elif os.environ.get("X3S_V3"):
         # v3: TMA tensor-descriptor loads vs pointer loads, deeper pipelines
         space = [c for c in itertools.product((64, 128), (1, 2), (4, 8), (2, 3, 4, 5), (0,), (0, 1)) if (CTX // c[1]) % c[0] == 0]
     elif os.environ.get("X3S_V2"):

@@ -1151,7 +1151,7 @@ def dgsms(mr, reps, ns):
     mods = {"qkv": [l.self_attn.qkv_proj for l in layers], "o": [l.self_attn.o_proj for l in layers]}
     for n in ns:
         X = {k: torch.randn(n, v[0].input_size, device="cuda", dtype=torch.bfloat16) for k, v in mods.items()}
-        sms_list = [int(x) for x in os.environ["VP_DG_SMS"].split(",")] if os.environ.get("VP_DG_SMS") else \
+        sms_list = ([d0] + [int(x) for x in os.environ["VP_DG_SMS"].split(",") if int(x) != d0]) if os.environ.get("VP_DG_SMS") else \
             [d0, 128, 124, 120, 112, 104, 100, 96, 88, 84, 76, 66]
         for nsm in sms_list:
             deep_gemm.set_num_sms(nsm)
@@ -1165,7 +1165,7 @@ def dgsms(mr, reps, ns):
                     e1.record(); torch.cuda.synchronize(); return e0.elapsed_time(e1)
                 one(); one()
                 t = [one() for _ in range(reps)]
-                dump("dgsms.jsonl", dict(n=n, num_sms=nsm, mod=k, ms=t, med=statistics.median(t)))
+                dump("dgsms.jsonl", dict(n=n, num_sms=nsm, default=d0, mod=k, ms=t, med=statistics.median(t)))
                 if os.environ.get("VP_DG_NVTX"):
                     # one labelled call (layer 0) for ncu / DG_PRINT_CONFIGS attribution
                     torch.cuda.synchronize(); print(f"[vp] DG call {k} n={n} num_sms={nsm}", flush=True)

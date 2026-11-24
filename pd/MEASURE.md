@@ -1088,11 +1088,11 @@ bs=64 與 prefill 512 的拆帳同樣是 MoE 與 attention 各 +25%～+40%（全
 
 - **工具。** `src/pd/x3bw.cu`（sm_90a）、`src/pd/x3_an.py`（表格）、`src/pd/x3_phase.py`（順便做的 phase 量測）；job script `jobs/x3.job.sh`、`jobs/x3b.job.sh`。原始資料在 `results/a0/x3_<job>/`。
   - 849172 用 `x3bw all`，849202 用 `x3bw job2`，849220／849221 用 `x3bw tpc2`。四個 binary 編自同一份原始碼的不同階段；後一版只新增模式，849221 只改了 `tpc2` 的熱迴圈（把每次 load 的計數移出迴圈）。repo 裡是最後一版。
-- **SM 限制。** green context 由前 k 個 8-SM 組組成。四個節點都是 15 組＋剩 12 SM。全部 eager launch，不用 graph（避開 X1 記錄的 graph 陷阱）。
+- **SM 限制。** green context 由前 k 個 8-SM 組組成。三個節點都是 15 組＋剩 12 SM。全部 eager launch，不用 graph（避開 X1 記錄的 graph 陷阱）。
   - 每一組是 8 個 smid：{2k, 2k+1, 16+2k, 17+2k, 32+2k, …}。所以 8 SM 是 4 對相鄰 smid，分散在 4 個 16-smid 區段。
 - **資料。** DRAM 模式每次讀一段沒讀過的區域（L2 裡不會有）。L2 模式反覆讀同一段 16 MB，ncu 量到 L2 hit 100%、DRAM 讀量約 0。
 - **峰值。** 849202 中，132 SM、TMA、4 GB × 3 的中位數是 **4,591 GB/s**。下面的「% 峰值」都以它為分母。
-- **數字性質。** 以下都是 microbench 推估，單位是 GB/s（讀進來的 byte ÷ kernel 時間）；「每 SM」是總頻寬 ÷ 分區 SM 數。健康檢查：四個 job 的 GEMM 都在各節點參考值 +0.4%～+3.3% 內，`clocks_event_reasons` 都沒有 0x8／0x80，量測期間時脈都是 1,980 MHz。
+- **數字性質。** 以下都是 microbench 推估，單位是 GB/s（讀進來的 byte ÷ kernel 時間）；「每 SM」是總頻寬 ÷ 分區 SM 數。健康檢查：四個 job（三個節點，hgpn008 跑兩次）的 GEMM 都在各節點參考值 +0.4%～+3.3% 內，`clocks_event_reasons` 都沒有 0x8／0x80。x3bw 量測期間時脈都是 1,980 MHz；順便做的並行臂有降頻，見該節。
 
 ### 結論
 
@@ -1115,7 +1115,7 @@ bs=64 與 prefill 512 的拆帳同樣是 MoE 與 attention 各 +25%～+40%（全
    - 讀滿 HBM 的 80% 至少要 0.8 × 4,591 ÷ 158 ≈ 23 SM，實測要 24（TMA）。
    - 90% 要 40 SM：32 SM 有一個拓樸凹陷，只有 74%。
    - 「個位數到十幾個 SM」只能拿到峰值的 27%～55%。
-5. **真正可以做的是讓真實 kernel 接近每 SM 上限。** 真實 decode kernel 離上限還很遠：fused_moe 在 48 SM 時每 SM 只有 52～58 GB/s。48 SM × 158 GB/s 足以讀滿 HBM，所以 decode 在 48 SM 變慢是 kernel 自己的在途窗不夠，不是硬體上限（見「繞法 (a) 的正面結果」）。
+5. **真正可以做的是讓真實 kernel 接近每 SM 上限。** 真實 decode kernel 離上限還很遠：fused_moe 在 48 SM 時每 SM 只有 52～58 GB/s。48 SM × 158 GB/s 足以讀滿 HBM，所以 decode 在 48 SM 變慢是 kernel 自己的在途窗不夠，不是硬體上限。預取能不能補窗，microbench 只在 5 個臂中的 2 個有效（見 (a)）。
 
 ### 第一階段：上限是哪一種
 
@@ -1221,6 +1221,7 @@ bs=64 與 prefill 512 的拆帳同樣是 MoE 與 attention 各 +25%～+40%（全
 | LDG＋prefetch.global.L2 | 64 | 未達 | 預取請求和讀取共用 SM，反而更慢 |
 | TMA＋bulk prefetch（同 SM） | 64 | 未達 | 同上；harness 一個 thread 每段發兩個 op，已知會被發送迴圈限制，標為 harness 限制 |
 | TMA 讀者＋專用預取 SM | 56（總 SM） | 未達 | 讀者已在每 SM 上限，預取 SM 只是多花的 SM |
+| (c) smem 落地 buffer | 24 | 40 | 就是 TMA 基準（每 SM 192 KB 落地） |
 | copy engine 暫存環 | — | — | 作廢，見 (b) |
 | **只發 prefetch（不消費）** | **16**（3.72 TB/s，81%） | **24**（kernel 期間 DRAM 94%） | 只是把資料推進 L2，SM 沒拿到資料 |
 
@@ -1236,19 +1237,20 @@ bs=64 與 prefill 512 的拆帳同樣是 MoE 與 attention 各 +25%～+40%（全
   - 預取時 SM 的請求介面是 100% 忙（每 cycle 1 個 128 B 請求，上限約 253 GB/s/SM），而讀取時只有 31%。所以預取受請求端限制，讀取受回程限制。【推論】
 - **預取確實會留在 L2，但只是部分。** 16 MB 預取後，整卡讀取 9.3 µs，冷讀 11.9 µs、熱讀 7.7 µs（launch 時間佔大半，只能看方向）。`tma_pf4_8` 的 L2 hit 是 66%。
 - **但計算端照樣受限。【已證】** L2 常駐的讀取上限和 DRAM 一樣（第一階段）。所以 k 個 SM 預取、其他 SM 從 L2 讀，讀取的那些 SM 每顆還是只有 158 GB/s。上表「專用預取」與「同 SM 預取」兩欄都沒有比基準好。
-- **繞法 (a) 的正面結果：對「在途窗不夠」的讀者有效。【已證，microbench】**
-  - 讀者固定用每 SM 64 KB 在途（`c16384_S2_bps2`，模擬窗不夠的 kernel），849172 單次 512 MB：
+- **對「在途窗不夠」的讀者：5 個臂中 2 個有效，不穩定。【已證：現象；單次 512 MB，沒有重複】**
+  - 讀者固定用每 SM 64 KB 在途（`c16384_S2_bps2`，模擬窗不夠的 kernel），849172，各取最佳領先量（4～24 MB）：
 
-    | 讀者 SM | 只讀 DRAM | ＋8 個專用預取 SM（領先 4～8 MB） | ＋16 個專用預取 SM | 同樣窗、資料已在 L2 |
+    | 讀者 SM | 只讀 DRAM | ＋8 個專用預取 SM | ＋16 個專用預取 SM | 同樣窗、資料已在 L2 |
     |--:|--:|--:|--:|--:|
-    | 8 | 812 | 1,154（+42%） | 1,151 | 1,253 |
-    | 16 | 1,561 | 1,515 | 2,226（+43%） | 2,463 |
+    | 8 | 812 | **1,154（+42%）** | 1,151（+42%） | 1,253 |
+    | 16 | 1,561 | 1,515（−3%） | **2,226（+43%）** | 2,463 |
+    | 24 | 2,223 | 2,080（−6%） | 2,053（−8%） | 3,472 |
 
-  - 預取把讀者的有效延遲從 DRAM 拉到接近 L2，同樣的窗就多出約 40% 頻寬，接近 L2 常駐的上限。
+  - 有效的兩臂裡，預取把讀者的有效延遲拉近 L2，同樣的窗多出約 40%，接近 L2 常駐值。其他三臂沒有收益或變差，原因沒查（可能是預取 SM 落在哪幾組、領先量與 L2 容量的關係）。
   - 代價是另外佔了預取用的 SM。每個預取 CTA 只有 1 個 warp、沒有 smem，原則上可以寄放在別的 phase 的 SM 上，這點沒有量。
 
 **(b) copy engine。**
-- **同卡 D2D 不是 copy engine，要用 SM。【已證】**
+- **同卡 D2D 在 SM 全被佔住時不前進。【已證：現象；推論：它用 SM 的 copy kernel】** 沒有做正對照（例如同樣條件下 pinned H2D 會不會照常完成），所以「copy engine 本身被擋」的可能沒有完全排除。
   - 用純計算 spinner 佔滿每顆 SM 的 thread 槽（每 SM 2×1024 thread、只讀 globaltimer）。這時 `cudaMemcpyAsync` D2D（1 或 4 條 stream）完全不前進，spinner 結束後 0.25～1.0 ms 才完成。
   - `cudaMemcpyBatchAsync` 加 `cudaMemcpyFlagPreferOverlapWithCompute` 也一樣（0.25 ms）。header 註解說這個 flag「是 hint，可能被忽略」。
 - 單獨跑時讀 2.0～2.1 TB/s，另外寫同樣的量，合計約 4.1～4.2 TB/s 的 HBM 流量。複製完的目的端會在 L2 裡（複製後讀 16 MB 是 7.8 µs，與熱讀相同）。
@@ -1266,6 +1268,7 @@ bs=64 與 prefill 512 的拆帳同樣是 MoE 與 attention 各 +25%～+40%（全
 - **方法。** `x3_phase.py`，不載模型，跑一層的主要 kernel：
   - decode：bs=128、ctx 1536。qkv／o 是 bf16 `torch.matmul`，近似 FP8 block GEMM。FA3 decode。fused_moe M=128，用真實路由。up 用 tune 過的 config；down 沿用 up 的 config（SGLang 印出「reusing the tuned up-projection config without TMA」）。
   - prefill：chunk 2048、causal。qkv／o 同上。FA3 varlen。fused_moe M=2048，隨機 top-8 路由，預設 config。
+- **時間的可信度。** 單跑臂的持續時間與 ncu 的 kernel 時間和相比：decode@48 456 vs 465 µs、prefill@84 880 vs 886 µs，相符；**decode@132 是 412 vs 約 305 µs，多 35%，表示這一臂被 CPU launch 綁住**（Python 每層約 10 個 kernel）。下面的時間比較改用 ncu 的 305 µs。
 - **ncu。** kernel replay；% 是相對分區內 SM 的峰值（核對：同一個 decode attention，132 與 48 SM 的「tensor % × SM 數 × 時間」差 2%）。DRAM % 是整卡 HBM 峰值。功耗用 nvidia-smi 每 100 ms 取樣，每臂持續 12 秒。
 
 | 部分 | SM | µs | SM throughput % | tensor pipe % | DRAM %（整卡） |
@@ -1287,14 +1290,15 @@ bs=64 與 prefill 512 的拆帳同樣是 MoE 與 attention 各 +25%～+40%（全
 
 **觀察。**
 - 依時間加權，decode 在 48 SM 時用掉約 45% 的 HBM，分區內 tensor 約 25%。prefill 在 84 SM 時約 25% 的 HBM，分區內 tensor 約 39%。HBM 相加約 70%；算力因兩邊的分母不同不能直接相加，但都遠低於 100%。
-- 但同時跑時功耗頂到 692 W（SW power cap），時脈掉到 1,785 MHz。decode 每層變成 +81%、prefill +54%，遠多於時脈的 −10%。
-- **互補能賺多少。**
-  - 上限：分區單跑的時間都能保住時，1 個 prefill 層的時間（0.880 ms）內可以跑 1.93 個 decode 層。整卡時間分享要 0.649＋1.93×0.412＝1.44 ms，所以最多約 **1.64 倍**。【推論】
-  - 實測：同時跑時，1.353 ms 內跑 1 個 prefill 層＋1.64 個 decode 層。時間分享要 0.649＋1.64×0.412＝1.33 ms，**並行 ≈ 時間分享（−2%）**。【已證，microbench】
-- 差距來自兩個原因：功耗封頂，以及 HBM／L2 干擾（這次不處理）。兩者的比例沒有拆。
+- **同時跑時功耗頂到 692 W（SW power cap 0x4），時脈掉到 1,785 MHz。【已證】** prefill@132 單跑也會封頂（693 W、1,710 MHz）；decode@48 單跑 512 W、prefill@84 單跑 658 W 都沒有封頂。
+- 同時跑時 decode 每層 +81%、prefill +54%，遠多於時脈的 −10%。但「同時」這一臂是兩個 Python thread 共用一個 GIL 送 kernel，沒有做 queue-ahead 檢查，**CPU launch 不足沒有排除**，所以這個變慢不能歸因到功耗或 HBM 干擾。HBM 相加只有約 70%。
+- **互補能賺多少。【推論；時間收益沒有成立】**
+  - 上限：分區單跑的時間都能保住時，1 個 prefill 層的時間（0.880 ms）內可以跑 1.93 個 decode 層。整卡時間分享要 0.649＋1.93×0.305＝1.24 ms，所以最多約 **1.4 倍**。
+  - 這次的並行臂：1.353 ms 跑 1 個 prefill 層＋1.64 個 decode 層，時間分享只要 0.649＋1.64×0.305＝1.15 ms，並行反而慢約 18%。但如上所述，這一臂可能是 launch 綁，不能當結論。
+  - 要量真的互補，下一次要用 graph（分區 stream capture）或 queue-ahead，排除 CPU 端。
 
 ### 限制
-- 「每 SM 上限」只在這四個節點量過，8～48 SM 都是前 k 組。32／56 SM 的凹陷原因沒查。推論與組到 GPC 的對應有關。
+- 「每 SM 上限」只在這三個節點量過，8～48 SM 都是前 k 組。32／56 SM 的凹陷原因沒查。推論與組到 GPC 的對應有關。
 - copy engine 路徑沒有找到；`cudaAccessPolicyWindow` 沒測。
 - 第三階段（套到真實 MoE down）**沒有做**。第二階段在任務定義的指標上是負面的：沒有一種繞法讓 80%／90% 所需的 SM 數低於 TMA 基準的 24／40。唯一的正面結果（預取能幫窗不夠的讀者）是新的假設，要先問。
 
@@ -1303,8 +1307,8 @@ bs=64 與 prefill 512 的拆帳同樣是 MoE 與 attention 各 +25%～+40%（全
 2. 真正的空間在 kernel：fused_moe 在 48 SM 每 SM 只有 52～58 GB/s，上限是 158。建議第三階段改題（需同意）：
    - (i) 加大每 CTA 在途：TMA stage 數或 smem，down 的 BLOCK_K 再小、更多 CTA／SM。
    - (ii) 在 fused_moe 內對「後面第 L 個 CTA 的權重 tile」發 `prefetch.global.L2`，或用寄放在 prefill SM 上的 1-warp 預取 CTA。
-   - 目標：32 SM 時 MoE 的 DRAM 吞吐從約 50% 到 ≥80%，並以 bitwise 一致驗證。
-3. 並行時功耗先封頂。要拿到「互補」的 1.64 倍上限，要同時處理功耗（例如 prefill 降頻／限 SM）與 HBM 干擾。
+   - 目標：40 SM 時 MoE 的 DRAM 吞吐從約 50%～60% 到 ≥85%（24 SM 時到 ≥75%），並以 bitwise 一致驗證。32 SM 有拓樸凹陷（串流讀也只有 74%），不要拿它當目標點。
+3. 並行時功耗會封頂。互補的上限約 1.4 倍，但這次的並行臂可能被 CPU launch 綁住，要先用 graph／queue-ahead 重量，才能分出功耗、HBM 干擾、launch 各佔多少。
 
 ### SU
 849172 1:29、849202 2:07、849220 0:06、849221 0:04，billing 都是 4。合計 4 × 226 s ÷ 3600 × 5 ≈ **1.3 SU**。

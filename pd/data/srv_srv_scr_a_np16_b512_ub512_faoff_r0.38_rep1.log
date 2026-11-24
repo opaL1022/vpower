@@ -1,0 +1,118 @@
+0.00.181.415 I log_info: verbosity = 3 (adjust with the `-lv N` CLI arg)
+0.00.181.419 I device_info:
+0.00.181.483 I   - ROCm0   : Radeon 8060S Graphics (63214 MiB, 123670 MiB free)
+0.00.181.486 I   - CPU     : AMD RYZEN AI MAX+ 395 w/ Radeon 8060S (126428 MiB, 126428 MiB free)
+0.00.181.534 I system_info: n_threads = 4 (n_threads_batch = 4) / 32 | ROCm : NO_VMM = 1 | PEER_MAX_BATCH_SIZE = 128 | CPU : SSE3 = 1 | SSSE3 = 1 | AVX = 1 | AVX_VNNI = 1 | AVX2 = 1 | F16C = 1 | FMA = 1 | BMI2 = 1 | AVX512 = 1 | AVX512_VBMI = 1 | AVX512_VNNI = 1 | AVX512_BF16 = 1 | LLAMAFILE = 1 | OPENMP = 1 | REPACK = 1 | 
+0.00.181.568 I srv          init: running without SSL
+0.00.181.623 I srv          init: using 31 threads for HTTP server
+0.00.181.812 I srv         start: binding port with default address family
+0.00.182.980 I srv  llama_server: loading model
+0.00.182.987 I srv    load_model: loading model '/home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf'
+0.00.183.021 I common_init_result: fitting params to device memory ...
+0.00.183.022 I common_init_result: (for bugs during this step try to reproduce them with -fit off, or provide --verbose logs if the bug only occurs with -fit on)
+0.00.431.102 W load: control-looking token: 128247 '</s>' was not control-type; this is probably a bug in the model. its type will be overridden
+0.00.745.959 W llama_context: n_ctx_seq (3072) < n_ctx_train (32768) -- the full capacity of the model will not be utilized
+0.00.853.790 I srv    load_model: initializing slots, n_slots = 16
+0.00.931.578 W common_speculative_init: no implementations specified for speculative decoding
+0.00.931.585 I slot   load_model: id  0 | task -1 | new slot, n_ctx = 3072
+0.00.931.592 I slot   load_model: id  1 | task -1 | new slot, n_ctx = 3072
+0.00.931.592 I slot   load_model: id  2 | task -1 | new slot, n_ctx = 3072
+0.00.931.592 I slot   load_model: id  3 | task -1 | new slot, n_ctx = 3072
+0.00.931.593 I slot   load_model: id  4 | task -1 | new slot, n_ctx = 3072
+0.00.931.593 I slot   load_model: id  5 | task -1 | new slot, n_ctx = 3072
+0.00.931.593 I slot   load_model: id  6 | task -1 | new slot, n_ctx = 3072
+0.00.931.593 I slot   load_model: id  7 | task -1 | new slot, n_ctx = 3072
+0.00.931.594 I slot   load_model: id  8 | task -1 | new slot, n_ctx = 3072
+0.00.931.594 I slot   load_model: id  9 | task -1 | new slot, n_ctx = 3072
+0.00.931.594 I slot   load_model: id 10 | task -1 | new slot, n_ctx = 3072
+0.00.931.594 I slot   load_model: id 11 | task -1 | new slot, n_ctx = 3072
+0.00.931.595 I slot   load_model: id 12 | task -1 | new slot, n_ctx = 3072
+0.00.931.595 I slot   load_model: id 13 | task -1 | new slot, n_ctx = 3072
+0.00.931.595 I slot   load_model: id 14 | task -1 | new slot, n_ctx = 3072
+0.00.931.595 I slot   load_model: id 15 | task -1 | new slot, n_ctx = 3072
+0.00.931.612 I srv    load_model: prompt cache is disabled - use `--cache-ram N` to enable it
+0.00.931.612 I srv    load_model: for more info see https://github.com/ggml-org/llama.cpp/pull/16391
+0.00.931.612 I srv    load_model: context checkpoints enabled, max = 32, min spacing = 256
+0.00.931.643 W srv          init: --cache-idle-slots requires --cache-ram, disabling
+0.00.934.555 I init: chat template, example_format: '<|im_start|>system
+You are a helpful assistant<|im_end|>
+<|im_start|>user
+Hello<|im_end|>
+<|im_start|>assistant
+Hi there<|im_end|>
+<|im_start|>user
+How are you?<|im_end|>
+<|im_start|>assistant
+'
+0.00.936.083 I srv          init: init: chat template, thinking = 0
+0.00.936.127 I srv  llama_server: model loaded
+0.00.936.132 I srv  llama_server: server is listening on http://127.0.0.1:8090
+0.00.936.139 I srv  update_slots: all slots are idle
+0.00.973.136 I slot get_availabl: id 15 | task -1 | selected slot by LRU, t_last = -1
+0.00.973.174 I slot launch_slot_: id 15 | task 0 | processing task, is_child = 0
+/home/<user>/llama.cpp/ggml/src/ggml-cuda/ggml-cuda.cu:103: ROCm error
+0.00.991.385 E ROCm error: CUBLAS_STATUS_INTERNAL_ERROR
+0.00.991.391 E   current device: 0, in function ggml_cuda_mul_mat_batched_cublas_impl at /home/<user>/llama.cpp/ggml/src/ggml-cuda/ggml-cuda.cu:2393
+0.00.991.394 E   hipblasGemmBatchedEx(ctx.cublas_handle(), HIPBLAS_OP_T, HIPBLAS_OP_N, ne01, ne11, ne10, alpha, (const void **) (ptrs_src.get() + 0*ne23), cu_data_type_a, nb01/nb00, (const void **) (ptrs_src.get() + 1*ne23), cu_data_type_b, s11, beta, ( void **) (ptrs_dst.get() + 0*ne23), cu_data_type, ne0, ne23, cu_compute_type, HIPBLAS_GEMM_DEFAULT)
+[New LWP 1607874]
+[New LWP 1607873]
+[New LWP 1607872]
+[New LWP 1607871]
+[New LWP 1607870]
+[New LWP 1607869]
+[New LWP 1607868]
+[New LWP 1607867]
+[New LWP 1607866]
+[New LWP 1607865]
+[New LWP 1607864]
+[New LWP 1607863]
+[New LWP 1607862]
+[New LWP 1607861]
+[New LWP 1607860]
+[New LWP 1607859]
+[New LWP 1607858]
+[New LWP 1607857]
+[New LWP 1607856]
+[New LWP 1607855]
+[New LWP 1607854]
+[New LWP 1607853]
+[New LWP 1607852]
+[New LWP 1607851]
+[New LWP 1607850]
+[New LWP 1607849]
+[New LWP 1607848]
+[New LWP 1607847]
+[New LWP 1607846]
+[New LWP 1607845]
+[New LWP 1607844]
+[New LWP 1607843]
+[New LWP 1607841]
+[New LWP 1607840]
+[New LWP 1607838]
+[Thread debugging using libthread_db enabled]
+Using host libthread_db library "/lib/x86_64-linux-gnu/libthread_db.so.1".
+0x000071c0d95108d3 in __GI___wait4 (pid=1607962, stat_loc=0x0, options=0, usage=0x0) at ../sysdeps/unix/sysv/linux/wait4.c:30
+warning: 30	../sysdeps/unix/sysv/linux/wait4.c: No such file or directory
+#0  0x000071c0d95108d3 in __GI___wait4 (pid=1607962, stat_loc=0x0, options=0, usage=0x0) at ../sysdeps/unix/sysv/linux/wait4.c:30
+30	in ../sysdeps/unix/sysv/linux/wait4.c
+#1  0x000071c0da1ee663 in ggml_print_backtrace () from /home/<user>/llama.cpp/build-rocm/bin/libggml-base.so.0
+#2  0x000071c0da1ee80b in ggml_abort () from /home/<user>/llama.cpp/build-rocm/bin/libggml-base.so.0
+#3  0x000071c0d7873752 in ggml_cuda_error(char const*, char const*, char const*, int, char const*) () from /home/<user>/llama.cpp/build-rocm/bin/libggml-hip.so.0
+#4  0x000071c0d7885a10 in ggml_cuda_mul_mat_batched_cublas(ggml_backend_cuda_context&, ggml_tensor const*, ggml_tensor const*, ggml_tensor*) () from /home/<user>/llama.cpp/build-rocm/bin/libggml-hip.so.0
+#5  0x000071c0d78826b8 in ggml_cuda_mul_mat(ggml_backend_cuda_context&, ggml_tensor const*, ggml_tensor const*, ggml_tensor*) () from /home/<user>/llama.cpp/build-rocm/bin/libggml-hip.so.0
+#6  0x000071c0d787d88d in ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context*, ggml_cgraph*, bool, bool, void const*) () from /home/<user>/llama.cpp/build-rocm/bin/libggml-hip.so.0
+#7  0x000071c0d787a3a6 in ggml_backend_cuda_graph_compute(ggml_backend*, ggml_cgraph*) () from /home/<user>/llama.cpp/build-rocm/bin/libggml-hip.so.0
+#8  0x000071c0da20bf57 in ggml_backend_sched_graph_compute_async () from /home/<user>/llama.cpp/build-rocm/bin/libggml-base.so.0
+#9  0x000071c0d8ae1e91 in llama_context::graph_compute(ggml_cgraph*, bool) () from /home/<user>/llama.cpp/build-rocm/bin/libllama.so.0
+#10 0x000071c0d8ae5fba in llama_context::process_ubatch(llama_ubatch const&, llm_graph_type, llama_memory_context_i*, ggml_status&) () from /home/<user>/llama.cpp/build-rocm/bin/libllama.so.0
+#11 0x000071c0d8aeca60 in llama_context::decode(llama_batch const&) () from /home/<user>/llama.cpp/build-rocm/bin/libllama.so.0
+#12 0x000071c0d8aee6ef in llama_decode () from /home/<user>/llama.cpp/build-rocm/bin/libllama.so.0
+#13 0x000071c0d9d7b13d in server_context_impl::update_slots() () from /home/<user>/llama.cpp/build-rocm/bin/libllama-server-impl.so
+#14 0x000071c0d9e0f401 in server_queue::start_loop(long) () from /home/<user>/llama.cpp/build-rocm/bin/libllama-server-impl.so
+#15 0x000071c0d9cd746b in llama_server(int, char**) () from /home/<user>/llama.cpp/build-rocm/bin/libllama-server-impl.so
+#16 0x000071c0d942a1ca in __libc_start_call_main (main=main@entry=0x55854bb28270 <main>, argc=argc@entry=26, argv=argv@entry=0x7ffe00c8c038) at ../sysdeps/nptl/libc_start_call_main.h:58
+warning: 58	../sysdeps/nptl/libc_start_call_main.h: No such file or directory
+#17 0x000071c0d942a28b in __libc_start_main_impl (main=0x55854bb28270 <main>, argc=26, argv=0x7ffe00c8c038, init=<optimized out>, fini=<optimized out>, rtld_fini=<optimized out>, stack_end=0x7ffe00c8c028) at ../csu/libc-start.c:360
+warning: 360	../csu/libc-start.c: No such file or directory
+#18 0x000055854bb282a5 in _start ()
+[Inferior 1 (process 1607832) detached]

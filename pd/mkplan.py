@@ -51,6 +51,13 @@ elif mode == "grid":
     for rep in range(1, reps + 1):
         for r in rates:
             print(line(f"grid_{wk}_{arm}_r{r}_rep{rep}", arm, f"--wl {WL[wk]} --mode open --rate {r} --n {n} --seed 1"))
+elif mode == "ref":
+    # upper references on one arm: decode-alone bursts (C requests at t=0) and prefill-alone (n_predict=1)
+    arm, L, lo_burst, Cs, prefill_conc = sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), [int(x) for x in sys.argv[5].split(",")], [int(x) for x in sys.argv[6].split(",")]
+    for C in Cs:
+        print(line(f"refD_{arm}_L{L}_C{C}_rep1", arm, f"--wl fixed:{L}:{lo_burst} --mode burst --conc {C} --n {C} --seed 4"))
+    for c in prefill_conc:
+        print(line(f"refP_{arm}_L{L}_c{c}_rep1", arm, f"--wl fixed:{L}:1 --mode closed --conc {c} --n {8 * c} --seed 5"))
 elif mode == "solo":
     arm, Ls, lo, n = sys.argv[2], [int(x) for x in sys.argv[3].split(",")], int(sys.argv[4]), int(sys.argv[5])
     for L in Ls:

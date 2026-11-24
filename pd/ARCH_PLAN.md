@@ -94,3 +94,10 @@ PD 分離的初衷是兩個 phase 特性不同、要分開調。既有同卡 PD 
 3. 在 0.5.19 上組 S0，逐項加，每加一項都對 mixed-chunk 與「既有最快」同 job 同節點比。
 
 **和解耦原則的關係。** colocate 模式會把兩個 phase 綁回去。但「需要時才解耦」本身就是時間上更細的粒度，所以列為使用者指定的起點，不違背。
+
+## 2026-11-24：decode 目標＝40 SM 吃到每 SM 上限（使用者定）
+
+- X3 已證：每 SM 讀入上限約 158 GB/s，無法用 L2 prefetch、copy engine 或 smem 繞過。所以 decode 的下限是 24 SM（80% 峰值）／40 SM（90%）。
+- 使用者：先把 kernel 做到上限；40 SM、90% 可以接受。
+- 順序：fused_moe decode GEMM → FA3 decode，目標都是 40 SM 時 DRAM ≥85%，數值一致。之後才處理 HBM 干擾。
+- **不做 decode 專用量化**。理由：baseline 也能一起量化，凸顯不出我們的收益。

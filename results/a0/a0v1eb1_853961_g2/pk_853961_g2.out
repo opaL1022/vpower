@@ -1,0 +1,83 @@
+==== jsrvm: wl a rates 8 12 16 20 24 06:42:24
+== node 25a-hgpn017 2026-11-25T06:42:24+08:00 port 32699 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=a in=2048 out=256 arms=pdpriogo_p256_v3_kE_kN8 rates=8 12 16 20 24 nreq=300 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 40, 127.64 W, 1980 MHz, 0x0000000000000000
+== health2: 0,0x0000000000000001,35,78.90,1.414,1440,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+   60 s load clock 1440 MHz (record only)
+== decode-attention gate 06:43:30
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0005530973430722952, "max_rel_graph": 0.0005530973430722952, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0006157635361887515, "max_rel_graph": 0.0006157635361887515, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0006720430101267993, "max_rel_graph": 0.0006720430101267993, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 56,57,58,59,67,68,69,70 | client 71,72 ; triton 3.7.1
+== arm pdpriogo_p256_v3_kE_kN8 06:43:37 37, 0x0000000000000000
+   env: PYTHONPATH=/work/<user>/vp/pyhook26 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=/work/<user>/vp/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_PGRAPH=1 VP_PDMUX_OVERLAP=1 VP_PDMUX_LOG=/work/<user>/vp/a0v1ea1_853961_g2/pdpriogo_p256_v3_kE_kN8.ctl.csv VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 32699 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size -1 --enable-pdmux --pdmux-config-path /work/<user>/vp/a0v1ea1_853961_g2/pdmux.yaml --cuda-graph-bs-prefill 128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3328 3584 3840 4096 4608 5120 5632 6144 6656 7168 7680 8192 8704 9216 9728 10240 10752 11264 11776 12288 12800 13312 13824 14336 14848 15360 15872 16384  --page-size 256  --speculative-algorithm NGRAM --speculative-num-draft-tokens 8 --speculative-ngram-max-bfs-breadth 1  (taskset -c 56,57,58,59,67,68,69,70)
+   healthy=1 after ~213 s
+   pdpriogo_p256_v3_kE_kN8.warm rc=0 06:47:32 Output token throughput (tok/s)=3305.48 Median TTFT (ms)=1520.92 Median TPOT (ms)=8.50 P99 ITL (ms)=35.40 
+   kernel:       1 [vp_dec_attn] installed mode v3
+   pdpriogo_p256_v3_kE_kN8.solo rc=0 06:48:29 Output token throughput (tok/s)=439.80 Median TTFT (ms)=37.48 Median TPOT (ms)=2.02 P99 ITL (ms)=6.47 
+   pdpriogo_p256_v3_kE_kN8.r8 rc=0 06:49:28 Output token throughput (tok/s)=1979.97 Median TTFT (ms)=92.73 Median TPOT (ms)=4.37 P99 ITL (ms)=20.00 
+   pdpriogo_p256_v3_kE_kN8.r12 rc=0 06:50:14 Output token throughput (tok/s)=2937.44 Median TTFT (ms)=129.85 Median TPOT (ms)=5.41 P99 ITL (ms)=25.30 
+   pdpriogo_p256_v3_kE_kN8.r16 rc=0 06:50:55 Output token throughput (tok/s)=3807.84 Median TTFT (ms)=216.38 Median TPOT (ms)=6.76 P99 ITL (ms)=29.17 
+   pdpriogo_p256_v3_kE_kN8.r20 rc=0 06:51:32 Output token throughput (tok/s)=4634.03 Median TTFT (ms)=443.64 Median TPOT (ms)=8.22 P99 ITL (ms)=35.97 
+   pdpriogo_p256_v3_kE_kN8.r24 rc=0 06:52:08 Output token throughput (tok/s)=4801.07 Median TTFT (ms)=1529.22 Median TPOT (ms)=8.00 P99 ITL (ms)=36.39 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"6875dc0a0c1b4723
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   log: [vp_pdmux] pdmux 'not compatible with overlap schedule' assertion removed
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled loop WITH decode-side overlap
+   log: [vp_pdmux] Scheduler.enable_overlap is thread-aware (prefill worker threads see False)
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled loop WITH decode-side overlap
+== compare 06:52:17
+   r12   pdpriogo_p256_v3_kE_kN8  done=300 tpot_p50=5.41ms ttft_p50=129.8ms out_tok/s=2937
+   r16   pdpriogo_p256_v3_kE_kN8  done=300 tpot_p50=6.76ms ttft_p50=216.4ms out_tok/s=3808
+   r20   pdpriogo_p256_v3_kE_kN8  done=300 tpot_p50=8.22ms ttft_p50=443.6ms out_tok/s=4634
+   r24   pdpriogo_p256_v3_kE_kN8  done=300 tpot_p50=8.00ms ttft_p50=1529.2ms out_tok/s=4801
+   r8    pdpriogo_p256_v3_kE_kN8  done=300 tpot_p50=4.37ms ttft_p50=92.7ms out_tok/s=1980
+   solo  pdpriogo_p256_v3_kE_kN8  done=64 tpot_p50=2.02ms ttft_p50=37.5ms out_tok/s=440
+   warm  pdpriogo_p256_v3_kE_kN8  done=64 tpot_p50=8.50ms ttft_p50=1520.9ms out_tok/s=3305
+11M	/work/<user>/vp/a0v1ea1_853961_g2
+== done 2026-11-25T06:52:17+08:00
+==== jsrvm: wl b rates 12 18 24 30 36 06:52:17
+== node 25a-hgpn017 2026-11-25T06:52:17+08:00 port 32324 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=b in=512 out=512 arms=pdpriogo_p256_v3_kE_kN8 rates=12 18 24 30 36 nreq=300 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 35, 77.74 W, 345 MHz, 0x0000000000000001
+== health2: 0,0x0000000000000001,32,78.11,1.411,345,0x0000000000000001  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+   60 s load clock 345 MHz (record only)
+== decode-attention gate 06:53:21
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0006281406967900693, "max_rel_graph": 0.0006281406967900693, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0005952381179668009, "max_rel_graph": 0.0005952381179668009, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0011415524641051888, "max_rel_graph": 0.0005707762320525944, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 56,57,58,59,67,68,69,70 | client 71,72 ; triton 3.7.1
+== arm pdpriogo_p256_v3_kE_kN8 06:53:27 37, 0x0000000000000000
+   env: PYTHONPATH=/work/<user>/vp/pyhook26 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=/work/<user>/vp/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_PGRAPH=1 VP_PDMUX_OVERLAP=1 VP_PDMUX_LOG=/work/<user>/vp/a0v1eb1_853961_g2/pdpriogo_p256_v3_kE_kN8.ctl.csv VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 32324 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size -1 --enable-pdmux --pdmux-config-path /work/<user>/vp/a0v1eb1_853961_g2/pdmux.yaml --cuda-graph-bs-prefill 128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3328 3584 3840 4096 4608 5120 5632 6144 6656 7168 7680 8192 8704 9216 9728 10240 10752 11264 11776 12288 12800 13312 13824 14336 14848 15360 15872 16384  --page-size 256  --speculative-algorithm NGRAM --speculative-num-draft-tokens 8 --speculative-ngram-max-bfs-breadth 1  (taskset -c 56,57,58,59,67,68,69,70)
+   healthy=1 after ~168 s
+   pdpriogo_p256_v3_kE_kN8.warm rc=0 06:56:39 Output token throughput (tok/s)=5201.32 Median TTFT (ms)=326.75 Median TPOT (ms)=5.97 P99 ITL (ms)=24.83 
+   kernel:       1 [vp_dec_attn] installed mode v3
+   pdpriogo_p256_v3_kE_kN8.solo rc=0 06:58:02 Output token throughput (tok/s)=511.23 Median TTFT (ms)=20.32 Median TPOT (ms)=1.77 P99 ITL (ms)=6.34 
+   pdpriogo_p256_v3_kE_kN8.r12 rc=0 06:58:50 Output token throughput (tok/s)=5426.50 Median TTFT (ms)=61.11 Median TPOT (ms)=5.11 P99 ITL (ms)=21.45 
+   pdpriogo_p256_v3_kE_kN8.r18 rc=0 06:59:31 Output token throughput (tok/s)=7428.24 Median TTFT (ms)=78.78 Median TPOT (ms)=5.70 P99 ITL (ms)=28.61 
+   pdpriogo_p256_v3_kE_kN8.r24 rc=0 07:00:07 Output token throughput (tok/s)=9373.67 Median TTFT (ms)=92.10 Median TPOT (ms)=5.61 P99 ITL (ms)=30.80 
+   pdpriogo_p256_v3_kE_kN8.r30 rc=0 07:00:42 Output token throughput (tok/s)=10275.93 Median TTFT (ms)=112.09 Median TPOT (ms)=6.67 P99 ITL (ms)=41.06 
+   pdpriogo_p256_v3_kE_kN8.r36 rc=0 07:01:14 Output token throughput (tok/s)=12345.49 Median TTFT (ms)=139.89 Median TPOT (ms)=7.08 P99 ITL (ms)=45.78 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"12ab4970739943fc
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   log: [vp_pdmux] pdmux 'not compatible with overlap schedule' assertion removed
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled loop WITH decode-side overlap
+   log: [vp_pdmux] Scheduler.enable_overlap is thread-aware (prefill worker threads see False)
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled loop WITH decode-side overlap
+== compare 07:01:23
+   r12   pdpriogo_p256_v3_kE_kN8  done=300 tpot_p50=5.11ms ttft_p50=61.1ms out_tok/s=5426
+   r18   pdpriogo_p256_v3_kE_kN8  done=300 tpot_p50=5.70ms ttft_p50=78.8ms out_tok/s=7428
+   r24   pdpriogo_p256_v3_kE_kN8  done=300 tpot_p50=5.61ms ttft_p50=92.1ms out_tok/s=9374
+   r30   pdpriogo_p256_v3_kE_kN8  done=300 tpot_p50=6.67ms ttft_p50=112.1ms out_tok/s=10276
+   r36   pdpriogo_p256_v3_kE_kN8  done=300 tpot_p50=7.08ms ttft_p50=139.9ms out_tok/s=12345
+   solo  pdpriogo_p256_v3_kE_kN8  done=64 tpot_p50=1.77ms ttft_p50=20.3ms out_tok/s=511
+   warm  pdpriogo_p256_v3_kE_kN8  done=64 tpot_p50=5.97ms ttft_p50=326.8ms out_tok/s=5201
+19M	/work/<user>/vp/a0v1eb1_853961_g2
+== done 2026-11-25T07:01:24+08:00
+==== jsrvm done 07:01:24

@@ -118,3 +118,11 @@ queue empty 02:02:48
 01:01:38 853058 pack=pack_xub.lst gpus=1 :: pd_dyn upper bound (graph harness): exclusive 24/108 and 40/92 vs pd_prio-style whole-GPU sharing vs alone, decode bs 32/48/64 ctx 2176, prefill 2048
 05:34:37 853742 pack=pack_sp.lst gpus=2 :: spec feasibility smoke on real text (a): ngram (8 draft tokens, bfs breadth 1 for page 256) on mixed4096 (mixed chunk is force-disabled by ngram) and on pd_prio_go_v3 (dense buckets); acceptance, solo TPOT, greedy output identity vs no-spec
 06:08:15 853910 pack=pack_s2.lst gpus=3 :: spec phase 2 step 1-2: pd_prio_go+ngram with the split-prefill draft-input fix (pyhook25) vs no-spec; ngram acceptance on disjoint vs reused-passage prompts (mixed4096+ngram, solo + 8 req/s x200)
+06:25:18 853946 pack=pack_v1ab.lst gpus=4 :: spec 4-arm comparison stage 1 (coarse, 300 req, real text) part ab: mixed4096 / chunk4096+ngram8 / pd_prio_go (dense buckets) / mixed4096+EAGLE3 (3 steps)
+06:25:18 853947 pack=pack_v1c.lst gpus=4 :: spec 4-arm comparison stage 1 (coarse, 300 req, real text) part c: mixed4096 / chunk4096+ngram8 / pd_prio_go (dense buckets) / mixed4096+EAGLE3 (3 steps)
+06:26:09 853948 pack=pack_s3.lst gpus=1 :: PD+ngram fix 2 (pyhook26: PD prefill writes future_map.new_seq_lens_buf for spec v2) smoke on real text (a)
+06:41:17 853961 pack=pack_v1e.lst gpus=4 :: spec stage 1 for the two arms missing: mixed4096+EAGLE3 (context-length override; drafter trained to 2048) and pd_prio_go+ngram (pyhook26 fix passed smoke), real text, coarse 300 req
+07:03:28 853996 pack=pack_eg.lst gpus=1 :: EAGLE3 smoke on mixed4096 with --attention-backend fa3 (853961 picked flashinfer and overflowed its workspace in graph capture)
+07:04:00 853997 pack=pack_v2ab.lst gpus=4 :: spec comparison stage 2 (a)(b), 1000 req near each crossing: mixed4096 / chunk4096+ngram / pd_prio_go / pd_prio_go+ngram, real text
+07:04:21 853998 pack=pack_v2c.lst gpus=4 node=25a-hgpn008 :: spec comparison stage 2 (c), same node
+07:10:45 854010 pack=pack_v2e.lst gpus=2 node=hgpn008 :: spec comparison stage 2, mixed4096+EAGLE3 (3 steps, fa3, mixed-chunk on) (a)(b) and (c), same node

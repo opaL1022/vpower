@@ -3471,3 +3471,49 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 - config：hidden 2048、1 層、draft vocab 32000，對應 Qwen3-30B-A3B。
   - 但 `max_position_embeddings`＝2048，(c) 的 8192 token context 可能超出它訓練過的長度。
 - 還沒跑。
+
+### PD＋ngram 修補第二版（`src/pyhook26`，job 853948 hgpn008，單卡；真實文本 (a)）
+
+- **根因【已證】**：SGLang 的 `FutureMap` 本來就以 req_pool_idx 為索引（`managers/overlap_utils.py:250-260`），所以第一版用 `req_pool_indices` 當 future index 是對的。
+  - 真正漏掉的是 seq_lens：spec v2 的 decode 在第一步用 `resolve_seq_lens_cpu` 從 `future_map.new_seq_lens_buf[future_indices]` 讀 seq_lens（`overlap_utils.py:515-560`）。
+  - 這一列平常由 spec worker 的 `on_publish` 寫入，但 PD 的 split prefill 繞過了它，所以第一個 decode 步讀到舊值，位置與 attention 長度錯誤，第一個 token 就錯。
+- **修法**：PD prefill 跑完後，在 prefill stream 上直接寫 `new_seq_lens_buf[req_pool_indices] = seq_lens`。
+  - 不呼叫 `publish()`，因為它會重新 record decode stream 在等的共用 `publish_ready` event。
+  - 合併只發生在 prefill stream 的 event 完成之後，所以 decode stream 一定看得到這次寫入。
+
+| 臂 | solo TPOT | 8 req/s TPOT | 8 req/s TTFT p50 | 8 req/s P99 TBT | 接受長度 bs 1／bs 4～40 | 與不開 spec 的分岔點 p50 |
+|--|--:|--:|--:|--:|--|--|
+| pd_prio_go_v3（bucket 加密） | 3.61 | 10.39 | 83 | 17.9 | — | — |
+| pd_prio_go_v3＋ngram（第二版） | **1.97** | **4.38** | 90 | **19.3** | 2.95／2.85 | solo 第 138 個字元、8 req/s 第 44 個字元 |
+| 參照：mixed4096＋ngram（853910） | 1.95 | 4.72～5.10 | 54 | 42～43 | 2.93～3.00／2.84～3.02 | 54/64 相同；8 req/s 第 44 個字元 |
+
+- **判定通過【已證】**：
+  - 分岔點不在前幾個 token，和 colocate＋ngram 對 colocate 的分岔位置相同。
+  - 接受長度和 colocate 相同。
+  - PD＋ngram 的 TPOT 比 colocate＋ngram 略好；P99 TBT 是 19 ms 對 42 ms（chunk 不再混進 decode 步）；TTFT 較高（90 對 54 ms）。
+- 已補進四臂比較（第一段 853961）。
+
+### EAGLE3 在 PD 上的修補工作量評估（只評估，沒做）
+
+需要的改動：
+1. **prefill 要產生 drafter 需要的 hidden state**：EAGLE3 要目標模型第 [1, 23, 44] 之類 aux 層的 hidden state（`model_runner_components/spec_aux_hidden_state.py`）。
+   - PD 的 prefill 走我們錄的 prefill graph，capture 時要開 aux hidden 輸出（`capture_hidden_mode`），而且每個 bucket 都要重錄。
+2. **prefill 後要跑 drafter 的 draft-extend**：一般路徑由 EAGLE worker 在 extend 後呼叫，PD 的 split prefill 沒有這一步。
+   - 要在 worker thread 的 prefill stream 上補呼叫，並處理 draft 模型自己的 KV 配置。
+3. **relay**：EAGLE 的 next_draft_input 帶 `topk_p`、`topk_index`、`hidden_states`、`bonus_tokens`，要照 ngram 的方式填進 `future_map`（`stash` 和 `new_seq_lens_buf`）。欄位比 ngram 多。
+4. **draft decode graph**：`eagle_draft_cuda_graph_runner.py:141` 把 `enable_pdmux` 寫死 False，draft graph 只錄在預設 attention backend 上。
+   - PRIO（整卡、共用 stream）時這可能不影響；分區版（spread／dyn）就必須為每組重錄。
+5. **風險**：EAGLE3 的 draft 與 verify 和 prefill 在同一個 process 的兩條 thread 上，都要搶 GIL（見 GIL 那節）。
+
+**估計**：以 PRIO 為限，第 1～3 項約 1～2 天（含 debug 與正確性驗證），第 4 項另計。建議先看 colocate＋EAGLE3 對 ngram 的差距，再決定要不要做。
+
+### EAGLE3 smoke（colocate，job 853996 hgpn008，單卡；真實文本 (a)）
+- 第一次（853961）server 起不來，有兩個原因：
+  - drafter 的 `max_position_embeddings`＝2048 小於 context 4096，SGLang 拒絕啟動。改設 `SGLANG_ALLOW_OVERWRITE_LONGER_CONTEXT_LEN=1`。
+  - 開 EAGLE3 時 SGLang 自動把 attention backend 換成 flashinfer，錄 graph 時 workspace 溢出（668 MB > 402 MB）。改明確指定 `--attention-backend fa3`，和其他臂一致，v3 decode attention 也照常生效。
+- 結果（mixed4096＋EAGLE3，3 步、topk 1、draft 4 token；mixed-chunk 確認仍開著）：
+  - solo TPOT 1.94 ms（不開 spec 是 3.62）。
+  - 8 req/s：TPOT 4.78 ms、TTFT p50 56 ms、P99 TBT 32.0 ms。
+  - 接受長度：bs 1 是 2.54、bs 4～40 是 2.57（上限 4）。
+  - 輸出：solo 與不開 spec 的 PD 64/64 相同；8 req/s 57/300 相同，分岔點中位數第 45 個字元。
+- 已加進第二段（854010，同台 hgpn008）。(c) 的 8192 token context 超出 drafter 訓練長度，接受長度會另外報。

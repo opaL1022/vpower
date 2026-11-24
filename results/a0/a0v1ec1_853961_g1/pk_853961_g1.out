@@ -1,0 +1,25 @@
+==== jsrvm: wl c rates 2 3 4 5 6 06:42:24
+== node 25a-hgpn017 2026-11-25T06:42:24+08:00 port 32303 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=c in=8192 out=256 arms=mixed4096_p256_v3_kQ3 rates=2 3 4 5 6 nreq=300 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 41, 137.68 W, 1980 MHz, 0x0000000000000000
+== health2: 0,0x0000000000000001,35,78.90,1.398,1440,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+   60 s load clock 1440 MHz (record only)
+== decode-attention gate 06:43:30
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0003324467979837209, "max_rel_graph": 0.0006648935959674418, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0011520737316459417, "max_rel_graph": 0.0005760368658229709, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0013020833721384406, "max_rel_graph": 0.0005341880605556071, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 18,19,20,21,28,29,30,31 | client 32,33 ; triton 3.7.1
+== arm mixed4096_p256_v3_kQ3 06:43:37 37, 0x0000000000000000
+   env: X=1 PYTHONPATH=/work/<user>/vp/pyhook26 VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 SGLANG_ALLOW_OVERWRITE_LONGER_CONTEXT_LEN=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 32303 --mem-fraction-static 0.80 --context-length 9216 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size 4096 --enable-mixed-chunk  --page-size 256  --speculative-algorithm EAGLE3 --speculative-draft-model-path /work/<user>/models/eagle3-qwen3-30b-a3b-2507-specforge-nex --speculative-num-steps 3 --speculative-eagle-topk 1 --speculative-num-draft-tokens 4  (taskset -c 18,19,20,21,28,29,30,31)
+/work/<user>/vp/jsrv22.job.sh: line 174: 1221996 Killed                  env $envp timeout ${SRV_TO:-1700} taskset -c $SRV $NSL $PY -m sglang.launch_server $BASE $extra > $OUT/$arm.server.log 2>&1
+   healthy=0 after ~189 s
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   log: [2026-11-25 06:46:42] Scheduler hit an exception: Traceback (most recent call last):
+   log: RuntimeError: Error in function 'aligned_alloc' at /home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/flashinfer/data/include/flashinfer/allocator.h:71: Buffer overflow when allocating memory for batch_prefill_tmp_v with size 668991488
+   log: Traceback (most recent call last):
+   log: Exception: Capture cuda graph failed: Error in function 'aligned_alloc' at /home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/flashinfer/data/include/flashinfer/allocator.h:71: Buffer overflow when allocating memory for batch_prefill_t
+== compare 06:46:51
+80K	/work/<user>/vp/a0v1ec1_853961_g1
+== done 2026-11-25T06:46:51+08:00
+==== jsrvm done 06:46:51

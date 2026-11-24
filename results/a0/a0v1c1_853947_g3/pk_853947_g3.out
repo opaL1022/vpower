@@ -1,0 +1,23 @@
+==== jsrvm: wl c rates 2 3 4 5 6 06:26:25
+== node 25a-hgpn011 2026-11-25T06:26:25+08:00 port 31170 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=c in=8192 out=256 arms=mixed4096_p256_v3_kQ3 rates=2 3 4 5 6 nreq=300 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 43, 141.57 W, 1980 MHz, 0x0000000000000000
+== health2: 0,0x0000000000000001,36,78.94,1.405,1470,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+   60 s load clock 1470 MHz (record only)
+== decode-attention gate 06:27:31
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0007621950935572386, "max_rel_graph": 0.0007621950935572386, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0007102272938936949, "max_rel_graph": 0.0007102272938936949, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0006249999860301614, "max_rel_graph": 0.0012499999720603228, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 66,67,68,69,70,71,72,85 | client 86,87 ; triton 3.7.1
+== arm mixed4096_p256_v3_kQ3 06:27:37 39, 0x0000000000000000
+   env: X=1 PYTHONPATH=/work/<user>/vp/pyhook25 VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 31170 --mem-fraction-static 0.80 --context-length 9216 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size 4096 --enable-mixed-chunk  --page-size 256  --speculative-algorithm EAGLE3 --speculative-draft-model-path /work/<user>/models/eagle3-qwen3-30b-a3b-2507-specforge-nex --speculative-num-steps 3 --speculative-eagle-topk 1 --speculative-num-draft-tokens 4  (taskset -c 66,67,68,69,70,71,72,85)
+/work/<user>/vp/jsrv21.job.sh: line 174: 3279879 Killed                  env $envp timeout ${SRV_TO:-1700} taskset -c $SRV $NSL $PY -m sglang.launch_server $BASE $extra > $OUT/$arm.server.log 2>&1
+   healthy=0 after ~39 s
+   log: [2026-11-25 06:28:13] Scheduler hit an exception: Traceback (most recent call last):
+   log:     raise ValueError(
+   log: ValueError: Warning: Target model's context_length (9216) is greater than the derived context_length (2048). This may lead to incorrect model outputs or CUDA errors. Note that the derived context_length may differ from max_position_embeddings in the 
+== compare 06:28:21
+48K	/work/<user>/vp/a0v1c1_853947_g3
+== done 2026-11-25T06:28:21+08:00
+==== jsrvm done 06:28:21

@@ -1,0 +1,104 @@
+== node 25a-hgpn005 2026-11-24T12:44:27+08:00 port 32486 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=a in=2048 out=256 arms=mixed4096_p256 mixed4096_p256_r2 mixed4096_p256_v3 mixed4096_p256_fi rates=13 nreq=300 moecfg=default
+NVIDIA H200, 38, 79.25 W, 345 MHz, 0x0000000000000001
+== health2: 0,0x0000000000000001,38,79.18,1.416,1462,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.389
+   60 s load clock 1462 MHz (record only)
+== decode-attention gate 12:45:31
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.000654450268484652, "max_rel_graph": 0.000654450268484652, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0005230125389061868, "max_rel_graph": 0.0005230125389061868, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.000584112131036818, "max_rel_graph": 0.000584112131036818, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 6,7 | client 64,65 ; triton 3.7.1
+== arm mixed4096_p256 12:45:38 42, 0x0000000000000000
+   env: X=1 PYTHONPATH=/work/<user>/vp/pyhook10   args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 32486 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 128 --disable-radix-cache --chunked-prefill-size 4096 --enable-mixed-chunk  --page-size 256   (taskset -c 6,7)
+   healthy=1 after ~96 s
+   mixed4096_p256.warm rc=0 12:47:39 Output token throughput (tok/s)=3403.87 Median TTFT (ms)=1136.36 Median TPOT (ms)=13.85 P99 ITL (ms)=60.81 
+   mixed4096_p256.solo rc=0 12:49:03 Output token throughput (tok/s)=254.60 Median TTFT (ms)=46.65 Median TPOT (ms)=3.76 P99 ITL (ms)=3.87 
+   mixed4096_p256.r13 rc=0 12:49:49 Output token throughput (tok/s)=3060.24 Median TTFT (ms)=78.62 Median TPOT (ms)=15.22 P99 ITL (ms)=57.86 
+   mixed4096_p256.t13 rc=0 12:50:38 Output token throughput (tok/s)=2718.58 Median TTFT (ms)=36.75 Median TPOT (ms)=9.54 P99 ITL (ms)=18.36 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"7aaa354f25284b4a
+   moecfg: Config file not found at ~/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_7_1/E=128
+   moecfg: Down MoE config file not found at ~/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_7_1/E=128
+   moecfg: Fallback to triton version 3.2.0 and use MoE kernel config from ~/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_2_0/E=128
+== arm mixed4096_p256_r2 12:50:46 39, 0x0000000000000001
+   env: X=1 PYTHONPATH=/work/<user>/vp/pyhook10   args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 32486 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 128 --disable-radix-cache --chunked-prefill-size 4096 --enable-mixed-chunk  --page-size 256   (taskset -c 6,7)
+   healthy=1 after ~81 s
+   mixed4096_p256_r2.warm rc=0 12:52:30 Output token throughput (tok/s)=3414.44 Median TTFT (ms)=1120.52 Median TPOT (ms)=13.86 P99 ITL (ms)=61.82 
+   mixed4096_p256_r2.solo rc=0 12:53:55 Output token throughput (tok/s)=254.80 Median TTFT (ms)=46.04 Median TPOT (ms)=3.76 P99 ITL (ms)=3.86 
+   mixed4096_p256_r2.r13 rc=0 12:54:41 Output token throughput (tok/s)=3058.71 Median TTFT (ms)=80.43 Median TPOT (ms)=15.21 P99 ITL (ms)=57.75 
+   mixed4096_p256_r2.t13 rc=0 12:55:30 Output token throughput (tok/s)=2718.44 Median TTFT (ms)=37.63 Median TPOT (ms)=9.54 P99 ITL (ms)=18.57 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"8859d74e0bbc4578
+   moecfg: Config file not found at ~/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_7_1/E=128
+   moecfg: Down MoE config file not found at ~/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_7_1/E=128
+   moecfg: Fallback to triton version 3.2.0 and use MoE kernel config from ~/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_2_0/E=128
+== arm mixed4096_p256_v3 12:55:38 39, 0x0000000000000001
+   env: X=1 PYTHONPATH=/work/<user>/vp/pyhook10 VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 32486 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 128 --disable-radix-cache --chunked-prefill-size 4096 --enable-mixed-chunk  --page-size 256   (taskset -c 6,7)
+   healthy=1 after ~81 s
+   mixed4096_p256_v3.warm rc=0 12:57:23 Output token throughput (tok/s)=3431.49 Median TTFT (ms)=1122.21 Median TPOT (ms)=13.75 P99 ITL (ms)=61.04 
+   mixed4096_p256_v3.solo rc=0 12:58:48 Output token throughput (tok/s)=254.69 Median TTFT (ms)=46.11 Median TPOT (ms)=3.76 P99 ITL (ms)=3.86 
+   mixed4096_p256_v3.r13 rc=0 12:59:33 Output token throughput (tok/s)=3064.80 Median TTFT (ms)=81.09 Median TPOT (ms)=15.11 P99 ITL (ms)=57.62 
+   mixed4096_p256_v3.t13 rc=0 13:00:22 Output token throughput (tok/s)=2720.28 Median TTFT (ms)=37.15 Median TPOT (ms)=9.48 P99 ITL (ms)=18.32 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"1d8ef2345ccd4817
+   moecfg: Config file not found at ~/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_7_1/E=128
+   moecfg: Down MoE config file not found at ~/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_7_1/E=128
+   moecfg: Fallback to triton version 3.2.0 and use MoE kernel config from ~/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_2_0/E=128
+   log: [vp_dec_attn] installed (BLOCK_N 128, warps 4, stages 2, min bs 32)
+   log:   0%|          | 0/20 [00:00<?, ?it/s]Capturing batches (bs=128 avail_mem=26.54 GB):   0%|          | 0/20 [00:00<?, ?it/s][vp_dec_attn] v3 calls 1 fa3 fallbacks 0
+   log: Capturing batches (bs=128 avail_mem=26.54 GB):   5%|▌         | 1/20 [00:00<00:04,  4.10it/s]Capturing batches (bs=120 avail_mem=26.54 GB):   5%|▌         | 1/20 [00:00<00:04,  4.10it/s]Capturing batches (bs=120 avail_mem=26.54 GB):  10%|█        
+   log: Capturing batches (bs=80 avail_mem=26.53 GB):  35%|███▌      | 7/20 [00:01<00:02,  4.43it/s]Capturing batches (bs=72 avail_mem=26.53 GB):  35%|███▌      | 7/20 [00:01<00:02,  4.43it/s]Capturing batches (bs=72 avail_mem=26.53 GB):  40%|████      | 
+   log: [vp_dec_attn] fallback to FA3: bs<32
+   log: [vp_dec_attn] fallback to FA3: bs<32
+== arm mixed4096_p256_fi 13:00:31 40, 0x0000000000000001
+   env: X=1 PYTHONPATH=/work/<user>/vp/pyhook10   args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 32486 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 128 --disable-radix-cache --chunked-prefill-size 4096 --enable-mixed-chunk  --page-size 256 --decode-attention-backend flashinfer  (taskset -c 6,7)
+   healthy=1 after ~78 s
+   mixed4096_p256_fi.warm rc=0 13:02:11 Output token throughput (tok/s)=3353.07 Median TTFT (ms)=1125.70 Median TPOT (ms)=14.16 P99 ITL (ms)=61.16 
+   mixed4096_p256_fi.solo rc=0 13:03:37 Output token throughput (tok/s)=249.01 Median TTFT (ms)=46.81 Median TPOT (ms)=3.85 P99 ITL (ms)=3.96 
+   mixed4096_p256_fi.r13 rc=0 13:04:24 Output token throughput (tok/s)=3050.84 Median TTFT (ms)=80.67 Median TPOT (ms)=15.90 P99 ITL (ms)=57.57 
+   mixed4096_p256_fi.t13 rc=0 13:05:13 Output token throughput (tok/s)=2714.67 Median TTFT (ms)=38.37 Median TPOT (ms)=9.77 P99 ITL (ms)=18.60 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"007709a83e5a451d
+   moecfg: Config file not found at ~/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_7_1/E=128
+   moecfg: Down MoE config file not found at ~/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_7_1/E=128
+   moecfg: Fallback to triton version 3.2.0 and use MoE kernel config from ~/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_2_0/E=128
+== compare 13:05:21
+   r13   mixed4096_p256           done=300 tpot_p50=15.22ms ttft_p50=78.6ms out_tok/s=3060
+   r13   mixed4096_p256_r2        done=300 tpot_p50=15.21ms ttft_p50=80.4ms out_tok/s=3059
+   r13   mixed4096_p256_v3        done=300 tpot_p50=15.11ms ttft_p50=81.1ms out_tok/s=3065
+   r13   mixed4096_p256_fi        done=300 tpot_p50=15.90ms ttft_p50=80.7ms out_tok/s=3051
+   r13   identical mixed4096_p256 vs mixed4096_p256_r2: 299/300
+   r13   identical mixed4096_p256 vs mixed4096_p256_v3: 266/300
+   r13   identical mixed4096_p256 vs mixed4096_p256_fi: 259/300
+   r13   identical mixed4096_p256_r2 vs mixed4096_p256_v3: 266/300
+   r13   identical mixed4096_p256_r2 vs mixed4096_p256_fi: 259/300
+   r13   identical mixed4096_p256_v3 vs mixed4096_p256_fi: 254/300
+   solo  mixed4096_p256           done=64 tpot_p50=3.76ms ttft_p50=46.7ms out_tok/s=255
+   solo  mixed4096_p256_r2        done=64 tpot_p50=3.76ms ttft_p50=46.0ms out_tok/s=255
+   solo  mixed4096_p256_v3        done=64 tpot_p50=3.76ms ttft_p50=46.1ms out_tok/s=255
+   solo  mixed4096_p256_fi        done=64 tpot_p50=3.85ms ttft_p50=46.8ms out_tok/s=249
+   solo  identical mixed4096_p256 vs mixed4096_p256_r2: 64/64
+   solo  identical mixed4096_p256 vs mixed4096_p256_v3: 64/64
+   solo  identical mixed4096_p256 vs mixed4096_p256_fi: 46/64
+   solo  identical mixed4096_p256_r2 vs mixed4096_p256_v3: 64/64
+   solo  identical mixed4096_p256_r2 vs mixed4096_p256_fi: 46/64
+   solo  identical mixed4096_p256_v3 vs mixed4096_p256_fi: 46/64
+   t13   mixed4096_p256           done=300 tpot_p50=9.54ms ttft_p50=36.7ms out_tok/s=2719
+   t13   mixed4096_p256_r2        done=300 tpot_p50=9.54ms ttft_p50=37.6ms out_tok/s=2718
+   t13   mixed4096_p256_v3        done=300 tpot_p50=9.48ms ttft_p50=37.2ms out_tok/s=2720
+   t13   mixed4096_p256_fi        done=300 tpot_p50=9.77ms ttft_p50=38.4ms out_tok/s=2715
+   t13   identical mixed4096_p256 vs mixed4096_p256_r2: 213/300
+   t13   identical mixed4096_p256 vs mixed4096_p256_v3: 52/300
+   t13   identical mixed4096_p256 vs mixed4096_p256_fi: 37/300
+   t13   identical mixed4096_p256_r2 vs mixed4096_p256_v3: 51/300
+   t13   identical mixed4096_p256_r2 vs mixed4096_p256_fi: 38/300
+   t13   identical mixed4096_p256_v3 vs mixed4096_p256_fi: 46/300
+   warm  mixed4096_p256           done=64 tpot_p50=13.85ms ttft_p50=1136.4ms out_tok/s=3404
+   warm  mixed4096_p256_r2        done=64 tpot_p50=13.86ms ttft_p50=1120.5ms out_tok/s=3414
+   warm  mixed4096_p256_v3        done=64 tpot_p50=13.75ms ttft_p50=1122.2ms out_tok/s=3431
+   warm  mixed4096_p256_fi        done=64 tpot_p50=14.16ms ttft_p50=1125.7ms out_tok/s=3353
+   warm  identical mixed4096_p256 vs mixed4096_p256_r2: 64/64
+   warm  identical mixed4096_p256 vs mixed4096_p256_v3: 57/64
+   warm  identical mixed4096_p256 vs mixed4096_p256_fi: 57/64
+   warm  identical mixed4096_p256_r2 vs mixed4096_p256_v3: 57/64
+   warm  identical mixed4096_p256_r2 vs mixed4096_p256_fi: 57/64
+   warm  identical mixed4096_p256_v3 vs mixed4096_p256_fi: 57/64
+21M	/work/<user>/vp/x3srv_850200
+== done 2026-11-24T13:05:21+08:00

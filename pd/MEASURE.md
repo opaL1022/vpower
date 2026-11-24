@@ -1979,3 +1979,27 @@ bs=64 與 prefill 512 的拆帳同樣是 MoE 與 attention 各 +25%～+40%（全
 - **判定（依 coordinator 的判準）。【已證】** v3 的差和另一個正規 backend（FlashInfer）同一量級，**是平手翻轉，不是 bug，v3 可以用**。
 - 先前 smoke 的 87% greedy 一致率，是 random-ids 長輸出上的翻轉累積：只要翻一次，後面整串都不同。
 - **小 bs 處理。** hook 加了 `VP_DEC_ATTN_MIN_BS`（預設 32）：bs<32 的 decode 退回 FA3（log：`fallback to FA3: bs<32`）。
+
+### serving smoke 第二輪（job 850200 hgpn005，20.9 分；mixed4096、page 256）
+
+- **arm。** FA3（關）、FA3 重跑、v3（`VP_DEC_ATTN_MIN_BS=32`）、`--decode-attention-backend flashinfer`（prefill 仍是 FA3）。
+- **workload。**
+  - random-ids：warm 64 個、solo 64 個、r13（13 req/s、300 個）。
+  - 真實文字 t13：13 req/s、300 個，`x3_textset.json`，輸出 256。
+- **健康檢查。** GEMM +1.9%，load clock 1,462 MHz（只記錄）。
+
+| phase | TPOT p50（關／重跑／v3／FlashInfer） | 一致：關 vs 重跑 | 關 vs v3 | 關 vs FlashInfer | v3 vs FlashInfer |
+|--|--|--:|--:|--:|--:|
+| warm | 13.85／13.86／**13.75**／14.16 ms | 64/64 | 57/64 | 57/64 | 57/64 |
+| solo（bs=1，v3 退回 FA3） | 3.76／3.76／3.76／3.85 | 64/64 | **64/64** | 46/64 | 46/64 |
+| r13 random-ids | 15.22／15.21／**15.11**／15.90 | 299/300 | 266/300 | 259/300 | 254/300 |
+| t13 真實文字 | 9.54／9.54／**9.48**／9.77 | **213/300** | 52/300 | 37/300 | 46/300 |
+
+**觀察。【已證】**
+- v3 的一致率和 FlashInfer 同一量級（r13：266 vs 259；warm：同為 57），與 teacher-forced 的結論一致：差異是平手翻轉。
+- 真實文字 t13 連「關 vs 重跑」都只有 213/300。文字長度不一，mixed batch 的組成每次不同，FA3 的 extend 也不逐位元，所以這個 workload 本來就不適合看 greedy 一致率。
+- bs<32 退回 FA3 之後，solo 64/64 一致，TPOT 3.76 ms 與 FA3 相同，bs=1 變慢的問題解決了。
+- **TPOT。** v3 比 FA3 低 0.6%～0.7%（r13、t13、warm），FlashInfer 高 2.4%～4.5%。mixed4096 的 decode 只有純 decode 的步才換到 v3，所以收益小。PD 臂的 decode 全部走 forward_decode，預期收益比較大，但這次沒有量。
+- `VP_DEC_ATTN_MIN_BS` 只量了 32。16／64 沒有掃，可以在大輪裡加臂。
+- **結論。** smoke 過關，v3 可以交給大輪使用（用法見上面）。colocate 臂（mixed4096）也要加 `_v3`，見「colocate 公平性」。
+- **SU。** 850175（teacher-forced）約 5 分、850200 20.9 分，billing 4，合計約 9 SU。

@@ -35,6 +35,26 @@ nvidia-smi -i $G --query-gpu=timestamp,clocks.sm,power.draw,temperature.gpu,cloc
 SMI=$!
 export VP_GC_LIB=$VP_DIR/vp_gc.so HF_HOME="$HOME/hfh" HF_HUB_OFFLINE=1 TRITON_CACHE_DIR=$VP_DIR/triton-cache-x3
 export VP_X3_MOECFG=$VP_DIR/moetune_gc8b/M128.json VP_BURN_LIB=$VP_DIR/pd/x3_burn.so
+if [ -n "${FA3_SECTIONS_TAGS:-}" ]; then
+  for t in $FA3_SECTIONS_TAGS; do
+    L=stock; [ $t = stock ] || L=$VP_DIR/fa3vp/lib/vp_$t.so
+    timeout 300 ncu --replay-mode application --nvtx --nvtx-include "x3k/" -k regex:"device_kernel" --clock-control none \
+      --section SpeedOfLight --section ComputeWorkloadAnalysis --section WarpStateStats --section InstructionStats --section Occupancy \
+      --metrics sm__pipe_tensor_cycles_active.avg.pct_of_peak_sustained_active,sm__inst_executed_pipe_xu.avg.pct_of_peak_sustained_active,smsp__issue_active.avg.pct_of_peak_sustained_active,dram__throughput.avg.pct_of_peak_sustained_elapsed \
+      --csv --page details --log-file $OUT/ncusec_$t.csv $PY $VP_DIR/pd/x3_fa3k.py --out $OUT/ncu_run --lib $L --tag $t --ncu > $OUT/ncusec_$t.stdout 2>&1
+    echo "   fa3 sections $t rc=$?"
+  done
+fi
+if [ -n "${STALL_RUN:-}" ]; then
+  SM=smsp__average_warps_issue_stalled_long_scoreboard_per_issue_active.ratio,smsp__average_warps_issue_stalled_barrier_per_issue_active.ratio,smsp__average_warps_issue_stalled_wait_per_issue_active.ratio,smsp__average_warps_issue_stalled_math_pipe_throttle_per_issue_active.ratio,smsp__average_warps_issue_stalled_short_scoreboard_per_issue_active.ratio,smsp__average_warps_issue_stalled_lg_throttle_per_issue_active.ratio,smsp__average_warps_issue_stalled_mio_throttle_per_issue_active.ratio,smsp__average_warps_issue_stalled_membar_per_issue_active.ratio,smsp__average_warps_issue_stalled_sleeping_per_issue_active.ratio,smsp__average_warps_issue_stalled_dispatch_stall_per_issue_active.ratio,smsp__average_warps_issue_stalled_not_selected_per_issue_active.ratio,smsp__average_warps_issue_stalled_selected_per_issue_active.ratio,smsp__average_warps_issue_stalled_drain_per_issue_active.ratio,smsp__average_warps_issue_stalled_no_instruction_per_issue_active.ratio,smsp__average_warps_issue_stalled_branch_resolving_per_issue_active.ratio,smsp__average_warps_issue_stalled_imc_miss_per_issue_active.ratio,smsp__average_warps_issue_stalled_tex_throttle_per_issue_active.ratio,smsp__average_warps_issue_stalled_misc_per_issue_active.ratio,smsp__average_warps_issue_stalled_gmma_per_issue_active.ratio,smsp__average_warps_issue_stalled_math_pipe_throttle_per_issue_active.ratio,smsp__warps_active.avg.per_cycle_active,gpu__time_duration.sum,l1tex__m_xbar2l1tex_read_bytes.sum.per_second,l1tex__data_pipe_lsu_wavefronts_mem_shared.sum,l1tex__t_requests_pipe_lsu_mem_global_op_ldgsts.sum,lts__t_sector_op_read_hit_rate.pct
+  timeout 200 ncu --replay-mode application --nvtx --nvtx-include "x3k/" -k regex:"device_kernel" --clock-control none --metrics $SM --csv --page raw \
+    --log-file $OUT/stall_fa3.csv $PY $VP_DIR/pd/x3_fa3k.py --out $OUT/ncu_run --lib stock --tag stock --ncu > $OUT/stall_fa3.stdout 2>&1
+  echo "   stall fa3 rc=$?"
+  echo '[["up", {"BLOCK_SIZE_M": 16, "BLOCK_SIZE_N": 128, "BLOCK_SIZE_K": 128, "GROUP_SIZE_M": 1, "num_warps": 4, "num_stages": 3, "USE_TMA": true}, 40], ["down", {"BLOCK_SIZE_M": 16, "BLOCK_SIZE_N": 128, "BLOCK_SIZE_K": 64, "GROUP_SIZE_M": 1, "num_warps": 4, "num_stages": 3, "USE_TMA": true}, 40]]' > $OUT/stall_list.json
+  timeout 300 ncu --nvtx --nvtx-include "x3m/" -k regex:fused_moe_kernel --clock-control none --metrics $SM --csv --page raw \
+    --log-file $OUT/stall_moe.csv $PY $VP_DIR/pd/x3_moe.py --out $OUT/ncu_run2 --ncu $OUT/stall_list.json > $OUT/stall_moe.stdout 2>&1
+  echo "   stall moe rc=$?"
+fi
 if [ "${X3C_WHAT:-kern}" = kern ] && [ "${DO_FA3:-1}" = 1 ]; then
   echo "== x3_fa3 $(date +%T)"
   timeout 300 $PY $VP_DIR/pd/x3_fa3.py --out $OUT > $OUT/x3f.log 2>&1

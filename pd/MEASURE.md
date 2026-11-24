@@ -1524,3 +1524,96 @@ bs=64 與 prefill 512 的拆帳同樣是 MoE 與 attention 各 +25%～+40%（全
 - pd_spread_g 同時也受共用 logits buffer 影響，round H 那約 10% 裡兩個原因都有，分不開。
 
 **SU。** 849505：billing 28 × 3.4 分 × 5 ≈ 7.9。849521：billing 8 × 2.4 分 × 5 ≈ 1.6。合計約 9.5 SU。
+
+## X3（續二）：改 kernel 原始碼，目標 40 SM DRAM ≥85%（2026-11-24 10:25～10:50）
+
+- **job。** 849645 hgpn005 編 FA3、849676 hgpn001 測 FA3 變體、849680 hgpn001 加編加測、849697 hgpn005（fused_moe v2＋FA3 ncu sections）、849720 hgpn021（stall 原因 ncu；量完就 scancel 後面多跑的部分）。
+- **健康檢查。** 每個 job 都過關，GEMM ≤ 參考值 +2.1%。
+- **SU。** 4 × 988 s ÷ 3600 × 5 ≈ **5.5 SU**。送出前查過：今天全帳號約 1,875～1,995 SU，上限 2,900。
+- **整卡不能變慢。** 每一步都另外量了整卡（132 SM）。整卡變慢的改法，colocate baseline 不會想用，下表都有標。
+
+### 結論
+- **兩個 kernel 都沒有到 85%。**
+  - FA3 decode 最好的是 2 CTA/SM（變體 D）：40 SM 213.9 µs，DRAM 41%（stock 217.3 µs、40%）。整卡 114.6 µs，比 stock 119.2 **快 4%**。BLOCK_N 改了，所以不逐位元，max rel 3.7e-3。
+  - fused_moe 沒有任何改法勝過對照：up 137 µs（56%）、down 85 µs（45%）。
+- **結論【已證：現象；推論：原因】。** 這兩個 kernel 在 40 SM 的上限不是 occupancy，也不是 stage 數。改這些參數都動不了每 SM 的速率。要到 85% 需要換 kernel 結構，見「下一步」。
+
+### FA3 decode：自編 stock sgl-attn＋`src/pd/fa3vp/apply_vp.py`
+
+- **怎麼建。**
+  - 用 qwen 線用過的公開 tarball（sgl-attn f89bc23、CUTLASS 57e3cfb、SGLang 0.5.19 的 `flash_extension.cc`），在計算節點上編（`jobs/x3fb.job.sh`，4 CPU、約 8 分鐘）。
+  - op namespace 改成 `sgl_kernel_vp`。
+  - 只重編 bf16 paged decode 那一個 TU（page_size 1、1 個 MMA warpgroup、不切 split），其他 TU 共用。
+  - 改法都用巨集控制：`VP_FA3_STAGES`、`VP_FA3_BLOCKN`、`VP_FA3_MINB=2`（`__launch_bounds__(256,2)`、grid＝2×SM 數、setmaxnreg 重新分配）。
+  - 這台的 lmod 在 batch 裡載不到 gcc/13.2，實際用 g++ 11.5。我的巨集只是一般的 constexpr bool，不受 qwen 記錄的 gcc 11 問題影響；ncu 也確認 2-CTA 真的生效。
+- **驗證工具鏈。** 不加巨集編出的 A，在 40／48／132 SM、sm_margin 0／132−n 下都與 venv 的 stock 逐位元一致，時間差 <0.5%。
+- **測法。** `src/pd/x3_fa3k.py`，每個 process 只載一個 .so。輸出存檔後與 stock 整卡的輸出比對。`num_splits=1`，40 SM 用 `sm_margin=92`。時間是 15 次中位數。
+
+| 變體 | 改法 | 40 SM µs | 40 SM 有效 % | 整卡 µs | 整卡是否變慢 | 數值（vs stock） |
+|--|--|--:|--:|--:|--|--|
+| stock | — | 217.3 | 40.3 | 119.2 | — | — |
+| A | 自編、不改 | 217.3 | 40.4 | 119.2 | 否 | 逐位元 |
+| B | stages 3 | 216.9 | 40.4 | 119.9 | +0.6% | 逐位元 |
+| H | BLOCK_N 192 | 215.7 | 40.7 | 120.1 | +0.8% | 3.7e-3 |
+| K | BLOCK_N 160 | 225.7 | 38.9 | 120.8 | +1.3% | 3.7e-3 |
+| C | stages 4＋BLOCK_N 64 | 324.1 | 27.1 | 130.2 | +9% | 3.7e-3 |
+| G | stages 3＋BLOCK_N 64 | 324.0 | 27.1 | 130.8 | +10% | 3.7e-3 |
+| **D** | **2 CTA/SM＋BLOCK_N 64**（reg 64/184） | **213.9** | **41.0** | **114.6** | **快 4%** | 3.7e-3 |
+| F | 2 CTA/SM＋BLOCK_N 64（reg 56/192） | 214.5 | 40.9 | 114.6 | 快 4% | 3.7e-3 |
+| E | 2 CTA/SM＋BLOCK_N 64＋stages 3 | 324.7 | 27.0 | 133.2 | +12% | 3.7e-3 |
+| I | 2 CTA/SM＋BLOCK_N 96 | 255.4 | 34.3 | 124.8 | +5% | 3.7e-3 |
+| J | 2 CTA/SM＋BLOCK_N 96（reg 56/192） | 261.1 | 33.6 | 124.6 | +5% | 3.7e-3 |
+
+- 3.7e-3 的差是 BLOCK_N 改變了 online softmax 的分塊（rescale 順序），沒有 NaN，屬於數值等價。
+- **ncu（application replay；`results/a0/x3k_849680/`、`x3c_849720/`）。**
+  - stock 40 SM：grid 40、每 SM 1 CTA、255 reg、warp 活躍 12.5%、DRAM 40.5%。
+  - D 40 SM：grid 80、**每 SM 2 CTA**（smem 與 reg 都限 2）、128 reg、warp 活躍 24%，但 DRAM 只有 40.9%。
+  - stock 40 SM 的使用率：tensor pipe 43%、XU（exp）22%、issue 32%。主要 stall（每個 issue）：long scoreboard 1.73、wait 1.59、barrier 1.04。
+  - stock 整卡：DRAM 77%，long scoreboard 5.59，這時是 DRAM 綁。
+- **觀察。**
+  - 改 stage 數、BLOCK_N（64～192）、每 SM 的 CTA 數（1→2），40 SM 時每 SM 的速率都停在約 46～47 GB/s。
+  - BLOCK_N 64 的單 CTA 版本反而變慢 50%。
+- **推論。**
+  - 上限不是在途量，也不是 occupancy，而是 consumer 每處理一個 KV byte 的固定成本。
+  - decode 的 PackGQA tile 是 M=64，但只有 8 列有效（seqlen_q 1 × 8 個 q head）。所以 wgmma 與 softmax 做了 8 倍的工，加上 1 個 MMA warpgroup 的 wgmma→softmax→wgmma 依賴鏈。
+  - 2 CTA 雖然多了一條鏈，但每條鏈的 tile 也減半，總量相同。這點和「每 byte 固定成本」一致，但沒有直接證明。
+
+### fused_moe：Triton kernel 改版（`src/pd/x3_moe.py --v2`；產生的 kernel 在 `results/a0/x3c_849697/x3_moe_v2kernel.py`）
+
+- **兩種改法。**
+  - `NT`：每個 CTA 依序處理 NT 個相鄰 N-tile。用 SGLang 原始碼包一層 `tl.static_range` 外迴圈，grid 除以 NT，expert／token 的 metadata 只讀一次。
+  - `LPF`：K 迴圈裡每一步用 `cp.async.bulk.prefetch.L2` 預取「下一個 tile」的一小段，整塊 tile 分散在整個 K 迴圈裡發完。目標是同 CTA 的下一個 N-tile；最後一個 N-tile 時，改成 CTA pid+LPF 的第一個 N-tile。
+- **數值。** 全部與整卡對照逐位元一致（up 只比有效列）。
+
+| GEMM | 設定 | 40 SM µs（有效 %） | 整卡 µs | 整卡是否變慢 |
+|--|--|--:|--:|--|
+| up | 對照（moecfg_gc6b_dec） | 137.1（56.0%） | 99.1 | — |
+| up | NT 2 | 137.3（55.9%） | 105.2 | **+6%** |
+| up | NT 4 | 155.8（49.3%） | 102.9 | +4% |
+| up | LPF 4／16／64 | 277～283（27～28%） | 138 | +39% |
+| up | NT 2＋LPF 4 | 272.6 | 171.7 | +73% |
+| up | NT 2＋stages 4 | 143.9 | 101.4 | +2% |
+| down | 對照 | 84.6（45.3%） | 59.4 | — |
+| down | NT 2 | 93.2 | 66.0 | +11% |
+| down | NT 4 | 103.4 | 63.1 | +6% |
+| down | LPF 4／16／64 | 235～238（16%） | 91 | +54% |
+| down | NT 2＋stages 4 | 84.1（45.6%） | 65.8 | +11% |
+
+（24／48 SM 的趨勢相同，全表在 `results/a0/x3c_849697/x3m_v2.jsonl`。）
+
+- **ncu stall（40 SM 對照）。**
+  - up：long scoreboard 3.78、barrier 1.45，warp 活躍 3.9／SMSP-cycle，xbar→L1 每 SM 82 GB/s。
+  - down：long scoreboard 2.71、not selected 2.42，xbar→L1 每 SM 73 GB/s。
+- **觀察。**
+  - NT 沒有在 40 SM 變快，整卡反而變慢 6%～11%。
+  - K 迴圈內預取讓 kernel 慢 2～3 倍。推論：迴圈裡有 `is_pure=False` 的 inline asm，Triton 的軟體 pipeline 沒辦法再把 TMA 載入提前，載入變成序列化。沒有看 TTGIR 確認。
+  - 上一節 CTA 開頭一次預取的版本也是變慢。
+- **推論。** 每 SM 讀入速率只有上限 158 GB/s 的一半左右，主要 stall 是 long scoreboard（等 scale 與 metadata 的 global load）。Triton 這個 kernel 的結構（每個 CTA 一個小 tile、沒有 warp specialization）在少 SM 時撐不起在途量。
+
+### 下一步
+1. **FA3 decode。** 要拿掉 8 倍的 padding 浪費，有兩個方向：
+   - swap-AB decode kernel：S^T＝K·Q^T，M＝key（128），N＝8 個 q head；PV 一樣處理。這樣 wgmma 的 M 都是有效列；
+   - 或改用 FlashDecoding 式的 split-KV CUDA-core decode。
+   - 兩者都是新 kernel，不是改參數。D（2 CTA/SM）的整卡已經快 4%，可以先留著當備案。
+2. **fused_moe。** 改用有 warp specialization 的 persistent kernel：Triton 3.7 有 `tl.range(..., warp_specialize=True)`，這次沒試；或用 DeepGEMM／CUTLASS 的 grouped GEMM。讓 producer warp 獨立帶深的 TMA pipeline，並把 scale 與 metadata 的 load 移出依賴鏈。
+3. **（記錄，先不做）互補與功耗。** 功耗約佔並行干擾的 55%～80%（X3（續）），呼應 vPower 原題。kernel 做完後要量：prefill 限 SM（84→72→60）或限功耗（降 prefill 的 SM 時脈／功耗上限）時，decode 的時脈與每層時間能換回多少。

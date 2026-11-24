@@ -36,6 +36,7 @@ SMI=$!
 echo "== build x3pf $(date +%T)"
 ( cd $VP_DIR/pd && nvcc -O3 -arch=sm_90a -std=c++17 x3pf.cu -lcuda -o $OUT/x3pf > $OUT/build.log 2>&1 ); echo "   rc=$?"; grep -E "error" $OUT/build.log | head -5
 [ -x $OUT/x3pf ] && [ "${DO_ALL:-1}" = 1 ] && { timeout ${PF_TO:-900} $OUT/x3pf ${PF_ARGS:-all} > $OUT/x3pf.csv 2> $OUT/x3pf.err; echo "   run rc=$? rows $(wc -l < $OUT/x3pf.csv)"; tail -3 $OUT/x3pf.err; }
+[ -x $OUT/x3pf ] && [ "${DO_MOE:-0}" = 1 ] && { timeout 600 $OUT/x3pf moe > $OUT/x3moe.csv 2> $OUT/x3moe.err; echo "   moe rc=$? rows $(wc -l < $OUT/x3moe.csv)"; tail -3 $OUT/x3moe.err; }
 [ -x $OUT/x3pf ] && [ "${DO_ISS:-0}" = 1 ] && { timeout 600 $OUT/x3pf iss > $OUT/x3iss.csv 2> $OUT/x3iss.err; echo "   iss rc=$? rows $(wc -l < $OUT/x3iss.csv)"; tail -3 $OUT/x3iss.err; }
 if [ "${DO_MG:-0}" = 1 ]; then
   ( cd $VP_DIR/pd && nvcc -O3 -arch=sm_90a -std=c++17 -shared -Xcompiler -fPIC -Xptxas -v x3_moegemv.cu -lcuda -o $OUT/x3_moegemv.so > $OUT/mg_build.log 2>&1 ); echo "   mg build rc=$?"

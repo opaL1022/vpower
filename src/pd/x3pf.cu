@@ -21,6 +21,7 @@
 #include <vector>
 #include <string>
 #include <algorithm>
+#include <random>
 
 #define CK(x) do { cudaError_t e_ = (x); if (e_ != cudaSuccess) { fprintf(stderr, "CUDA %s at %d: %s\n", #x, __LINE__, cudaGetErrorString(e_)); exit(1); } } while (0)
 #define CD(x) do { CUresult e_ = (x); if (e_ != CUDA_SUCCESS) { const char* s_; cuGetErrorString(e_, &s_); fprintf(stderr, "CU %s at %d: %s\n", #x, __LINE__, s_); exit(1); } } while (0)
@@ -170,6 +171,41 @@ __global__ void k_lgsts(const char* g, size_t seg, unsigned* ctr) {
   if (threadIdx.x == 0) atomicAdd(ctr, 1u);
 }
 
+// ---------------------------------------------------------------- MoE weight read-order microbench (decode up / down)
+// Streams read a host-built list of chunks: 1-D bulk copies of `chunk` bytes at ofs[c] (layout / order variants are
+// encoded in the list) or, if tiled, 2-D TMA boxes (128 B x BOXR rows) at coords xy[c] of a [rows, K] FP8 map.
+// NS = W issuer warps per CTA (lane 0 of each), one CTA per SM; chunk list split into NS*grid contiguous ranges.
+__global__ void k_chunks(const char* g, const unsigned long long* ofs, const int2* xy, const __grid_constant__ CUtensorMap map,
+                         int nchunk, unsigned chunk, int S, int tiled, unsigned* ctr) {
+  extern __shared__ __align__(1024) unsigned char sm[];
+  const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31, NS = blockDim.x >> 5;
+  u64* bars = (u64*)sm; unsigned char* buf = sm + 1024;
+  if (threadIdx.x == 0) { for (int i = 0; i < NS * S; ++i) asm volatile("mbarrier.init.shared.b64 [%0], 1;" :: "r"(s32(&bars[i]))); asm volatile("fence.proxy.async.shared::cta;"); }
+  __syncthreads();
+  if (lane) return;
+  const long long sid = (long long)blockIdx.x * NS + warp, nst = (long long)gridDim.x * NS;
+  const int c0 = (int)(nchunk * sid / nst), c1 = (int)(nchunk * (sid + 1) / nst), n = c1 - c0;
+  auto issue = [&](int i) {
+    const int st = i % S; const unsigned b = s32(&bars[warp * S + st]); unsigned char* dst = buf + ((size_t)warp * S + st) * chunk;
+    asm volatile("mbarrier.arrive.expect_tx.shared.b64 _, [%0], %1;" :: "r"(b), "r"(chunk) : "memory");
+    if (tiled) {
+      const int2 c = xy[c0 + i];
+      asm volatile("cp.async.bulk.tensor.2d.shared::cluster.global.mbarrier::complete_tx::bytes [%0], [%1, {%2, %3}], [%4];"
+                   :: "r"(s32(dst)), "l"(&map), "r"(c.x), "r"(c.y), "r"(b) : "memory");
+    } else {
+      asm volatile("cp.async.bulk.shared::cluster.global.mbarrier::complete_tx::bytes [%0], [%1], %2, [%3];"
+                   :: "r"(s32(dst)), "l"(g + ofs[c0 + i]), "r"(chunk), "r"(b) : "memory");
+    }
+  };
+  for (int i = 0; i < S && i < n; ++i) issue(i);
+  for (int i = 0; i < n; ++i) {
+    const unsigned b = s32(&bars[warp * S + i % S]), ph = (i / S) & 1; unsigned ok = 0;
+    while (!ok) asm volatile("{ .reg .pred p; mbarrier.try_wait.parity.shared.b64 p, [%1], %2; selp.u32 %0, 1, 0, p; }" : "=r"(ok) : "r"(b), "r"(ph) : "memory");
+    if (i + S < n) issue(i + S);
+  }
+  atomicAdd(ctr, 1u);
+}
+
 // interference: grid-stride 16-B loads over `region` until *stop, adds bytes to *bytes; times with globaltimer
 __global__ void k_intf(const int4* g, size_t n16, const volatile unsigned* stop, u64* bytes, u64* tspan) {
   u64 t0; asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t0));
@@ -227,6 +263,57 @@ int main(int argc, char** argv) {
   auto fresh = [&](size_t nb) { if (off + nb > BUF - 2048 * MB) off = 64 * MB; char* p = buf + off; off += (nb + MB - 1) / MB * MB; return p; };
   char* ibuf = buf + BUF - 2048 * MB;                       // last 2 GB: interference stream
 
+  if (what == "moe") {   // decode MoE weight read orders: up [E][1536][2048] and down [E][2048][768] FP8, ~117 of 128 experts
+    CK(cudaFuncSetAttribute(k_chunks, cudaFuncAttributeMaxDynamicSharedMemorySize, smax - 1024));
+    const int E = 128; std::vector<int> sel;
+    for (int e = 0; e < E; ++e) sel.push_back(e);
+    { std::mt19937 rg(7); std::shuffle(sel.begin(), sel.end(), rg); } sel.resize(117); std::sort(sel.begin(), sel.end());
+    unsigned long long* dofs; int2* dxy; CK(cudaMalloc(&dofs, 64 << 20)); CK(cudaMalloc(&dxy, 32 << 20));
+    printf("moe,gemm,order,nsm,W,chunk,S,nchunk,bytes,us,gbps,per_sm_gbps,pct_hbm,ok\n");
+    for (int gm = 0; gm < 2; ++gm) {
+      const int N = gm == 0 ? 1536 : 2048, K = gm == 0 ? 2048 : 768;
+      const size_t ebytes = (size_t)N * K, tot = ebytes * sel.size();
+      char* base = buf + 64 * MB;                                    // the E expert weights, [E][N][K]
+      CUtensorMap map{}; cuuint64_t dims[2] = {(cuuint64_t)K, (cuuint64_t)E * N}, strides[1] = {(cuuint64_t)K};
+      for (int order : {0, 2}) for (unsigned ch : {16384u, 32768u}) {
+        // order 0: decode order on the CURRENT layout -- experts are already contiguous [N][K] blocks, so a stream reads
+        //          contiguous ch-byte chunks (whole rows, expert after expert)
+        // order 2: Triton-like order -- per expert, per (ch/128)-row N tile, per 128-B K tile: 2-D box 128 B x rows,
+        //          i.e. 128 B out of every K-byte row per op
+        std::vector<unsigned long long> ofs; std::vector<int2> xy; int tiled = 0;
+        if (order == 0) { for (int e : sel) for (size_t o = 0; o < ebytes; o += ch) ofs.push_back((size_t)e * ebytes + o); }
+        else {
+          tiled = 1; const int rows = ch / 128;
+          cuuint32_t box[2] = {128, (cuuint32_t)rows}, es[2] = {1, 1};
+          CD(cuTensorMapEncodeTiled(&map, CU_TENSOR_MAP_DATA_TYPE_UINT8, 2, base, dims, strides, box, es, CU_TENSOR_MAP_INTERLEAVE_NONE,
+                                    CU_TENSOR_MAP_SWIZZLE_128B, CU_TENSOR_MAP_L2_PROMOTION_NONE, CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE));
+          for (int e : sel) for (int n0 = 0; n0 < N; n0 += rows) for (int k0 = 0; k0 < K; k0 += 128) xy.push_back(make_int2(k0, e * N + n0));
+        }
+        const int nchunk = tiled ? (int)xy.size() : (int)ofs.size();
+        if (!tiled) CK(cudaMemcpy(dofs, ofs.data(), ofs.size() * 8, cudaMemcpyHostToDevice));
+        else CK(cudaMemcpy(dxy, xy.data(), xy.size() * 8, cudaMemcpyHostToDevice));
+        for (int nsm : {40, 48, 132}) {
+          cudaStream_t sR = nsm >= g_total ? nullptr : gc_stream(0, nsm / 8);
+          if (!sR) CK(cudaStreamCreateWithFlags(&sR, cudaStreamNonBlocking));
+          for (int W : {1, 2, 4}) for (int S : {2, 4, 6}) {
+            const size_t shb = 1024 + (size_t)W * S * ch; if (shb > (size_t)smax - 1024) continue;
+            double best = 1e30;
+            for (int rep = 0; rep < 4; ++rep) {
+              CK(cudaMemset(scr, 0x5a, 256 * MB)); CK(cudaMemset(ctr, 0, 64)); CK(cudaDeviceSynchronize());
+              CK(cudaEventRecord(e0, sR));
+              k_chunks<<<nsm, W * 32, shb, sR>>>(base, dofs, dxy, map, nchunk, ch, S, tiled, ctr);
+              CK(cudaEventRecord(e1, sR)); CK(cudaDeviceSynchronize()); CK(cudaGetLastError());
+              float ms; CK(cudaEventElapsedTime(&ms, e0, e1)); if (rep) best = std::min(best, (double)ms * 1e3);
+            }
+            const double gb = tot / best / 1e3;
+            printf("moe,%s,%d,%d,%d,%u,%d,%d,%zu,%.2f,%.1f,%.1f,%.1f,1\n", gm ? "down" : "up", order, nsm, W, ch, S, nchunk, tot, best, gb, gb / nsm, gb / HBM * 100);
+            fflush(stdout);
+          }
+        }
+      }
+    }
+    return 0;
+  }
   if (what == "iss") {   // issuer microbench, 40 SM, 1 CTA per SM, pure read
     const int nsm = 40; cudaStream_t sR = gc_stream(0, nsm / 8);
     CK(cudaFuncSetAttribute(k_iss, cudaFuncAttributeMaxDynamicSharedMemorySize, smax - 1024));

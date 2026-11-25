@@ -32,7 +32,7 @@ SCEN = {
 }
 # per-cell notes that override the winner column: (scenario key, row-name prefix) -> text
 NOTES = {
-    ("d_poisson", "joint"): "判不出：colocate 沒量 <6 req/s",
+    ("d_poisson", "joint"): "判不出：colocate 沒量 <6 req/s（已由 round C (d) 補上，見該節：pd_prio_go 勝）",
 }
 
 # ---- round C (2026-11-25 night): same-job scenario jobs; job ids looked up from results/a0q/submitted_pack.txt
@@ -82,4 +82,8 @@ for wl, pack in (("a", "pack_n1.lst"), ("b", "pack_n1.lst"), ("c", "pack_n2.lst"
         SCEN_C[f"C2_{wl}_ngram"] = dict(label=f"({wl}) Poisson ngram fair rerun (job {j})", ref=f"{t}_{j}_g0", ref_stem=CK, arms={
             "chunk4096": (CK, [f"{t}_{j}_g0"], j), "chunk4096+ngram": (CKN, [f"{t}_{j}_g1"], j),
             "pd_prio_go": (H, [f"{t}_{j}_g2"], j), "pd_prio_go+ngram": (HN, [f"{t}_{j}_g3"], j)})
+j, jr = _job("pack_gamux.lst"), _job("pack_c1c.lst")
+if j and jr:   # C3: (c) overlap A/B; thresholds from the (c) mixed4096 solo of round C job jr (other node)
+    SCEN_C["C3_c_overlap"] = dict(label=f"(c) Poisson overlap A/B (job {j}; thresholds from mixed4096 solo of job {jr})", ref=f"c1c1_{jr}_g0", arms={
+        "pd_prio_g": ("pdpriog_p256_v3_kE", [f"c3c1_{j}_g2"], j), "pd_prio_go": (H, [f"c3c1_{j}_g3"], j)})
 SCEN.update(SCEN_C)

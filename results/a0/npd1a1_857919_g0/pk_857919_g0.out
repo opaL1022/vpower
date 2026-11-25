@@ -1,0 +1,95 @@
+==== jsrvseq step 1 22:15:16: TAG=npd1 HOOK=pyhook34 JSRV=jsrv30.job.sh LPCHECK=1 TEXT=1 VP_DG_SMS_TABLE=1 MAXRUN=256 MOECFG=/work/$USER/vp/moecfg_tuned NSOLO=64 KEEPTEXT=1 HWAIT=900 SRV_TO=
+==== jsrvm2: wl a lrates  rates 8 22:15:16
+== node 25a-hgpn011 2026-11-25T22:15:16+08:00 port 31795 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=a in=2048 out=256 arms=mixed4096_p256_v3 rates=8 nreq=300 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 43, 360.63 W, 1980 MHz, 0x0000000000000000
+== health2: 0,0x0000000000000001,38,97.65,1.386,1470,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+   60 s load clock 1470 MHz (record only)
+== decode-attention gate 22:16:19
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0006249999860301614, "max_rel_graph": 0.0006249999860301614, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0013227512827143073, "max_rel_graph": 0.0006613756413571537, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0006906077614985406, "max_rel_graph": 0.0005630630766972899, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 8,9,10,11,13,77,78,79 | client 80,81 ; triton 3.7.1
+== arm mixed4096_p256_v3 22:16:26 38, 0x0000000000000000
+   env: X=1 PYTHONPATH=/work/<user>/vp/pyhook34 VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 31795 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size 4096 --enable-mixed-chunk  --page-size 256    (taskset -c 8,9,10,11,13,77,78,79)
+   healthy=1 after ~96 s
+   mixed4096_p256_v3.warm rc=0 22:18:25 Output token throughput (tok/s)=3420.27 Median TTFT (ms)=1118.36 Median TPOT (ms)=13.83 P99 ITL (ms)=53.56 
+   kernel:       1 [vp_dec_attn] calls v3 1000 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] calls v3 1 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] installed mode v3
+   mixed4096_p256_v3.solo rc=0 22:19:46 Output token throughput (tok/s)=270.63 Median TTFT (ms)=36.73 Median TPOT (ms)=3.57 P99 ITL (ms)=3.82 
+   mixed4096_p256_v3.r8 rc=0 22:20:46 Output token throughput (tok/s)=1961.38 Median TTFT (ms)=55.46 Median TPOT (ms)=10.63 P99 ITL (ms)=32.70 
+   lp_probe: 8 prompts -> /work/<user>/vp/npd1a1_857919_g0/mixed4096_p256_v3.lp.json
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"51fe448f8bab4c71
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   log: [vp_dec_attn] installed mode v3 v6 max SM 64 v6 cfg 1402 flags 1 (BLOCK_N 128, warps 4, stages 2, min bs 32)
+   log:   0%|          | 0/36 [00:00<?, ?it/s]Capturing batches (bs=256 avail_mem=26.44 GB):   0%|          | 0/36 [00:00<?, ?it/s][vp_dec_attn] calls v3 1 v6 0 fa3 fallbacks 0
+   log: Capturing batches (bs=256 avail_mem=26.44 GB):   3%|▎         | 1/36 [00:00<00:09,  3.81it/s]Capturing batches (bs=248 avail_mem=26.43 GB):   3%|▎         | 1/36 [00:00<00:09,  3.81it/s]Capturing batches (bs=248 avail_mem=26.43 GB):   6%|▌        
+   log: Capturing batches (bs=208 avail_mem=26.42 GB):  19%|█▉        | 7/36 [00:01<00:06,  4.21it/s]Capturing batches (bs=200 avail_mem=26.42 GB):  19%|█▉        | 7/36 [00:01<00:06,  4.21it/s]Capturing batches (bs=200 avail_mem=26.42 GB):  22%|██▏      
+   log: [vp_dec_attn] fallback to FA3: bs<32
+   log: [vp_dec_attn] fallback to FA3: bs<32
+== compare 22:20:55
+   Traceback (most recent call last):
+     File "/work/<user>/vp/pd/x3_srv_cmp.py", line 13, in <module>
+       if j: print(f"{ph:5s} {a:24s} done={j.get('completed')} tpot_p50={j.get('median_tpot_ms', 0):.2f}ms ttft_p50={j.get('median_ttft_ms', 0):.1f}ms out_tok/s={j.get('output_throughput', 0):.0f}")
+                                           ^^^^^
+   AttributeError: 'list' object has no attribute 'get'
+3.2M	/work/<user>/vp/npd1a1_857919_g0
+== done 2026-11-25T22:20:55+08:00
+==== jsrvm2 done 22:20:55
+==== jsrvseq step 2 22:20:55: TAG=npd1 HOOK=pyhook34 JSRV=jsrv30.job.sh LPCHECK=1 TEXT=1 VP_DG_SMS_TABLE=1 MAXRUN=256 MOECFG=/work/$USER/vp/moecfg_tuned NSOLO=64 KEEPTEXT=1 HWAIT=900 SRV_TO=
+==== jsrvm2: wl a lrates  rates 8 22:20:55
+== node 25a-hgpn011 2026-11-25T22:20:55+08:00 port 32256 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=a in=2048 out=256 arms=npd_p256_v3 rates=8 nreq=300 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 36, 82.50 W, 345 MHz, 0x0000000000000001
+== health2: 0,0x0000000000000001,36,82.50,1.388,1470,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+   60 s load clock 1470 MHz (record only)
+== decode-attention gate 22:21:59
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0006009615608491004, "max_rel_graph": 0.0006009615608491004, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0005868544685654342, "max_rel_graph": 0.0005868544685654342, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0006067961221560836, "max_rel_graph": 0.0005341880605556071, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 8,9,10,11,13,77,78,79 | client 80,81 ; triton 3.7.1
+== arm npd_p256_v3 22:22:05 38, 0x0000000000000000
+   env: X=1 PYTHONPATH=/work/<user>/vp/pyhook34 VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 32256 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 256 --disable-radix-cache   --page-size 256    (taskset -c 8,9,10,11,13,77,78,79)
+   native PD: prefill :32257 (bootstrap 32259, mem 0.38) decode :32258 (mem 0.42) router :32256 backend nixl
+   prefill server healthy after ~99 s: max_total_num_tokens=257024
+   decode server healthy after ~87 s: max_total_num_tokens=58368
+   healthy=1 after ~15 s
+   npd_p256_v3.warm rc=0 22:25:51 Output token throughput (tok/s)=1544.39 Median TTFT (ms)=4891.06 Median TPOT (ms)=9.52 P99 ITL (ms)=20.00 
+   npd_p256_v3.solo rc=0 22:27:15 Output token throughput (tok/s)=269.09 Median TTFT (ms)=44.43 Median TPOT (ms)=3.55 P99 ITL (ms)=3.91 
+   npd_p256_v3.r8 rc=0 22:28:23 Output token throughput (tok/s)=1625.77 Median TTFT (ms)=4583.63 Median TPOT (ms)=11.31 P99 ITL (ms)=21.41 
+   lp_probe: 8 prompts -> /work/<user>/vp/npd1a1_857919_g0/npd_p256_v3.lp.json
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"5667463a94de43fd
+== compare 22:28:37
+   Traceback (most recent call last):
+     File "/work/<user>/vp/pd/x3_srv_cmp.py", line 13, in <module>
+       if j: print(f"{ph:5s} {a:24s} done={j.get('completed')} tpot_p50={j.get('median_tpot_ms', 0):.2f}ms ttft_p50={j.get('median_ttft_ms', 0):.1f}ms out_tok/s={j.get('output_throughput', 0):.0f}")
+                                           ^^^^^
+   AttributeError: 'list' object has no attribute 'get'
+6.7M	/work/<user>/vp/npd1a1_857919_g0
+== done 2026-11-25T22:28:38+08:00
+==== jsrvm2 done 22:28:38
+==== jsrvseq step 3 22:28:38: TAG=npd1 HOOK=pyhook34 JSRV=jsrv30.job.sh LPCHECK=1 TEXT=1 VP_DG_SMS_TABLE=1 MAXRUN=256 MOECFG=/work/$USER/vp/moecfg_tuned NSOLO=64 KEEPTEXT=1 HWAIT=900 SRV_TO=
+==== jsrvm2: wl a lrates  rates 8 22:28:38
+== node 25a-hgpn011 2026-11-25T22:28:38+08:00 port 32634 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=a in=2048 out=256 arms=npdmps50_p256_v3 rates=8 nreq=300 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 36, 82.43 W, 345 MHz, 0x0000000000000001
+== health2: 0,0x0000000000000001,36,82.42,1.388,1455,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+   60 s load clock 1455 MHz (record only)
+== decode-attention gate 22:29:42
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.000589622650295496, "max_rel_graph": 0.000589622650295496, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0006578947650268674, "max_rel_graph": 0.0006578947650268674, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0006476683774963021, "max_rel_graph": 0.0011904762359336019, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 8,9,10,11,13,77,78,79 | client 80,81 ; triton 3.7.1
+== arm npdmps50_p256_v3 22:29:48 38, 0x0000000000000000
+   env: X=1 PYTHONPATH=/work/<user>/vp/pyhook34 VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 32634 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 256 --disable-radix-cache   --page-size 256    (taskset -c 8,9,10,11,13,77,78,79)
+   MPS daemon (user, pipe dir private):  ; prefill 50% decode 50%
+   native PD: prefill :32635 (bootstrap 32637, mem 0.38) decode :32636 (mem 0.42) router :32634 backend nixl
+/work/<user>/vp/jsrv30.job.sh: line 207: 397364 Killed                  env $envp $mpsenv_p timeout ${SRV_TO:-1700} taskset -c $SRV $PY -m sglang.launch_server $NBP $extra --disaggregation-mode prefill --disaggregation-transfer-backend ${NPD_BACKEND:-nixl} --disaggregation-bootstrap-port $PB --chunked-prefill-size ${NPD_CHUNK:-16384} > $OUT/$arm.prefill.log 2>&1
+   prefill server healthy after ~69 s: 
+/work/<user>/vp/jsrv30.job.sh: line 212: 398225 Killed                  env $envp $mpsenv_d timeout ${SRV_TO:-1700} taskset -c $SRV $PY -m sglang.launch_server $NBD $extra --disaggregation-mode decode --disaggregation-transfer-backend ${NPD_BACKEND:-nixl} > $OUT/$arm.decode.log 2>&1
+   decode server healthy after ~54 s: 
+   healthy=1 after ~15 s

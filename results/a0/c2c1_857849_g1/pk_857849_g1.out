@@ -1,0 +1,44 @@
+==== jsrvm2: wl c lrates  rates 2.5 3 3.5 4 4.5 21:57:09
+== node 25a-hgpn002 2026-11-25T21:57:09+08:00 port 32493 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=c in=8192 out=256 arms=chunk4096_p256_v3_kN8 rates=2.5 3 3.5 4 4.5 nreq=500 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 42, 129.88 W, 1980 MHz, 0x0000000000000000
+== health2: 0,0x0000000000000001,39,80.81,1.409,1455,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.389
+   60 s load clock 1455 MHz (record only)
+== decode-attention gate 21:58:15
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0006157635361887515, "max_rel_graph": 0.0006157635361887515, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0006720430101267993, "max_rel_graph": 0.0006720430101267993, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0005144032766111195, "max_rel_graph": 0.0005144032766111195, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 14,15,19,20,21,22,24,25 | client 26,27 ; triton 3.7.1
+== arm chunk4096_p256_v3_kN8 21:58:21 39, 0x0000000000000000
+   env: X=1 PYTHONPATH=/work/<user>/vp/pyhook34 VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 32493 --mem-fraction-static 0.80 --context-length 9216 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size 4096  --page-size 256  --speculative-algorithm NGRAM --speculative-num-draft-tokens 8 --speculative-ngram-max-bfs-breadth 1  (taskset -c 14,15,19,20,21,22,24,25)
+   healthy=1 after ~147 s
+   chunk4096_p256_v3_kN8.warm uses prompt slice k0
+   chunk4096_p256_v3_kN8.warm rc=0 22:01:19 Output token throughput (tok/s)=1279.97 Median TTFT (ms)=4407.64 Median TPOT (ms)=28.14 P99 ITL (ms)=47.69 
+   kernel:       1 [vp_dec_attn] installed mode v3
+   chunk4096_p256_v3_kN8.solo uses prompt slice k1
+   chunk4096_p256_v3_kN8.solo rc=0 22:02:27 Output token throughput (tok/s)=344.66 Median TTFT (ms)=149.43 Median TPOT (ms)=2.13 P99 ITL (ms)=6.76 
+   chunk4096_p256_v3_kN8.r2.5 uses prompt slice k2
+   chunk4096_p256_v3_kN8.r2.5 rc=0 22:06:14 Output token throughput (tok/s)=638.39 Median TTFT (ms)=163.00 Median TPOT (ms)=5.21 P99 ITL (ms)=69.98 
+   chunk4096_p256_v3_kN8.r3 uses prompt slice k3
+   chunk4096_p256_v3_kN8.r3 rc=0 22:09:22 Output token throughput (tok/s)=796.67 Median TTFT (ms)=169.24 Median TPOT (ms)=7.02 P99 ITL (ms)=137.71 
+   chunk4096_p256_v3_kN8.r3.5 uses prompt slice k4
+   chunk4096_p256_v3_kN8.r3.5 rc=0 22:12:10 Output token throughput (tok/s)=897.80 Median TTFT (ms)=183.29 Median TPOT (ms)=8.79 P99 ITL (ms)=149.90 
+   chunk4096_p256_v3_kN8.r4 uses prompt slice k5
+   chunk4096_p256_v3_kN8.r4 rc=0 22:14:41 Output token throughput (tok/s)=1038.43 Median TTFT (ms)=198.61 Median TPOT (ms)=11.41 P99 ITL (ms)=153.23 
+   chunk4096_p256_v3_kN8.r4.5 uses prompt slice k6
+   chunk4096_p256_v3_kN8.r4.5 rc=0 22:16:56 Output token throughput (tok/s)=1185.00 Median TTFT (ms)=251.73 Median TPOT (ms)=21.70 P99 ITL (ms)=301.24 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"02faa2b4683a4114
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   log: [vp_dec_attn] installed mode v3 v6 max SM 64 v6 cfg 1402 flags 1 (BLOCK_N 128, warps 4, stages 2, min bs 32)
+   log: [2026-11-25 22:16:56] ERROR:    Traceback (most recent call last):
+   log: Traceback (most recent call last):
+   log: asyncio.exceptions.CancelledError
+== compare 22:17:05
+   r3    chunk4096_p256_v3_kN8    done=500 tpot_p50=7.02ms ttft_p50=169.2ms out_tok/s=797
+   r4    chunk4096_p256_v3_kN8    done=500 tpot_p50=11.41ms ttft_p50=198.6ms out_tok/s=1038
+   solo  chunk4096_p256_v3_kN8    done=64 tpot_p50=2.13ms ttft_p50=149.4ms out_tok/s=345
+   warm  chunk4096_p256_v3_kN8    done=64 tpot_p50=28.14ms ttft_p50=4407.6ms out_tok/s=1280
+17M	/work/<user>/vp/c2c1_857849_g1
+== done 2026-11-25T22:17:05+08:00
+==== jsrvm2 done 22:17:05

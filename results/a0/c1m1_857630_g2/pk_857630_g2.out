@@ -1,0 +1,51 @@
+==== jsrvm2: wl m lrates 1 2 3 4 rates 5 21:13:35
+== node 25a-hgpn017 2026-11-25T21:13:35+08:00 port 32035 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=m in=2048 out=256 arms=muxwise_p256_v3 rates=5 nreq=600 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 43, 149.61 W, 1980 MHz, 0x0000000000000000
+== health2: 0,0x0000000000000001,37,91.39,1.405,1440,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+   60 s load clock 1440 MHz (record only)
+== decode-attention gate 21:14:41
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0006510416860692203, "max_rel_graph": 0.0006510416860692203, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0013661201810464263, "max_rel_graph": 0.0006830600905232131, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0006830600905232131, "max_rel_graph": 0.00048449612222611904, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 56,57,58,59,61,62,63,64 | client 65,66 ; triton 3.7.1
+== arm muxwise_p256_v3 21:14:47 39, 0x0000000000000000
+   env: PYTHONPATH=/work/<user>/vp/pyhook34 VP_PDMUX_FIX=1 VP_GC_LIB=/work/<user>/vp/vp_gc.so VP_PDMUX_SMIDS=1 VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 32035 --mem-fraction-static 0.80 --context-length 9216 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path /work/<user>/vp/c1m1_857630_g2/muxwise.yaml --sm-group-num 8  --page-size 256    (taskset -c 56,57,58,59,61,62,63,64)
+   healthy=1 after ~183 s
+   muxwise_p256_v3.warm uses prompt slice k0
+   muxwise_p256_v3.warm rc=0 21:18:15 Output token throughput (tok/s)=2053.09 Median TTFT (ms)=2616.02 Median TPOT (ms)=19.12 P99 ITL (ms)=39.22 
+   kernel:       1 [vp_dec_attn] calls v3 1000 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] calls v3 1 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] installed mode v3
+   muxwise_p256_v3.solo uses prompt slice k1
+   muxwise_p256_v3.solo rc=0 21:19:53 Output token throughput (tok/s)=208.79 Median TTFT (ms)=79.69 Median TPOT (ms)=4.39 P99 ITL (ms)=4.80 
+   muxwise_p256_v3.r1 uses prompt slice k2
+   muxwise_p256_v3.r1 rc=0 21:24:54 Output token throughput (tok/s)=273.94 Median TTFT (ms)=83.24 Median TPOT (ms)=5.85 P99 ITL (ms)=15.85 
+   muxwise_p256_v3.r2 uses prompt slice k3
+   muxwise_p256_v3.r2 rc=0 21:28:06 Output token throughput (tok/s)=445.00 Median TTFT (ms)=84.89 Median TPOT (ms)=7.00 P99 ITL (ms)=23.75 
+   muxwise_p256_v3.r3 uses prompt slice k4
+   muxwise_p256_v3.r3 rc=0 21:30:09 Output token throughput (tok/s)=746.77 Median TTFT (ms)=86.69 Median TPOT (ms)=9.86 P99 ITL (ms)=76.58 
+   muxwise_p256_v3.r4 uses prompt slice k5
+   muxwise_p256_v3.r4 rc=0 21:31:48 Output token throughput (tok/s)=969.87 Median TTFT (ms)=88.45 Median TPOT (ms)=11.87 P99 ITL (ms)=77.10 
+   muxwise_p256_v3.r5 uses prompt slice k6
+   muxwise_p256_v3.r5 rc=0 21:34:13 Output token throughput (tok/s)=1253.00 Median TTFT (ms)=110.36 Median TPOT (ms)=19.37 P99 ITL (ms)=77.72 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"b40aa7831f6e4f3d
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] default spatial streams (112,20)
+   log: [vp_pdmux] prefill stream runs on 112 SMs: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 
+   log: [vp_pdmux] decode stream runs on 20 SMs: [76, 77, 90, 91, 104, 105, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131]
+   log: [vp_pdmux] default spatial streams (104,28)
+== compare 21:34:21
+   r1    muxwise_p256_v3          done=300 tpot_p50=5.85ms ttft_p50=83.2ms out_tok/s=274
+   r2    muxwise_p256_v3          done=300 tpot_p50=7.00ms ttft_p50=84.9ms out_tok/s=445
+   r3    muxwise_p256_v3          done=300 tpot_p50=9.86ms ttft_p50=86.7ms out_tok/s=747
+   r4    muxwise_p256_v3          done=300 tpot_p50=11.87ms ttft_p50=88.4ms out_tok/s=970
+   r5    muxwise_p256_v3          done=600 tpot_p50=19.37ms ttft_p50=110.4ms out_tok/s=1253
+   solo  muxwise_p256_v3          done=64 tpot_p50=4.39ms ttft_p50=79.7ms out_tok/s=209
+   warm  muxwise_p256_v3          done=64 tpot_p50=19.12ms ttft_p50=2616.0ms out_tok/s=2053
+12M	/work/<user>/vp/c1m1_857630_g2
+== done 2026-11-25T21:34:22+08:00
+==== jsrvm2 done 21:34:22

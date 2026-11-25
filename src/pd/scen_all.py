@@ -9,7 +9,7 @@ here = os.path.dirname(os.path.abspath(__file__))
 for key in (sys.argv[1:] or SCEN):
     sc = SCEN[key]
     args = [f"{lab}={stem}@" + ",".join(A + d for d in dirs) for lab, (stem, dirs, _) in sc["arms"].items()]
-    ref = A + sc["ref"] + "/mixed4096_p256_v3.solo.json"
+    ref = A + sc["ref"] + "/" + sc.get("ref_stem", "mixed4096_p256_v3") + ".solo.json"
     for mode, suf in (("step", ""), ("token", ".token")):
         env = dict(os.environ, TBT=mode, ATT="1")
         out = subprocess.run([sys.executable, os.path.join(here, "score_multi_dirs.py"), ref] + args, env=env, capture_output=True, text=True)

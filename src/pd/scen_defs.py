@@ -34,3 +34,52 @@ SCEN = {
 NOTES = {
     ("d_poisson", "joint"): "判不出：colocate 沒量 <6 req/s",
 }
+
+# ---- round C (2026-11-25 night): same-job scenario jobs; job ids looked up from results/a0q/submitted_pack.txt
+import re as _re
+def _job(pack):
+    j = None
+    for l in open("/home/<user>/Documents/vpower/results/a0q/submitted_pack.txt"):
+        m = _re.match(r"\S+ (\d+) pack=" + _re.escape(pack) + r" ", l)
+        if m: j = m.group(1)
+    return j
+H, HE = "pdpriogo_p256_v3_kE_kH", "pdpriogo_p256_v3_kE_kQ3_kH_kK"
+LC = dict(m="mixed4096", me="mixed4096+EAGLE3", p="pd_prio_go", pe="pd_prio_go+EAGLE3")
+def four_c(tag, j):
+    return {LC["m"]: (M, [f"{tag}_{j}_g0"], j), LC["me"]: (ME, [f"{tag}_{j}_g1"], j),
+            LC["p"]: (H, [f"{tag}_{j}_g2"], j), LC["pe"]: (HE, [f"{tag}_{j}_g3"], j)}
+SCEN_C = {}
+for wl, tag, pack, node_lab in (("a", "c1a1", "pack_c1a.lst", "(a)"), ("b", "c1b1", "pack_c1b.lst", "(b)"),
+                                ("c", "c1c1", "pack_c1c.lst", "(c)"), ("d", "c1m1", "pack_c1d.lst", "(d)")):
+    j = _job(pack)
+    if j:
+        SCEN_C[f"C_{wl}_poisson"] = dict(label=f"{node_lab} Poisson, round C (job {j}, low+v1 grid)", ref=f"{tag}_{j}_g0", arms=four_c(tag, j))
+j = _job("pack_ga.lst")
+if j:
+    SCEN_C["C_a_gamma"] = dict(label=f"(a) gamma CV4, round C (job {j})", ref=f"c6ga1_{j}_g0", arms=four_c("c6ga1", j))
+j1, j2 = _job("pack_gd1.lst"), _job("pack_gd2.lst")
+if j1 and j2:
+    SCEN_C["C_d_gamma"] = dict(label=f"(d) gamma CV4, round C (jobs {j1}+{j2}, same node)", ref=f"c4gm1_{j1}_g0", arms={
+        LC["m"]: (M, [f"c4gm1_{j1}_g0", f"c4gm1_{j1}_g1"], j1), LC["me"]: (ME, [f"c4gm1_{j1}_g2", f"c4gm1_{j1}_g3"], j1),
+        LC["p"]: (H, [f"c4gm1_{j2}_g0", f"c4gm1_{j2}_g1"], j2), LC["pe"]: (HE, [f"c4gm1_{j2}_g2", f"c4gm1_{j2}_g3"], j2)})
+# MuxWise: scored against its own same-job mixed4096 control (separate scenario, merged into the main table as a column)
+MW = "muxwise_p256_v3"
+for wl, tag, xtag, pack, gi in (("a", "c1a1", "c1xa1", "pack_mux1.lst", 0), ("b", "c1b1", "c1xb1", "pack_mux1.lst", 2),
+                                ("c", "c1c1", "c1xc1", "pack_mux2.lst", 0), ("d", "c1m1", "c1xm1", "pack_mux2.lst", 2)):
+    j = _job(pack)
+    if j:
+        SCEN_C[f"C_{wl}_poisson_mux"] = dict(label=f"MuxWise {wl} (job {j})", ref=f"{xtag}_{j}_g{gi+1}", arms={
+            "mixed4096 (control)": (M, [f"{xtag}_{j}_g{gi+1}"], j), "muxwise_pub": (MW, [f"{tag}_{j}_g{gi}"], j)})
+j = _job("pack_gamux.lst")
+if j:
+    SCEN_C["C_a_gamma_mux"] = dict(label=f"MuxWise gamma (a) (job {j})", ref=f"c6gxa1_{j}_g1", arms={
+        "mixed4096 (control)": (M, [f"c6gxa1_{j}_g1"], j), "muxwise_pub": (MW, [f"c6ga1_{j}_g0"], j)})
+CK, CKN, HN = "chunk4096_p256_v3", "chunk4096_p256_v3_kN8", "pdpriogo_p256_v3_kE_kN8_kH"
+for wl, pack in (("a", "pack_n1.lst"), ("b", "pack_n1.lst"), ("c", "pack_n2.lst")):
+    j = _job(pack)
+    if j:
+        t = f"c2{wl}1"
+        SCEN_C[f"C2_{wl}_ngram"] = dict(label=f"({wl}) Poisson ngram fair rerun (job {j})", ref=f"{t}_{j}_g0", ref_stem=CK, arms={
+            "chunk4096": (CK, [f"{t}_{j}_g0"], j), "chunk4096+ngram": (CKN, [f"{t}_{j}_g1"], j),
+            "pd_prio_go": (H, [f"{t}_{j}_g2"], j), "pd_prio_go+ngram": (HN, [f"{t}_{j}_g3"], j)})
+SCEN.update(SCEN_C)

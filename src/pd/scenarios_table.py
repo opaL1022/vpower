@@ -5,8 +5,9 @@ import os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from scen_defs import SCEN, NOTES
 R = "/home/<user>/Documents/vpower/results/a0/"
-ARMS = ["mixed4096", "mixed4096+EAGLE3", "pd_prio_go", "pd_prio_go+EAGLE3", "pd_prio_go+EAGLE3_sync", "muxwise_pub", "chunk4096+ngram", "pd_prio_go+ngram"]
-SC = [(sc["label"], f"scen_{k}.md", {a: v[2] for a, v in sc["arms"].items()}, k) for k, sc in SCEN.items()]
+ARMS = ["mixed4096", "chunk4096", "mixed4096+EAGLE3", "pd_prio_go", "pd_prio_go+EAGLE3", "pd_prio_go+EAGLE3_sync", "chunk4096+ngram", "pd_prio_go+ngram", "mixed4096 (control)", "muxwise_pub"]
+SC = [(sc["label"], f"scen_{k}.md", {a: v[2] for a, v in sc["arms"].items()}, k) for k, sc in SCEN.items() if not k.endswith("_mux")]
+MUX = {k[:-4]: k for k in SCEN if k.endswith("_mux")}   # MuxWise scenario (own same-job mixed control) per main scenario
 TOKEN_FAMS = ("sarathi", "deadline", "joint")  # families whose value depends on the TBT mode
 
 def parse(fn):
@@ -71,18 +72,30 @@ for lab, fn, jobs, key in SC:
     except FileNotFoundError:
         print(f"\n### {lab}\n\n(missing: {fn})"); continue
     arms = [a for a in ARMS if a in jobs]
+    main = list(arms)   # winner is decided among the same-job arms only
+    if key in MUX:
+        try:
+            dm, attm = parse(f"scen_{MUX[key]}.md"); dmt, _ = parse(f"scen_{MUX[key]}.token.md")
+            for fam in dm: d.setdefault(fam, {}).update(dm[fam])
+            for fam in dmt: dt.setdefault(fam, {}).update(dmt[fam])
+            att.update(attm); jm = {a: v[2] for a, v in SCEN[MUX[key]]["arms"].items()}; jobs.update(jm)
+            arms += [a for a in ARMS if a in jm]
+        except FileNotFoundError:
+            pass
     print(f"\n### {lab}\n\njob ids: " + "; ".join(f"{a} {jobs[a]}" for a in arms) + "\n")
-    print("| SLO family | " + " | ".join(arms) + " | winner (margin vs runner-up) | 判定 |")
+    print("| SLO family | " + " | ".join(arms) + " | winner among the same-job arms (margin vs runner-up) | 判定 |")
     print("|--|" + "--:|" * len(arms) + "--|--|")
     for fam, i, name in ROWS:
         cells = {a: d.get(fam, {}).get(a, ("—", "—"))[i] for a in arms}
         tok = {a: dt.get(fam, {}).get(a, ("—", "—"))[i] for a in arms}
-        ref = cells.get("mixed4096", "—")
+        ref = cells.get(main[0], "—"); refm = cells.get("mixed4096 (control)", "—")
         def cell(a):
-            c = cells[a] if a == "mixed4096" else f"{cells[a]} ({vs_mixed(cells[a], ref)})"
+            if a == main[0] or a == "mixed4096 (control)": c = cells[a]
+            elif a == "muxwise_pub": c = f"{cells[a]} ({vs_mixed(cells[a], refm)} vs control)"
+            else: c = f"{cells[a]} ({vs_mixed(cells[a], ref)})"
             if fam.startswith(TOKEN_FAMS) and tok[a] != cells[a]: c += f" [token: {tok[a]}]"
             return c
-        w = winner(cells)
+        w = winner({a: cells[a] for a in main})
         note = next((t for (k, pre), t in NOTES.items() if k == key and name.startswith(pre)), None)
         if note: w = note
         status = "判不出" if (w.startswith(("undetermined", "判不出"))) else "已判出"

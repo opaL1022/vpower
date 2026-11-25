@@ -3698,3 +3698,24 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 - 非 spec 的 PD 臂（pd_prio_go、pd_prio_go＋ngram）也加 `_kH`：偵測器顯示同一個 row／slot 重用也會發生在非 spec 迴圈。
   - 推論：舊 pd_prio_go 可能有極少數 token 的 KV 被正在飛的 decode 覆寫。這只影響正確性，不影響延遲。舊數字保留，C 輪改用 `_kH` 重跑。
 - 非 overlap 的 pd_prio_g 迴圈會先同步處理完 decode 結果才組下一個 batch，沒有這個問題，不加。
+
+**fence2 的代價（C 輪 (b)，job 857478 對 855448，同一 prompt 段設計、不同節點）。**
+- mixed4096 兩輪幾乎相同：22 req/s 時 TTFT p50 50／51 ms、TPOT 15.8／16.1 ms；v1 goodput 24.44／24.43。所以節點差異很小。
+- pd_prio_go 加 `_kH` 之後：
+  - TPOT 不變（20 req/s：15.3→15.5 ms）；
+  - **TTFT p50 多 9～16 ms、p90 多 13～26 ms**（18～24 req/s），約一個 decode 步。
+  - v1 tight goodput 從 20.58 掉到 19.39（−5.8%）。
+- 原因【推論，與數字一致】：fence2 讓每個 PD prefill 等「正在跑的 decode 步」做完才開始。
+- 更便宜的修法（未做，要另外核准 smoke）：**延後釋放**。完成的 request 的 req-pool row／KV slot 先標上「釋放當下 decode stream 的 event」，等該 event 完成才還給 allocator。這樣 prefill 拿不到還在飛的資源，就不必等 decode 步。原生 SGLang 單 stream 等於隱含做了這件事。
+- 在那之前，C 輪所有 PD 臂的數字都含這個代價，是「正確但偏保守」的版本。
+
+**不符預期：PD＋EAGLE3 不 sync 版（`_kH_kK`）的 v1 goodput 反而低於每步 sync 的下界（C 輪 (a)，job 857477）。**
+- v1 tight @90%：11.00 req/s。hgpn075 上的 sync 版（855448）是 17.79。16 req/s 的達成率 0.73，sync 版是 0.97。
+- 16 req/s 細看，不 sync 對 sync（855448）：
+  - **TPOT p50 7.12 對 9.45 ms**，好 25%，這是預期的；
+  - **TTFT p50 213 對 138 ms、p90 366 對 211 ms**，差很多。v1 的 TTFT 門檻約 270 ms，所以 goodput 掉了。
+- 只開 H（857339）與 H＋K（857243）在 16 req/s 的 TTFT 相同（207／206 ms），所以不是 coarse WAR 造成的。
+- 非 spec 的 pd_prio_go 加 H 只多約 15 ms TTFT（11 req/s：112→127 ms）。
+- 推論（未證）：每步 sync 時 decode 步之間有 GPU 空檔，低優先權的 prefill 可以用；不 sync 時 decode 把 GPU 佔滿，prefill 拿到的份額變少。也就是同一個 TTFT 對 TBT 取捨往 TBT 那邊移。
+- 另一個可能的成分（未分開）：spec v2 下 CPU 跑得更前面，fence2 要等的 decode 工作可能不只一步。
+- 因此 SCENARIOS 裡 PD＋E3 兩個版本都列：sync 版（hgpn075）是 v1 的較佳點；不 sync 版在 TBT 為主的家族較佳。

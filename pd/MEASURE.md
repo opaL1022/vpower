@@ -3773,3 +3773,22 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 - 下一個候選（未做，要另外核准 smoke）：延後釋放，加上 prefill 只等 schedule stream（不等 decode stream）。
   - 開 coarse WAR 時 schedule stream 會等整條 forward stream，等於又變回 fence2，所以這個候選要不開 K。
 - 依指示：**沒過，維持 fence2**，不重跑 C 輪。非 spec 臂改用延後釋放可以拿回 9～16 ms 的 TTFT，但這次只核准「過了才整組取代」，所以也沒有單獨換。
+
+### 第二輪：延後釋放＋prefill 只等 schedule stream（`_kL_kJ`，不開 coarse WAR；smoke 859306，單卡）——通過，PD＋EAGLE3 改用這版
+
+- 改動：
+  - `VP_PD_FENCE=3`：組 PD prefill batch 前，prefill stream 只 `wait_stream(schedule stream)`，不等 decode stream。
+  - allocator 的 `free_pages`／`release_pages` 對 prefill stream 做 `record_stream`。prefill 配置 KV 時會讀它們，之後 release 的 `torch.cat` 會換成新 tensor、丟掉舊的；不做 record_stream，舊的 storage 可能在讀完之前就被 caching allocator 回收。
+  - 再加上延後釋放（row＋KV page）。
+- 結果：
+  - (a) 8／16 req/s（各 300 個）、20 req/s（1,000 個）、(c) 4.5 req/s（300 個）全部通過。
+  - 偵測器：decode 步還在跑時重用 0 次。
+  - logprob 探針：8 個 prompt × 2 個負載，前 16 token 與 fence2 版**完全相同**。
+- PD＋E3 的 TTFT p50 對 fence2 版（857339）：
+  - 8 req/s：92 對 99 ms；16 req/s：**167 對 207 ms**。
+  - 20 req/s：403 對 351 ms（接近飽和，散布大）；(c) 4.5 req/s：660 對 584 ms。
+  - TPOT：16 req/s 5.97 對 7.32 ms；20 req/s 10.0 對 9.37 ms。
+- 判讀【已證＋推論】：
+  - 延後釋放處理了 row／slot 重用；剩下的競態是 prefill stream 讀 schedule stream 產生的 allocator tensor。只等 schedule stream 就夠，不必等整個 decode 步。
+  - 第一輪 PD＋E3 只延後釋放仍出現 `store_kvcache` 越界，與這個解釋一致；但沒有做「只等 schedule stream、不延後釋放」的對照，不能排除兩者都需要。
+- 依核准：round D 重跑 (a)(b)(c)(d)。同 job 四臂：mixed4096、mixed4096＋E3、pd_prio_go（`_kL`）、pd_prio_go＋E3（`_kL_kJ`，不 sync）。job 859347／859348／859349＋(d)。

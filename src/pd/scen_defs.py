@@ -95,4 +95,16 @@ for wl, wtag, p1, p2, pn in (("a", "a1", "pack_ea1.lst", "pack_ea2.lst", "pack_e
             "mixed4096+EAGLE3": (ME, [f"{t1}_{j2}_g0"], j2), "pd_prio_go+EAGLE3": (HE, [f"{t1}_{j2}_g1"], j2),
             "native_pd_timeslice": ("npd_p256_v3", [f"{tn}_{jn}_g0"], jn), "native_pd_mps50": ("npdmps50_p256_v3", [f"{tn}_{jn}_g1"], jn),
             "native_pd_timeslice+EAGLE3": ("npd_p256_v3_kQ3", [f"{tn}_{jn}_g2"], jn), "native_pd_mps50+EAGLE3": ("npdmps50_p256_v3_kQ3", [f"{tn}_{jn}_g3"], jn)})
+# ---- round D (2026-11-26): deferred free replaces fence2 (pd_prio_go: _kL; pd_prio_go+EAGLE3: _kL_kJ, no per-step sync)
+HL, HLE = "pdpriogo_p256_v3_kE_kL", "pdpriogo_p256_v3_kE_kQ3_kL_kJ"
+for wl, tag, pack in (("a", "h1a1", "pack_ha.lst"), ("b", "h1b1", "pack_hb.lst"), ("c", "h1c1", "pack_hc.lst"), ("d", "h1m1", "pack_hd.lst")):
+    j = _job(pack)
+    if j:
+        SCEN_C[f"D_{wl}_poisson"] = dict(label=f"({wl}) Poisson, round D: deferred free (job {j}, low+v1 grid)", ref=f"{tag}_{j}_g0", arms={
+            LC["m"]: (M, [f"{tag}_{j}_g0"], j), LC["me"]: (ME, [f"{tag}_{j}_g1"], j),
+            LC["p"]: (HL, [f"{tag}_{j}_g2"], j), LC["pe"]: (HLE, [f"{tag}_{j}_g3"], j)})
+SUPERSEDED = {f"C_{w}_poisson": f"> [!superseded] pd_prio_go 與 pd_prio_go+EAGLE3 兩欄被 round D (延後釋放，{w} 見上) 取代：這裡是 fence2 版（prefill 多等一個 decode 步）。mixed4096／mixed4096+EAGLE3／MuxWise 欄仍有效。"
+              for w in "abcd"}
+for _k in ("C_a_gamma", "C_d_gamma", "C2_a_ngram", "C2_b_ngram", "C2_c_ngram", "C3_c_overlap", "E_a_native", "E_c_native"):
+    SUPERSEDED[_k] = "> [!note] 本節的 pd_prio_go 系列臂是 fence2 版（round D 只重跑了 Poisson (a)～(d)），TTFT 偏高約一個 decode 步。"
 SCEN.update(SCEN_C)

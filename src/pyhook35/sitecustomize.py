@@ -462,8 +462,9 @@ def _install_async(cls, mod):
             self.max_prefill_bs = int(os.environ["VP_PD_MAXNEW"])   # PrefillAdder(max_prefill_bs=...) per PD prefill
             print(f"[vp_spec] PD prefill batches capped at {self.max_prefill_bs} requests", file=sys.stderr, flush=True)
         xstate = {"last_dec_ev": None, "nrec": 0, "fences": 0, "reuse": 0, "inflight_pool": None}
-        pd_fence = os.environ.get("VP_PD_FENCE") in ("1", "2")
+        pd_fence = os.environ.get("VP_PD_FENCE") in ("1", "2", "3")
         pd_fence2 = os.environ.get("VP_PD_FENCE") == "2"
+        pd_fence3 = os.environ.get("VP_PD_FENCE") == "3"
         reuse_chk = os.environ.get("VP_PD_REUSECHK") == "1"
         print(f"[vp_spec] PD prefill fence {os.environ.get('VP_PD_FENCE', 'off')}; coarse WAR barrier {os.environ.get('SGLANG_FORCE_COARSE_WAR_BARRIER', '0')}; req-pool reuse check {'on' if reuse_chk else 'off'}", file=sys.stderr, flush=True)
 
@@ -643,7 +644,19 @@ def _install_async(cls, mod):
                 # (batch prep included) is enqueued.
                 # VP_PD_FENCE=2: a fresh event on the decode (forward) stream at this point, i.e. behind every decode-side
                 # launch so far (delayed sample, merge-time drafter prefill included), and the schedule stream too.
-                if pd_fence2:
+                if pd_fence3:
+                    # pyhook35 VP_PD_FENCE=3: wait only for the schedule stream (allocator free_pages / batch-prep tensors
+                    # are produced there), not for the decode stream; meant to be used with VP_PD_DEFER=1.
+                    prefill_stream.wait_stream(torch.cuda.current_stream())
+                    # the prefill's allocation reads the allocator's free_pages / release_pages on the prefill stream;
+                    # mark their storage as used there so the caching allocator cannot recycle it on the schedule stream
+                    # (torch.cat in a later release makes a new tensor and drops the old one) before those reads finish.
+                    for _nm in ("free_pages", "release_pages"):
+                        _t = getattr(self.token_to_kv_pool_allocator, _nm, None)
+                        if isinstance(_t, torch.Tensor) and _t.is_cuda:
+                            _t.record_stream(prefill_stream)
+                    xstate["fences"] += 1
+                elif pd_fence2:
                     _fe = self.forward_stream.record_event()
                     prefill_stream.wait_event(_fe)
                     prefill_stream.wait_stream(torch.cuda.current_stream())   # the scheduler's schedule_stream

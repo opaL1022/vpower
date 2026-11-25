@@ -3545,3 +3545,26 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 - 合併進 running batch 時，由 decode 迴圈在 decode stream 上補跑 `_draft_extend_for_prefill`，再 relay。
 - 這樣就不會有兩條 thread 同時使用 drafter。代價是 draft-extend 的時間會落在 decode 步之間（drafter 只有 1 層，預估每次 < 1 ms）。
 - 比較便宜的替代方案：用一把鎖讓兩條 thread 的 drafter 呼叫互斥。但鎖的範圍要涵蓋 decode 迴圈的整個 draft／verify，會拖慢 decode。
+
+### PD＋EAGLE3 smoke 4：drafter 的 prefill 移到 decode 迴圈（`src/pyhook29`，job 854910 hgpn？，2 GPU 同 job；真實文本 (a)）
+
+**做法。**
+- prefill worker 只跑目標模型的 prefill（`target_worker.forward_batch_generation(..., capture_hidden_mode=FULL)`），把 hidden state 與取樣出的 token 留給合併時用。
+- 合併時，decode 迴圈在 decode stream 上依序做三件事：
+  - 補跑 `draft_worker._draft_extend_for_prefill`。
+  - relay：`_relay_forward_payload` 與 spec_info，future_indices＝req_pool_indices。
+  - 處理 prefill 結果，然後併入 running batch。
+- 跨 stream 讀的 tensor 有 `record_stream`。沒有用鎖。
+
+**結果。**
+- solo：TPOT 1.99 ms（同 job 的 colocate＋EAGLE3 是 1.94）。warm 的 P99 ITL 32 ms，smoke 3 是 99 ms。
+- 8 req/s：**又當掉**，這次是 device-side assert：`kvcache.cuh:209` `store_kvcache` 的 `index >= 0 && index < size_limit`，也就是 KV 寫入位置的 slot id 越界。回報位置在 `process_batch_result_decode` 的 synchronize。
+- drafter 補跑 prefill 的 GPU 時間（decode stream 上，前 100 次合併）：p50 1.88 ms、p90 2.55 ms、最大 35 ms；每次約 2,047 token。
+- logprob 探針：PD 臂在 8 req/s 當掉，沒跑到；colocate 臂有存檔（`a0pf2_854910_g1/mixed4096_p256_v3_kQ3.lp.json`）。
+
+**判讀。**
+- smoke 3 的 illegal memory access 和這次的 slot 越界，都只在「prefill 合併進一個非空的 running batch」時出現。solo（合併進空 batch）兩次都正確。
+- 這次 drafter 只在一條 thread 上跑仍然出錯，所以 smoke 3「兩條 thread 同時用 drafter」的推論不足以解釋，或者至少不是唯一原因。
+- **新的推論（未證）**：合併後的 batch 裡，新 request 某些逐 request 的 KV slot 狀態沒有對齊 spec v2 的配置，使 draft 或 verify 的 KV 寫入位置越界。這類狀態包括：EagleDraftInput 合併時的欄位、spec v2 decode 依 seq_lens 為 draft token 預先配置的 KV slot（`out_cache_loc`）、`req_to_token` 中為 draft 步保留的列。
+- 要查清楚，需要先在合併前後印出新、舊 request 的 seq_lens／`req_to_token` 尾端／`out_cache_loc`，和 SGLang 原生 overlap 路徑（colocate＋EAGLE3）同樣時點的值對照。
+- 依指示：沒過，停下回報；沒有送四臂比較。

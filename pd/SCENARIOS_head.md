@@ -105,3 +105,9 @@
       - joint @90%：MPS 6.42、時間切片 3.62，都勝過 mixed 的 1.15，但輸給 pd_prio_go 的 8.30（pd_prio_go 多 +29%）。
       - Sarathi P99 ≤5·T_iter：MPS 9.00，與 pd_prio_go 的 9.50 接近（pd_prio_go 多 +5.6%）。
       - 解讀：原生 PD 的 TBT 隔離有效（MPS 尤其明顯），但 v1 被兩件事拖累：時間切片或固定一半 SM 讓 prefill 變慢，以及 KV 傳輸。
+    - (c) 結果（858208＋858210＋858281，同節點 hgpn086）：
+      - v1 tight @90%：四個原生臂都約 1.8，mixed ≥3.5（−49% 以上）；@99%：0.58～0.65，mixed 3.03。
+      - **joint @90%：MPS 1.76（＋EAGLE3 也是 1.76）勝過 pd_prio_go 的 1.07（+64%）**，時間切片 1.28。@99% 仍是 pd_prio_go 勝（1.01 對 0.65）。
+      - Sarathi P99 ≤5·T_iter：MPS 2.00，勝過 pd_prio_go 的 1.38。
+      - 長 prompt 時，原生 PD＋MPS 的固定 SM 切分給 decode 的保護比 stream priority 更完整，但代價是 v1 只剩一半。
+    - 結論：原生 PD 搬到單卡，v1 都比 colocate 低 44～80%；在 TBT 為主的家族，(a) 輸給 pd_prio_go，(c) 的 joint／Sarathi 勝過 pd_prio_go。

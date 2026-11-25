@@ -1,0 +1,43 @@
+==== jsrvm2: wl c lrates 0.5 1 1.75 rates 1.25 2.25 3 23:45:34
+== node 25a-hgpn086 2026-11-25T23:45:34+08:00 port 32478 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=c in=8192 out=256 arms=npd_p256_v3_kQ3 rates=1.25 2.25 3 nreq=300 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 43, 148.34 W, 1980 MHz, 0x0000000000000000
+== health2: 0,0x0000000000000001,38,80.53,1.415,1440,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+   60 s load clock 1440 MHz (record only)
+== decode-attention gate 23:46:39
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.00048449612222611904, "max_rel_graph": 0.0009689922444522381, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0006281406967900693, "max_rel_graph": 0.0006281406967900693, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0011111111380159855, "max_rel_graph": 0.0011111111380159855, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 76,77,78,79,80,81,82,83 | client 84,85 ; triton 3.7.1
+== arm npd_p256_v3_kQ3 23:46:45 39, 0x0000000000000000
+   env: X=1 PYTHONPATH=/work/<user>/vp/pyhook34 VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 SGLANG_ALLOW_OVERWRITE_LONGER_CONTEXT_LEN=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 32478 --mem-fraction-static 0.80 --context-length 9216 --max-running-requests 256 --disable-radix-cache   --page-size 256  --attention-backend fa3 --speculative-algorithm EAGLE3 --speculative-draft-model-path /work/<user>/models/eagle3-qwen3-30b-a3b-2507-specforge-nex --speculative-num-steps 3 --speculative-eagle-topk 1 --speculative-num-draft-tokens 4  (taskset -c 76,77,78,79,80,81,82,83)
+   native PD: prefill :32479 (bootstrap 32481, mem 0.28) decode :32480 (mem 0.88) router :32478 backend nixl
+   prefill server healthy after ~105 s: max_total_num_tokens=92672
+   decode server healthy after ~120 s: max_total_num_tokens=577792
+   healthy=1 after ~15 s
+   npd_p256_v3_kQ3.warm uses prompt slice k0
+   npd_p256_v3_kQ3.warm rc=0 23:51:16 Output token throughput (tok/s)=895.97 Median TTFT (ms)=10690.76 Median TPOT (ms)=8.82 P99 ITL (ms)=29.81 
+   npd_p256_v3_kQ3.solo uses prompt slice k1
+   npd_p256_v3_kQ3.solo rc=0 23:52:23 Output token throughput (tok/s)=340.86 Median TTFT (ms)=150.14 Median TPOT (ms)=2.20 P99 ITL (ms)=5.66 
+   npd_p256_v3_kQ3.r0.5 uses prompt slice k2
+   npd_p256_v3_kQ3.r0.5 rc=0 23:57:02 Output token throughput (tok/s)=148.88 Median TTFT (ms)=167.97 Median TPOT (ms)=2.50 P99 ITL (ms)=10.03 
+   npd_p256_v3_kQ3.r1 uses prompt slice k3
+   npd_p256_v3_kQ3.r1 rc=0 00:00:02 Output token throughput (tok/s)=240.07 Median TTFT (ms)=330.68 Median TPOT (ms)=2.83 P99 ITL (ms)=13.43 
+   npd_p256_v3_kQ3.r1.75 uses prompt slice k4
+   npd_p256_v3_kQ3.r1.75 rc=0 00:01:45 Output token throughput (tok/s)=466.72 Median TTFT (ms)=479.07 Median TPOT (ms)=3.58 P99 ITL (ms)=17.55 
+   npd_p256_v3_kQ3.r1.25 uses prompt slice k5
+   npd_p256_v3_kQ3.r1.25 rc=0 00:06:10 Output token throughput (tok/s)=317.83 Median TTFT (ms)=394.37 Median TPOT (ms)=3.20 P99 ITL (ms)=14.39 
+   npd_p256_v3_kQ3.r2.25 uses prompt slice k6
+   npd_p256_v3_kQ3.r2.25 rc=0 00:08:44 Output token throughput (tok/s)=582.77 Median TTFT (ms)=591.33 Median TPOT (ms)=4.54 P99 ITL (ms)=21.92 
+   npd_p256_v3_kQ3.r3 uses prompt slice k7
+   npd_p256_v3_kQ3.r3 rc=0 00:10:45 Output token throughput (tok/s)=782.00 Median TTFT (ms)=1158.90 Median TPOT (ms)=7.12 P99 ITL (ms)=32.31 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"30dfcb18f6514b84
+== compare 00:10:59
+   r1    npd_p256_v3_kQ3          done=150 tpot_p50=2.83ms ttft_p50=330.7ms out_tok/s=240
+   r3    npd_p256_v3_kQ3          done=300 tpot_p50=7.12ms ttft_p50=1158.9ms out_tok/s=782
+   solo  npd_p256_v3_kQ3          done=64 tpot_p50=2.20ms ttft_p50=150.1ms out_tok/s=341
+   warm  npd_p256_v3_kQ3          done=64 tpot_p50=8.82ms ttft_p50=10690.8ms out_tok/s=896
+11M	/work/<user>/vp/e2c1_858281_g2
+== done 2026-11-26T00:10:59+08:00
+==== jsrvm2 done 00:10:59

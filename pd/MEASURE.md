@@ -3736,3 +3736,40 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
   - 同節點多個 router 搶預設的 Prometheus port；
   - MPS client 的 `CUDA_VISIBLE_DEVICES` 必須是相對於 daemon 的 0，否則看不到 GPU。
 - jsrv32 修好後重跑：(a) 858211（hgpn087）、(c) 858281（hgpn086），與同節點前一輪的 mixed／pd_prio_go 臂比較。
+
+## 「延後釋放」取代 fence2：沒過，維持 fence2（2026-11-26 凌晨；`src/pyhook35`，`_kL`；smoke 858863、858934，另有一個誤送的重複 job 858862）
+
+**做法。**
+- `VP_PD_DEFER=1`：已完成 request 的 req-pool row（`free_rows`）與 KV page 先不還給 allocator。
+  - 每次釋放時在 decode stream 記一個 event，下一輪迴圈 `query()` 完成後才真正 free；idle 前全部強制釋放。
+  - KV page 攔截的是 paged allocator 的 `_release_page_ids`。`free()`、`free_segments()`、`free_group_end()` 最後都走這裡，而 0.5.19 的 ChunkCache 用的是 `free_segments`。
+- 偵測器改成「只在上一個 decode 步還在 GPU 上跑時才算重用」。
+
+**結果。**
+- smoke 1（858863）只延後了 row：KV 攔截點放錯，攔了 `free`，KV 被延後的呼叫次數是 0。
+  - pd_prio_go 通過，PD＋EAGLE3 在 8 req/s 當掉（illegal memory access）。
+- smoke 2（858934）row 與 KV 都延後：
+  - **pd_prio_go（非 spec）通過**：
+    - 偵測器顯示 decode 步還在跑時重用 0 次；步做完之後才重用的有 70～72 次，這些是安全的。
+    - logprob 探針、greedy 輸出正常。
+    - **TTFT 回到加 fence2 之前的水準**：見下表。
+    - **KV 可用量**：延後中的 KV 最多 18,432 token，佔 pool 89.5 萬的 2.1%；延後中的 row 最多 8 個。
+  - **PD＋EAGLE3（不 sync，`_kL_kK`）在 8 req/s 當掉**。
+    - 這次是 `store_kvcache`（`kvcache.cuh:209`）的 assert `index >= 0 && index < size_limit`：**寫入 KV 時用到超出範圍的 slot 編號**。
+    - 誤送的 858862 第 3 步（(c)，換成新版 hook 後才啟動）也在 warm 就當掉。
+
+| (a) pd_prio_go | 11 req/s TTFT p50／p90 | 13 req/s TTFT p50／p90 | 13 req/s TPOT p50 |
+|--|--|--|--|
+| 不加 fence（855448，另一節點） | 112／195 | 153／270 | 14.78 |
+| fence2（857477） | 127／222 | 173／323 | 14.76 |
+| 延後釋放，只延 row（858863） | 112／198 | 150／254 | 14.68 |
+| 延後釋放，row＋KV（858934） | 116／198 | 157／266 | 15.43 |
+
+**判讀。**
+- 【已證】對 PD＋EAGLE3 來說，row 與 KV page 的重用不是唯一的競態：兩者都延後之後，仍有一個 kernel 拿到超出範圍的 slot。
+- 【推論，未證】fence2 有效的成分可能是它也讓 prefill stream 等 schedule stream（`prefill_stream.wait_stream(current_stream)`）。
+  - prefill 在自己的 stream 上配置 KV 時，會讀 allocator 的 `free_pages`。這個 tensor 是 schedule stream 上的 `torch.cat` 產生的，兩條 stream 之間沒有依賴，可能讀到還沒寫好的內容，結果就是超出範圍的 slot。
+  - 非 spec 迴圈的時序較鬆，所以沒有觸發。
+- 下一個候選（未做，要另外核准 smoke）：延後釋放，加上 prefill 只等 schedule stream（不等 decode stream）。
+  - 開 coarse WAR 時 schedule stream 會等整條 forward stream，等於又變回 fence2，所以這個候選要不開 K。
+- 依指示：**沒過，維持 fence2**，不重跑 C 輪。非 spec 臂改用延後釋放可以拿回 9～16 ms 的 TTFT，但這次只核准「過了才整組取代」，所以也沒有單獨換。

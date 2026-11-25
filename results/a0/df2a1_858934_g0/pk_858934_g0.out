@@ -1,0 +1,63 @@
+==== jsrvseq step 1 02:02:34: TAG=df2 HOOK=pyhook35 JSRV=jsrv33.job.sh LPCHECK=1 TEXT=1 VP_DG_SMS_TABLE=1 MAXRUN=256 MOECFG=/work/$USER/vp/moecfg_tuned NSOLO=64 KEEPTEXT=1 HWAIT=900 SRV_TO=6
+==== jsrvm2: wl a lrates  rates 11 13 02:02:34
+== node 25a-hgpn008 2026-11-26T02:02:34+08:00 port 31912 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=a in=2048 out=256 arms=pdpriogo_p256_v3_kE_kL_kC rates=11 13 nreq=1000 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 44, 373.69 W, 1980 MHz, 0x0000000000000000
+== health2: 0,0x0000000000000001,38,107.37,1.403,1455,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+   60 s load clock 1455 MHz (record only)
+== decode-attention gate 02:03:38
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0006188118713907897, "max_rel_graph": 0.0012376237427815795, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0006476683774963021, "max_rel_graph": 0.0006476683774963021, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0006720430101267993, "max_rel_graph": 0.0005924170836806297, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 23,26,27,32,33,60,82,83 | client 88,89 ; triton 3.7.1
+== arm pdpriogo_p256_v3_kE_kL_kC 02:03:43 38, 0x0000000000000000
+   env: PYTHONPATH=/work/<user>/vp/pyhook35 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=/work/<user>/vp/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_PGRAPH=1 VP_PDMUX_OVERLAP=1 VP_PDMUX_LOG=/work/<user>/vp/df2a1_858934_g0/pdpriogo_p256_v3_kE_kL_kC.ctl.csv VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 VP_PD_REUSECHK=1 VP_PD_DEFER=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 31912 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size -1 --enable-pdmux --pdmux-config-path /work/<user>/vp/df2a1_858934_g0/pdmux.yaml --cuda-graph-bs-prefill 128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3328 3584 3840 4096 4608 5120 5632 6144 6656 7168 7680 8192 8704 9216 9728 10240 10752 11264 11776 12288 12800 13312 13824 14336 14848 15360 15872 16384  --page-size 256    (taskset -c 23,26,27,32,33,60,82,83)
+   healthy=1 after ~156 s
+   pdpriogo_p256_v3_kE_kL_kC.warm rc=0 02:06:42 Output token throughput (tok/s)=3162.95 Median TTFT (ms)=1409.33 Median TPOT (ms)=12.91 P99 ITL (ms)=22.09 
+   kernel:       1 [vp_dec_attn] calls v3 1000 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] calls v3 1 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] installed mode v3
+   pdpriogo_p256_v3_kE_kL_kC.solo rc=0 02:08:02 Output token throughput (tok/s)=266.19 Median TTFT (ms)=37.78 Median TPOT (ms)=3.62 P99 ITL (ms)=3.93 
+   pdpriogo_p256_v3_kE_kL_kC.r11 rc=0 02:09:58 Output token throughput (tok/s)=2735.06 Median TTFT (ms)=115.71 Median TPOT (ms)=12.73 P99 ITL (ms)=20.88 
+   pdpriogo_p256_v3_kE_kL_kC.r13 rc=0 02:11:37 Output token throughput (tok/s)=3363.31 Median TTFT (ms)=156.57 Median TPOT (ms)=15.43 P99 ITL (ms)=24.39 
+   lp_probe: 8 prompts -> /work/<user>/vp/df2a1_858934_g0/pdpriogo_p256_v3_kE_kL_kC.lp.json
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"2083de013da04f93
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   log: [vp_pdmux] pdmux 'not compatible with overlap schedule' assertion removed
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled loop WITH decode-side overlap
+   log: [vp_pdmux] Scheduler.enable_overlap is thread-aware (prefill worker threads see False)
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled loop WITH decode-side overlap
+== compare 02:11:46
+   Traceback (most recent call last):
+     File "/work/<user>/vp/pd/x3_srv_cmp.py", line 13, in <module>
+       if j: print(f"{ph:5s} {a:24s} done={j.get('completed')} tpot_p50={j.get('median_tpot_ms', 0):.2f}ms ttft_p50={j.get('median_ttft_ms', 0):.1f}ms out_tok/s={j.get('output_throughput', 0):.0f}")
+                                           ^^^^^
+   AttributeError: 'list' object has no attribute 'get'
+15M	/work/<user>/vp/df2a1_858934_g0
+== done 2026-11-26T02:11:46+08:00
+==== jsrvm2 done 02:11:46
+==== jsrvseq step 2 02:11:46: TAG=df2 HOOK=pyhook35 JSRV=jsrv33.job.sh LPCHECK=1 TEXT=1 VP_DG_SMS_TABLE=1 MAXRUN=256 MOECFG=/work/$USER/vp/moecfg_tuned NSOLO=64 KEEPTEXT=1 HWAIT=900 SRV_TO=6
+==== jsrvm2: wl a lrates 8 16 rates 20 02:11:46
+== node 25a-hgpn008 2026-11-26T02:11:47+08:00 port 31742 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=a in=2048 out=256 arms=pdpriogo_p256_v3_kE_kQ3_kL_kK_kC rates=20 nreq=1000 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 36, 78.33 W, 345 MHz, 0x0000000000000001
+== health2: 0,0x0000000000000001,36,78.23,1.400,1455,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+   60 s load clock 1455 MHz (record only)
+== decode-attention gate 02:12:50
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0006510416860692203, "max_rel_graph": 0.0006510416860692203, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0006613756413571537, "max_rel_graph": 0.0006613756413571537, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.000584112131036818, "max_rel_graph": 0.0005364806856960058, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 23,26,27,32,33,60,82,83 | client 88,89 ; triton 3.7.1
+== arm pdpriogo_p256_v3_kE_kQ3_kL_kK_kC 02:12:56 39, 0x0000000000000000
+   env: PYTHONPATH=/work/<user>/vp/pyhook35 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=/work/<user>/vp/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_PGRAPH=1 VP_PDMUX_OVERLAP=1 VP_PDMUX_LOG=/work/<user>/vp/df2a1_858934_g0/pdpriogo_p256_v3_kE_kQ3_kL_kK_kC.ctl.csv VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 VP_PD_REUSECHK=1 SGLANG_FORCE_COARSE_WAR_BARRIER=1 VP_PD_DEFER=1 SGLANG_ALLOW_OVERWRITE_LONGER_CONTEXT_LEN=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 31742 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size -1 --enable-pdmux --pdmux-config-path /work/<user>/vp/df2a1_858934_g0/pdmux.yaml --cuda-graph-bs-prefill 128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3328 3584 3840 4096 4608 5120 5632 6144 6656 7168 7680 8192 8704 9216 9728 10240 10752 11264 11776 12288 12800 13312 13824 14336 14848 15360 15872 16384  --page-size 256  --attention-backend fa3 --speculative-algorithm EAGLE3 --speculative-draft-model-path /work/<user>/models/eagle3-qwen3-30b-a3b-2507-specforge-nex --speculative-num-steps 3 --speculative-eagle-topk 1 --speculative-num-draft-tokens 4  (taskset -c 23,26,27,32,33,60,82,83)
+   healthy=1 after ~174 s
+   pdpriogo_p256_v3_kE_kQ3_kL_kK_kC.warm rc=0 02:16:12 Output token throughput (tok/s)=3397.74 Median TTFT (ms)=1402.46 Median TPOT (ms)=8.75 P99 ITL (ms)=33.26 
+   kernel:       1 [vp_dec_attn] calls v3 1 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] installed mode v3
+   pdpriogo_p256_v3_kE_kQ3_kL_kK_kC.solo rc=0 02:17:09 Output token throughput (tok/s)=444.92 Median TTFT (ms)=46.33 Median TPOT (ms)=1.95 P99 ITL (ms)=5.42 
+/work/<user>/vp/jsrv33.job.sh: line 128: 3987701 Killed                  env $envp timeout ${SRV_TO:-1700} taskset -c $SRV $NSL $PY -m sglang.launch_server $BASE $extra > $OUT/$arm.server.log 2>&1
+   pdpriogo_p256_v3_kE_kQ3_kL_kK_kC.r8 rc=1 02:18:04 

@@ -1,0 +1,20 @@
+== node 25a-hgpn011 2026-11-25T19:37:26+08:00 port 31423 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=a in=2048 out=256 arms=pdpriogo_p256_v3_kE_kQ3_kR_kC pdpriogo_p256_v3_kE_kQ3_kC rates=8 16 nreq=300 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 47, 377.96 W, 1980 MHz, 0x0000000000000000
+== health2: 0,0x0000000000000001,41,107.15,1.405,1455,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+   60 s load clock 1455 MHz (record only)
+== decode-attention gate 19:38:30
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.000589622650295496, "max_rel_graph": 0.000589622650295496, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0005656108842231333, "max_rel_graph": 0.0005656108842231333, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0012820513220503926, "max_rel_graph": 0.0010245901066809893, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 4,5,6,7,12,62,63,68 | client 69,90 ; triton 3.7.1
+== arm pdpriogo_p256_v3_kE_kQ3_kR_kC 19:38:37 41, 0x0000000000000000
+   env: PYTHONPATH=/work/<user>/vp/pyhook34 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=/work/<user>/vp/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_PGRAPH=1 VP_PDMUX_OVERLAP=1 VP_PDMUX_LOG=/work/<user>/vp/a0fe_857197_g0/pdpriogo_p256_v3_kE_kQ3_kR_kC.ctl.csv VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 VP_PD_REUSECHK=1 VP_PD_FENCE=1 SGLANG_ALLOW_OVERWRITE_LONGER_CONTEXT_LEN=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 31423 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size -1 --enable-pdmux --pdmux-config-path /work/<user>/vp/a0fe_857197_g0/pdmux.yaml --cuda-graph-bs-prefill 128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3328 3584 3840 4096 4608 5120 5632 6144 6656 7168 7680 8192 8704 9216 9728 10240 10752 11264 11776 12288 12800 13312 13824 14336 14848 15360 15872 16384  --page-size 256  --attention-backend fa3 --speculative-algorithm EAGLE3 --speculative-draft-model-path /work/<user>/models/eagle3-qwen3-30b-a3b-2507-specforge-nex --speculative-num-steps 3 --speculative-eagle-topk 1 --speculative-num-draft-tokens 4  (taskset -c 4,5,6,7,12,62,63,68)
+   healthy=1 after ~186 s
+   pdpriogo_p256_v3_kE_kQ3_kR_kC.warm rc=0 19:42:04 Output token throughput (tok/s)=4000.31 Median TTFT (ms)=1455.52 Median TPOT (ms)=7.95 P99 ITL (ms)=32.07 
+   kernel:       1 [vp_dec_attn] calls v3 1 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] installed mode v3
+   pdpriogo_p256_v3_kE_kQ3_kR_kC.solo rc=0 19:43:00 Output token throughput (tok/s)=445.08 Median TTFT (ms)=45.98 Median TPOT (ms)=1.95 P99 ITL (ms)=5.40 
+/work/<user>/vp/jsrv28.job.sh: line 114: 269004 Killed                  env $envp timeout ${SRV_TO:-1700} taskset -c $SRV $NSL $PY -m sglang.launch_server $BASE $extra > $OUT/$arm.server.log 2>&1
+   pdpriogo_p256_v3_kE_kQ3_kR_kC.r8 rc=1 19:43:58 

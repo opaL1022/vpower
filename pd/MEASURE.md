@@ -3669,3 +3669,32 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 - 計分：`src/pd/score_multi.py`（v1／Sarathi m=2,3,5,10／deadline k=2,3,5／joint；`ATT=1` 另印每個 rate 的達成率）。多目錄合併用 `src/pd/score_multi_dirs.py`；總表用 `src/pd/scenarios_table.py`＋`pd/SCENARIOS_head.md`。
 - gamma 到達：`BURST=<shape>`（jsrv27），由 `src/clienthook/sitecustomize.py` 把 client 的 `np.random.exponential` 換成 gamma(k, scale/k)；CV 4 ⇒ k＝0.0625。bench_serving 0.5.19 沒有 `--burstiness`。
 - 陷阱：等待迴圈用 `squeue | grep -q .` 時，ssh 失敗會被當成「job 已結束」。要改用 `sacct` State 非空且不是 RUNNING／PENDING。
+
+## PD＋EAGLE3 不開每步 sync 的競態：定位與修正（2026-11-25 晚；smoke 857197／857243／857339，單卡；`src/pyhook34`）
+
+**定位的證據。**
+- 加了偵測器（`VP_PD_REUSECHK=1`）：PD prefill 拿到的 req-pool row，正被「還在飛」的 decode step 使用。857197 一開始就命中，例如 row 202、256。
+  - 原因：overlap 迴圈先送出 decode step i，再處理 step i−1 的結果，並釋放已完成 request 的 row／KV slot；下一輪組 prefill batch 時，這些 row／slot 馬上被分給新 request。
+  - SGLang 原生 overlap 只有一條 forward stream，重用天然有順序。我們的 prefill 在另一條 stream，所以 prefill 的 KV／`req_to_token`／`new_seq_lens_buf` 寫入會和 decode 端的讀寫並行。
+- SGLang 0.5.19 的排程端 GPU 操作在 `schedule_stream` 上（整個 event loop 在 `StreamContext(schedule_stream)` 裡）。另外有 WAR barrier（`_apply_war_barrier`），EAGLE 版用 draft runner 的 `shared_read_done_event` 當信箱。
+
+**四個變體的結果**（同一負載：(a) 真實文本 8／16 req/s，每點 300 個 request；最後一列另跑 (a) 20 req/s 1,000 個 request）：
+
+| 變體 | 做法 | 結果 |
+|--|--|--|
+| fence1（`_kR`） | prefill stream 等「上一次 decode launch 之後記錄的 event」 | 8 req/s 當掉（illegal memory access，857197） |
+| 只開 coarse WAR（`_kK`） | `SGLANG_FORCE_COARSE_WAR_BARRIER=1`：schedule stream 等整條 forward stream | 8 req/s 當掉（857243） |
+| fence2（`_kH`） | 組 prefill batch 前，在 decode stream 的**當下**記一個 event 給 prefill stream 等，也等 schedule stream。範圍涵蓋 delayed sample、合併時的 drafter prefill 等，launch event 之後才排進去的工作 | 8／16 通過，logprob 探針通過，greedy 輸出正常（857339） |
+| fence2＋coarse WAR（`_kH_kK`） | 兩者都開 | 8／16 通過（857243）；20 req/s 1,000 個也通過，(c) 4.5 req/s 300 個也通過（857339，logprob 探針都通過） |
+
+**判讀。**
+- 【已證】競態是「prefill stream 的工作」與「decode 端在 launch event 之後才排進去的工作」對**被重用的 row／slot** 的並行讀寫；只靠 WAR barrier 修不好。
+- 【未分開】是 forward stream 上 launch 之後的工作（delayed sample、relay），還是 schedule stream 上的寫入。fence2 兩者都等。
+- 【未定位】第一個出錯的 kernel：lightweight coredump 一個 19 GB，又因 server 中途被殺而不完整，cuda-gdb 讀不出來。為了不把 /work 配額吃滿，沒有再開。
+- 代價：prefill 晚一個 decode 步（數 ms）才開始。solo TPOT 1.95 ms，與不 sync 時相同；每步 sync 的版本是 2.34 ms。
+
+**採用的設定（C 輪起）。**
+- PD＋EAGLE3：`_kH_kK`（不開每步 sync）。
+- 非 spec 的 PD 臂（pd_prio_go、pd_prio_go＋ngram）也加 `_kH`：偵測器顯示同一個 row／slot 重用也會發生在非 spec 迴圈。
+  - 推論：舊 pd_prio_go 可能有極少數 token 的 KV 被正在飛的 decode 覆寫。這只影響正確性，不影響延遲。舊數字保留，C 輪改用 `_kH` 重跑。
+- 非 overlap 的 pd_prio_g 迴圈會先同步處理完 decode 結果才組下一個 batch，沒有這個問題，不加。

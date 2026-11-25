@@ -3568,3 +3568,39 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 - **新的推論（未證）**：合併後的 batch 裡，新 request 某些逐 request 的 KV slot 狀態沒有對齊 spec v2 的配置，使 draft 或 verify 的 KV 寫入位置越界。這類狀態包括：EagleDraftInput 合併時的欄位、spec v2 decode 依 seq_lens 為 draft token 預先配置的 KV slot（`out_cache_loc`）、`req_to_token` 中為 draft 步保留的列。
 - 要查清楚，需要先在合併前後印出新、舊 request 的 seq_lens／`req_to_token` 尾端／`out_cache_loc`，和 SGLang 原生 overlap 路徑（colocate＋EAGLE3）同樣時點的值對照。
 - 依指示：沒過，停下回報；沒有送四臂比較。
+
+### PD＋EAGLE3 定位（兩次 smoke 用完，job 854970、854986，各 2 GPU 同 job；合計約 27 SU）——沒有找到根因，停下
+
+**方法（`src/pyhook30`，`VP_SPEC_TRACE=1`）。**
+- 包住 `ScheduleBatch.merge_batch` 與 `eagle_utils.eagle_prepare_for_decode`。
+- 新 request 第一次併入非空 decode batch 時，印出新、舊 request 的以下欄位：
+  - prompt／output 長度、`kv_committed_len`／`kv_allocated_len`、req_pool_idx、seq_lens。
+  - `req_to_token` 在 kv_allocated_len 前後 4 格。
+  - spec_info 的型別與 future_indices。
+  - 第一次 spec decode prep 之後的同一組欄位。
+- 原生參照用 chunk4096＋EAGLE3：新 request 經 `merge_batch` 併入，mixed-chunk 則走 mix_with_running，不經過這個 hook。
+
+**smoke 1（854970）作廢**：我的 trace 讀了不存在的 `Req.req_pool_idx`，兩臂都在第一次合併時當掉。已改成從 batch 讀，並把 trace 包在 try 裡。
+
+**smoke 2（854986）的對照【已證】**
+
+| 欄位 | 原生 chunk4096＋EAGLE3，合併時 | PD＋EAGLE3，合併時 |
+|--|--|--|
+| other.forward_mode | EXTEND | EXTEND（這次改成照原生設定；原本是 SPLIT_PREFILL） |
+| spec_info／future_indices | EagleDraftInput／＝req_pool_idx | 同 |
+| 新 request 的 kv_committed／kv_allocated | 2047／2047（＝prompt 長度） | 同 |
+| 新 request 的 output 長度 | **0**（prefill 結果還沒處理） | **1**（我們在合併前就處理了 prefill 結果） |
+| req_to_token 在 kv_allocated 前後 | 連續，之後為 0 | 同 |
+| 第一次 spec prep 之後 | kv_allocated 對齊到 2304，row 延伸 | 同 |
+| 每次合併的新 request 數 | 2（chunk 4096＝2 個 prompt） | 6～8（PD 一次 prefill 多個） |
+
+- 我看得到的 KV 與 spec 欄位都和原生一致。唯一的差別是合併當下新 request 已經有 1 個 output token，原生是 0。
+- PD 臂在 8 req/s 照樣當掉：704 次 `store_kvcache` 的 `index >= 0 && index < size_limit` assert。前 4 次合併時的 `synchronize` 都沒出錯，所以越界發生在之後的某一步。
+- 原生臂 8 req/s 正常（TPOT p50 4.84 ms），logprob 探針有存檔（`a0tr2_854986_g1/chunk4096_p256_v3_kQ3.lp.json`）。PD 臂的探針沒跑到。
+
+**推論（未證，留待下次）**
+- (i)「合併前先處理 prefill 結果」和原生的順序相反。spec v2 的結果處理可能依 output 長度推算 committed 長度或 KV 釋放位置，第二次 decode 時才出現越界。
+- (ii) PD 一次合併 6～8 個新 request，原生每次 2 個，越界可能和 batch 組成有關。
+- 下一步可以照原生的順序：先合併、下一輪再處理 prefill 結果，也就是把 prefill 結果放進 overlap 的 result queue。另外在每個 decode 步之後 synchronize，抓出第一個出錯的步驟與 kernel。
+
+依指示：核准的兩次已用完，停下回報，沒有送四臂比較。

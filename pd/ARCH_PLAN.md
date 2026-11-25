@@ -112,3 +112,13 @@ PD 分離的初衷是兩個 phase 特性不同、要分開調。既有同卡 PD 
   3. 軟體旋鈕：功耗回饋控制、限制 decode 的頻寬、依 prefill 佇列切換 decode 的 SM 數。
   - 判準：並行時 prefill 的拉長倍數 ≤1.15，而且 TTFT 接近 mixed。
 - **並行線：雙份權重排列。** decode 改用一份專用的 MoE 權重排列，目標是 40 SM 只讀時 ≥85% HBM（現在只有 64%）。
+
+## 2026-11-25：speculative decoding 階段（使用者選「上限最高」）
+
+- **真實文本、同節點，相對 mixed4096 的 goodput：**
+  - colocate＋EAGLE3：(a) +20%、(b) +13%、(c) +25%。
+  - pd_prio_go（不開 spec）：(a) −22%、(b) −20%、(c) +11%。
+  - ngram 兩臂作廢：同一個 server 依序跑多個 rate 時，prompt 會重複出現，ngram 的候選累積下來，結果被高估。
+- **結構性優勢只對 ngram 成立：** 開 ngram 時 SGLang 會強制關掉 mixed-chunk；EAGLE3 則可以和 mixed-chunk 並用。
+- **PD＋ngram 修好了**（pyhook26，future_map 的序列長度）。
+- **下一步（使用者定）：** PD＋EAGLE3 的整卡 PRIO 版，預估 1～2 天。順序是 smoke 先過，再跑同節點比較。

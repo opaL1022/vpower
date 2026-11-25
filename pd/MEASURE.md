@@ -3663,3 +3663,9 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 - 結果：solo 正常（TPOT 1.95 ms）；**8 req/s 仍然 illegal memory access**。
 - 結論：跨 stream 的 tensor 生命週期與 drafter prefill 前的順序都不是（唯一的）原因。剩下的嫌疑是不開每步 sync 時，SGLang spec v2 的 overlap 機制（schedule stream、`_apply_war_barrier`、future_map 的 publish／resolve event）和我們解耦迴圈的時序不相容。依指示不再修。
 - **PD＋EAGLE3 改用每步 sync 版跑四臂比較，作為保守下界**：`VP_SPEC_SYNC=1`，用 pyhook33，比 855154 多了 record_stream 與 logprob 欄位。這一版每個 decode 步多一次 synchronize，solo TPOT 是 2.34 ms，不 sync 時是 1.95～1.96 ms，所以 PD＋EAGLE3 的數字偏低。
+
+### 多情境計分（2026-11-25）→ `pd/SCENARIOS.md`
+
+- 計分：`src/pd/score_multi.py`（v1／Sarathi m=2,3,5,10／deadline k=2,3,5／joint；`ATT=1` 另印每個 rate 的達成率）。多目錄合併用 `src/pd/score_multi_dirs.py`；總表用 `src/pd/scenarios_table.py`＋`pd/SCENARIOS_head.md`。
+- gamma 到達：`BURST=<shape>`（jsrv27），由 `src/clienthook/sitecustomize.py` 把 client 的 `np.random.exponential` 換成 gamma(k, scale/k)；CV 4 ⇒ k＝0.0625。bench_serving 0.5.19 沒有 `--burstiness`。
+- 陷阱：等待迴圈用 `squeue | grep -q .` 時，ssh 失敗會被當成「job 已結束」。要改用 `sacct` State 非空且不是 RUNNING／PENDING。

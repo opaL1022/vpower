@@ -37,7 +37,8 @@ case "${WL:-a}" in
   b) IN=512; OL=512 ;;
   c) IN=8192; OL=256; CTXLEN=${CTXLEN:-9216} ;;
   d) IN=512; OL=32 ;;   # short-output smoke / repro workload
-  e) IN=256; OL=1024 ;;   # decode-heavy (power ledger): one wave of CONC requests, then ~1000 pure decode steps
+  e) IN=256; OL=1024 ;;
+  m) IN=2048; OL=256; CTXLEN=${CTXLEN:-9216} ;;   # (d) long/short mix (TEXTPOOL x3_pool_m: 80% 512 + 20% 8192 tokens, real text)   # decode-heavy (power ledger): one wave of CONC requests, then ~1000 pure decode steps
 esac
 PORT=$((31000 + RANDOM % 2000))
 echo "== node $(hostname) $(date -Is) port $PORT model $M wl=$WL in=$IN out=$OL arms=$ARMS rates=$RATES nreq=${NREQ:-1000} moecfg=${MOECFG:-default}"
@@ -119,7 +120,8 @@ bench() {  # bench <name> <seed> <nprompts> <rate|inf> [max-concurrency]
     echo "   $1 uses prompt slice k${BENCH_K:-0}"; BENCH_K=$(( ${BENCH_K:-0} + 1 ))
   fi
   [ "${TEXT:-0}" = 1 ] && [ "${TEXTPOOL:-0}" != 1 ] && ds="--dataset-name sharegpt --dataset-path $VP_DIR/x3/x3_text_${WL:-a}${TEXTSFX:-}.json --sharegpt-output-len $OL --sharegpt-context-len ${CTXLEN:-4096}"
-  timeout ${BTO:-900} taskset -c $CLI $PY -m sglang.bench_serving --backend sglang --host 127.0.0.1 --port $PORT $ds \
+  local benv=""; [ -n "${BURST:-}" ] && benv="env PYTHONPATH=$VP_DIR/clienthook VP_GAMMA_SHAPE=$BURST"
+  timeout ${BTO:-900} $benv taskset -c $CLI $PY -m sglang.bench_serving --backend sglang --host 127.0.0.1 --port $PORT $ds \
     --num-prompts $3 --request-rate $4 $mc --seed $2 \
     --tokenizer $M --disable-tqdm --output-file $OUT/$1.json --output-details > $OUT/$1.bench.log 2>&1
   echo "   $1 rc=$? $(date +%T) $(grep -E "Output token throughput|Median TTFT|Median TPOT|P99 ITL" $OUT/$1.bench.log | awk -F: '{gsub(/ /,"",$2); printf "%s=%s ", $1, $2}')"

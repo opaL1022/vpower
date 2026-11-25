@@ -1,0 +1,44 @@
+==== jsrvm: wl m rates 4 8 12 16 20 15:04:28
+== node 25a-hgpn020 2026-11-25T15:04:28+08:00 port 32804 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=m in=2048 out=256 arms=mixed4096_p256_v3 rates=4 8 12 16 20 nreq=300 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 44, 134.71 W, 1980 MHz, 0x0000000000000000
+== health2: 0,0x0000000000000001,40,79.99,1.401,1440,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+   60 s load clock 1440 MHz (record only)
+== decode-attention gate 15:05:33
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0007142857066355646, "max_rel_graph": 0.0007142857066355646, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0009689922444522381, "max_rel_graph": 0.00048449612222611904, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0005952381179668009, "max_rel_graph": 0.0005530973430722952, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 4,5,6,7,12,13,18,19 | client 20,21 ; triton 3.7.1
+== arm mixed4096_p256_v3 15:05:41 41, 0x0000000000000000
+   env: X=1 PYTHONPATH=/work/<user>/vp/pyhook33 VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 32804 --mem-fraction-static 0.80 --context-length 9216 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size 4096 --enable-mixed-chunk  --page-size 256    (taskset -c 4,5,6,7,12,13,18,19)
+   healthy=1 after ~93 s
+   mixed4096_p256_v3.warm uses prompt slice k0
+   mixed4096_p256_v3.warm rc=2 15:07:29 
+   kernel:       1 [vp_dec_attn] calls v3 1000 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] calls v3 1 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] installed mode v3
+   mixed4096_p256_v3.solo uses prompt slice k1
+   mixed4096_p256_v3.solo rc=2 15:07:45 
+   mixed4096_p256_v3.r4 uses prompt slice k2
+   mixed4096_p256_v3.r4 rc=2 15:08:03 
+   mixed4096_p256_v3.r8 uses prompt slice k3
+   mixed4096_p256_v3.r8 rc=2 15:08:21 
+   mixed4096_p256_v3.r12 uses prompt slice k4
+   mixed4096_p256_v3.r12 rc=2 15:08:39 
+   mixed4096_p256_v3.r16 uses prompt slice k5
+   mixed4096_p256_v3.r16 rc=2 15:08:58 
+   mixed4096_p256_v3.r20 uses prompt slice k6
+   mixed4096_p256_v3.r20 rc=2 15:09:16 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"90f0c0cba67a4a93
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   log: [vp_dec_attn] installed mode v3 v6 max SM 64 v6 cfg 1402 flags 1 (BLOCK_N 128, warps 4, stages 2, min bs 32)
+   log:   0%|          | 0/36 [00:00<?, ?it/s]Capturing batches (bs=256 avail_mem=26.42 GB):   0%|          | 0/36 [00:00<?, ?it/s][vp_dec_attn] calls v3 1 v6 0 fa3 fallbacks 0
+   log: Capturing batches (bs=256 avail_mem=26.42 GB):   3%|▎         | 1/36 [00:00<00:09,  3.75it/s]Capturing batches (bs=248 avail_mem=26.41 GB):   3%|▎         | 1/36 [00:00<00:09,  3.75it/s]Capturing batches (bs=248 avail_mem=26.41 GB):   6%|▌        
+   log: Capturing batches (bs=208 avail_mem=26.40 GB):  19%|█▉        | 7/36 [00:01<00:06,  4.22it/s]Capturing batches (bs=200 avail_mem=26.40 GB):  19%|█▉        | 7/36 [00:01<00:06,  4.22it/s]Capturing batches (bs=200 avail_mem=26.40 GB):  22%|██▏      
+   log: [vp_dec_attn] fallback to FA3: bs<32
+   log: [vp_dec_attn] fallback to FA3: bs<32
+== compare 15:09:25
+180K	/work/<user>/vp/a0sdgm1_855685_g0
+== done 2026-11-25T15:09:25+08:00
+==== jsrvm done 15:09:25

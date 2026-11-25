@@ -894,6 +894,13 @@ coordinator 決定：
 - 兩側都用同樣的網格點數與 request 數。
 - 報告兩個數字：每側最強之間的成績 %（正值代表 PD 較好），以及每側最強的設定名稱。
 
+## 多情境計分（2026-11-25；詳見 `pd/SCENARIOS.md`）
+
+- 四臂（mixed4096、mixed4096+EAGLE3、pd_prio_go、pd_prio_go+EAGLE3_sync 下界）在 (a)(b)(c)(d)×Poisson／gamma CV4×v1／Sarathi／deadline／joint 下的 goodput。新跑：(d) 長短混合 Poisson 856513，gamma (a) 856572／856576，gamma (d) 856654／856752。
+- v1 tight：(a)(b) mixed+E3 勝；(c) PD+E3 下界勝 +7.2%；(d) mixed 與 mixed+E3 打平，PD 落後。
+- 嚴格家族在 Poisson 下網格太高，多數判不了；(d) 只有 pd_prio_go 在 3～4 req/s 通過 joint。
+- gamma (d) 達成率對 rate 是平的（約 0.5～0.65），goodput 沒有意義，改比固定 rate 的達成率：mixed 最高。
+
 ## 限制
 
 - **兩段式網格的第一段在 decode 重的負載會高估。** 每點 300 個 request 太短：(b) 在 32 req/s 只送 9 秒，系統還沒穩態，每臂都 ≥92% 達標。round I (b) 的第二段因此改用 round H 的交叉點來放。

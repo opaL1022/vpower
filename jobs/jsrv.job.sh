@@ -114,7 +114,11 @@ bench() {  # bench <name> <seed> <nprompts> <rate|inf> [max-concurrency]
   nswin $1
   spywin $1
   local ds="--dataset-name random-ids --random-input-len $IN --random-output-len $OL --random-range-ratio 1.0"
-  [ "${TEXT:-0}" = 1 ] && ds="--dataset-name sharegpt --dataset-path $VP_DIR/x3/x3_text_${WL:-a}${TEXTSFX:-}.json --sharegpt-output-len $OL --sharegpt-context-len ${CTXLEN:-4096}"
+  if [ "${TEXTPOOL:-0}" = 1 ]; then   # non-overlapping prompt slice per phase of this server run (k = 0, 1, ...)
+    ds="--dataset-name sharegpt --dataset-path $VP_DIR/x3/x3_pool_${WL:-a}_k${BENCH_K:-0}.json --sharegpt-output-len $OL --sharegpt-context-len ${CTXLEN:-4096}"
+    echo "   $1 uses prompt slice k${BENCH_K:-0}"; BENCH_K=$(( ${BENCH_K:-0} + 1 ))
+  fi
+  [ "${TEXT:-0}" = 1 ] && [ "${TEXTPOOL:-0}" != 1 ] && ds="--dataset-name sharegpt --dataset-path $VP_DIR/x3/x3_text_${WL:-a}${TEXTSFX:-}.json --sharegpt-output-len $OL --sharegpt-context-len ${CTXLEN:-4096}"
   timeout ${BTO:-900} taskset -c $CLI $PY -m sglang.bench_serving --backend sglang --host 127.0.0.1 --port $PORT $ds \
     --num-prompts $3 --request-rate $4 $mc --seed $2 \
     --tokenizer $M --disable-tqdm --output-file $OUT/$1.json --output-details > $OUT/$1.bench.log 2>&1
@@ -122,6 +126,7 @@ bench() {  # bench <name> <seed> <nprompts> <rate|inf> [max-concurrency]
 }
 PGBS_DENSE="128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3328 3584 3840 4096 4608 5120 5632 6144 6656 7168 7680 8192 8704 9216 9728 10240 10752 11264 11776 12288 12800 13312 13824 14336 14848 15360 15872 16384"
 for arm in $ARMS; do
+  BENCH_K=0
   envp="X=1"; extra=""; base=${arm%_r2}; ov=""; v3=""
   # prefill-share knobs (pyhook17): trailing _kBeq/_kBgt (boost), _kY<k> (yield every k decode steps), _kT<q> (trigger);
   # P6 (pyhook18): _kP (on), _kA<alpha>, _kS1 (shrink chunk to the TBT budget); thresholds from VP_P6_TTFT_MS / VP_P6_TBT_MS (pack line)

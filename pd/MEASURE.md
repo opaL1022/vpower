@@ -3634,3 +3634,23 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
   - 推論：PD＋EAGLE 的 prefill 不經過 `run_batch`，少了它在 `return_logprob` 時補上的 `extend_input_len_per_req`／`extend_logprob_start_len_per_req`（`scheduler.py` 約 4188～4204 行）。
   - 這是 logprob 的配線，和 KV／spec 的正確性無關。修法很小，但核准的兩次已用完，沒有再送。
 - 狀態：**8 req/s 通過；logprob 探針與四臂比較待下一次核准**。不記成「暫停」，因為主要的正確性問題已經找到並修好。
+
+### PD＋EAGLE3 最後一次 smoke（`src/pyhook32`，job 855276，單卡；不開每步 sync）——沒過，停下
+
+- 改動：補上 `extend_input_len_per_req`／`extend_logprob_start_len_per_req`；關掉 `VP_SPEC_SYNC`。
+- 結果：
+  - solo 通過：TPOT 1.96 ms，colocate＋EAGLE3 是 1.94。
+  - 8 req/s 當掉：**CUDA illegal memory access**，回報位置在 `process_batch_result_decode`。沒有 KV slot assert。
+  - logprob 探針沒跑到。
+- **判讀【已證＋推論】**：
+  - 855154（開每步 sync）8 req/s 兩臂都通過；855276（不開）當掉。所以「先合併、再處理 prefill 結果」修掉了 slot 越界，但還有一個要靠每步 synchronize 才不會發生的 **GPU stream 順序／記憶體重用競態**。
+  - 推論的嫌疑（未證）：PD prefill batch 的 tensor 在 prefill stream（worker thread）上配置，合併後在 decode stream 上被 drafter 的 prefill、合併後的 decode 讀取，卻沒有 `record_stream`。例如 `out_cache_loc`、`input_ids`、`req_pool_indices`、`seq_lens`、logits／hidden 之外的結果 tensor。被釋放時，caching allocator 會把它們立刻還給 prefill stream 重用，而 decode stream 上的 kernel 可能還在讀。
+  - 目前只對 hidden state 與 next_token_ids 做了 `record_stream`。
+- **已排除**：
+  - drafter 被兩條 thread 同時使用：smoke 4 起 drafter 只在 decode thread 上跑，仍會出錯。
+  - 合併數量：855154 不限與限 2 個都通過。
+  - 合併時的 KV／spec 欄位不一致：逐格對照與原生相同（854986）。
+  - 合併順序：改成原生順序後 slot 越界消失（855154）。
+- **剩下的嫌疑**：跨 stream 的 tensor 生命週期（上面的 record_stream），以及 drafter prefill 和 decode stream 上前一步 verify 之間的順序。
+- 依指示：smoke 沒過，停下回報；沒有送四臂比較。
+- 四臂比較需要的「每個 rate 用不重疊 prompt 段」已經準備好：nano4 `x3/x3_pool_{a,b,c}_k{0..7}.json`，每段 1,000 個 prompt，用 jsrv25 的 `TEXTPOOL=1`。

@@ -8,7 +8,8 @@
   - **碼**＝已讀碼確認，附 `檔案:行`，路徑相對該 repo 根目錄；
   - **文**＝文件確認，指官方文件、README、論文全文或 PR 內文；
   - **推**＝推論；
-  - **未查到**＝查過但沒找到，不代表不存在。
+  - **未查到**＝查過但沒找到，不代表不存在；
+  - 表格中的「—」＝不適用，或該系統沒有公開碼、這一欄無從查起。
 - arXiv 論文內容大多經 WebFetch 摘要取得，沒有逐字核對。
 - 「最近 commit」：
   - 大型 monorepo 給的是**最後一次動到 PD 相關路徑**的 commit（`gh api repos/<r>/commits?path=<dir>`），不是 HEAD。
@@ -17,17 +18,27 @@
 - 我們的條件：單張 H200（Hopper，141 GB）、Qwen3-30B-A3B FP8、SGLang 0.5.19、沒有 root；`cuDriverGetVersion` 回報 13000。
   - nano4 上一般帳號可以自己起 MPS daemon，已實測（`README.md:78`，M0／M0b）。
   - green context 不需要 root，已實測（`pd/PORT_SPEC.md:119`）。
+- 我們的兩個臂（定義見 `pd/A0.md:564,829`）：
+  - `pd_prio_go`：單一 process 的解耦 pdmux 迴圈，**整卡、不切 SM**。靠 decode 高優先權 stream 讓 decode 先跑，prefill 走 CUDA graph，decode 端開 overlap schedule。
+  - colocate：`mixed4096`，也就是 SGLang 的 `--chunked-prefill-size 4096 --enable-mixed-chunk`。
+  - 有切 SM 的是另一個臂 `pd_spread_g`，固定 68｜64 的 green ctx 切分。
 
 ---
 
 ## 0. 結論先講
 
 1. **總共盤點 50 個系統**：框架與基礎設施 13 個、跨卡研究原型 22 個、同卡（含部分同卡與 kernel 層）15 個。
-2. **真正在同一張卡上切 SM 做 P/D、而且有公開碼的，只有 5 個：**
+2. **整個 P/D 都放在同一張卡上切 SM、有公開碼、而且是原創系統的，有 5 個**（不計複本與只有部分同卡的系統）：
    - SGLang pdmux（＝MuxWise 公開版）、MuxWise fork：green context；
    - Bullet：libsmctrl＋MPS；
    - semi-PD：MPS；
    - MuxServe：MPS，但它是多模型設計。
+
+   另有公開碼但不符合上述條件的：
+   - BulletServe：Bullet 的複本；
+   - Adrenaline：只有卸載過來的 decode attention 和 prefill 同卡，用 MPS 70／30；
+   - NanoFlow：用 green ctx 切 operator，不是切 P/D；
+   - POD-Attention：kernel 內融合，不切 SM。
 
    其中能在 H200＋Qwen3-30B-A3B 上小成本跑的**只有 SGLang 0.5.19 pdmux**，也就是我們 `pd_prio` 系列的基底。
    DuetServe、Nexus、RAPID-Serve、AgentServe、ConfluxServe、ExpertPlex 都**未查到公開碼**。
@@ -36,7 +47,8 @@
    - **Dynamo＋SGLang**：`gpu_1` pre-merge 測試，用 nixl 傳輸；
    - **TensorRT-LLM**：H100 單卡 disagg 測試，含 Qwen3-8B-FP8 與 Eagle3。
 
-   所以「跨卡 PD 在單卡上用兩個 process 模擬」有官方先例。不開 MPS 時兩個 process 是時間切片；開 MPS 可以設啟動時固定的 SM 百分比。
+   所以「跨卡 PD 在單卡上用兩個 process 模擬」有官方先例，但兩個先例都不是我們的版本組合（Dynamo 綁 SGLang 0.5.23，見 #6）。SGLang 0.5.19＋`sglang_router` 在同卡上能不能跑是**推論**，要上 nano4 確認。
+   不開 MPS 時兩個 process 是時間切片；開 MPS 可以設啟動時固定的 SM 百分比。
 4. **建議納入比較（第 5 節）：**
    1. SGLang 0.5.19 原生 PD 放在同一張卡，分無 MPS 與 MPS 兩個子臂；
    2. vLLM NixlConnector 同卡；
@@ -48,13 +60,13 @@
 
 | # | 系統 | repo／最近 commit（PD 路徑） | 同卡／跨卡；切 SM | 基底引擎與版本 | Qwen3 MoE／FP8／Hopper | 單張 H200 | root／sudo | PD 下的 spec decoding | 工作量 |
 |---|---|---|---|---|---|---|---|---|---|
-| 1 | **SGLang PD disaggregation** | [sgl-project/sglang](https://github.com/sgl-project/sglang)；`python/sglang/srt/disaggregation/` 2026-11-25 | 跨卡設計，不切 SM | SGLang 本身；0.5.19 已內建（`--disaggregation-mode prefill/decode`） | MoE：`models/qwen3_moe.py`【碼】。PD 路徑上有 FP8 與 A3B-MoE 的 CI（`test_disaggregation_dsv4.py`、`test_disaggregation_hybrid_attention.py`，跑在 8-gpu-h200）【碼】。Qwen3-30B-A3B-FP8＋PD 本身沒有測試【推：可行】 | **可行，有官方先例**。Dynamo CI 的 `disaggregated_same_gpu` 在單卡上跑 SGLang P＋D、nixl 傳輸（dynamo `tests/serve/test_sglang.py:333-352`，`gpu_1`、pre_merge）【碼】。0.5.19 的傳輸後端：`mooncake/nixl/ascend/fake/mori/mooncake_tcp`（`srt/server_args.py:253-260`）【碼】 | 不需要。`mooncake_tcp`／nixl 不用 RDMA；mooncake 用 P2PHANDSHAKE，不需要 etcd（`mooncake_transfer_engine.py:210-215`）【碼】 | **有**：EAGLE／EAGLE3／DFlash。prefill 把 draft 輸入一起傳給 decode（`disaggregation/prefill.py:725-770`、`decode.py:2164`）【碼】；PD＋EAGLE3 有測試（`test_disaggregation_basic.py:239-249`）【碼】。唯一不相容的是 decode 端 radix cache 加 spec（`arg_groups/pd_disaggregation_hook.py:89-94`）【碼】 | **小**：同一個版本，只差啟動參數加一個 router |
+| 1 | **SGLang PD disaggregation** | [sgl-project/sglang](https://github.com/sgl-project/sglang)；`python/sglang/srt/disaggregation/` 2026-11-25 | 跨卡設計，不切 SM | SGLang 本身；0.5.19 已內建（`--disaggregation-mode prefill/decode`） | MoE：`models/qwen3_moe.py`【碼】。PD 路徑上有 FP8 與 A3B-MoE 的 CI（`test_disaggregation_dsv4.py`、`test_disaggregation_hybrid_attention.py`，跑在 8-gpu-h200）【碼】。Qwen3-30B-A3B-FP8＋PD 本身沒有測試【推：可行】 | **有先例，但版本不同**。Dynamo CI 的 `disaggregated_same_gpu` 在單卡上跑 SGLang P＋D、nixl 傳輸（dynamo `tests/serve/test_sglang.py:333-352`，`gpu_1`、pre_merge）【碼】。但它跑的是 Dynamo main 綁的 SGLang 0.5.23，前面是 Dynamo 自己的 frontend，不是 `sglang_router`；0.5.19 同卡可行是【推】。0.5.19 的傳輸後端：`mooncake/nixl/ascend/fake/mori/mooncake_tcp`（`srt/server_args.py:253-260`）【碼】 | 不需要。`mooncake_tcp`／nixl 不用 RDMA；mooncake 用 P2PHANDSHAKE，不需要 etcd（`mooncake_transfer_engine.py:210-215`）【碼】 | **有**：EAGLE／EAGLE3／DFlash。prefill 把 draft 輸入一起傳給 decode（`disaggregation/prefill.py:725-770`、`decode.py:2164`）【碼】；PD＋EAGLE3 有測試（`test_disaggregation_basic.py:239-249`）【碼】。唯一不相容的是 decode 端 radix cache 加 spec（`arg_groups/pd_disaggregation_hook.py:89-94`）【碼】 | **小**：同一個版本，只差啟動參數加一個 router |
 | 2 | **vLLM NixlConnector** | [vllm-project/vllm](https://github.com/vllm-project/vllm)；`vllm/distributed/kv_transfer/kv_connector/v1/nixl/` 2026-11-23 | 跨卡設計 | vLLM v1（最新 release v0.34.0） | `Qwen3MoeForCausalLM` 有註冊（`models/registry.py:205`）、`quantization/fp8.py`【碼】；Hopper 是主力平台【文】 | **腳本設計上允許**：`tests/v1/kv_connector/nixl_integration/run_accuracy_test.sh:218-230` 用 `% num_gpus` 讓 decode 疊到 prefill 的卡上；L277-286 註解要求先等 P 起好再起 D【碼】。CI 只看到 2／4 卡 job【推】。同卡會不會走 UCX cuda_ipc，文件互相矛盾，要看 `UCX_PROTO_INFO=y` 實跑確認【文】 | 不需要【文】 | **有**：P、D 相容性 hash 含 EAGLE／MTP（`docs/features/nixl_connector_compatibility.md:78-101`）；測試 `config_sweep_spec_decode_test.sh`【碼】 | **中**：要另裝 vLLM＋nixl；引擎不同，結果會混入 kernel 差異 |
 | 3 | vLLM LMCacheConnectorV1／LMCacheMPConnector | [LMCache/LMCache](https://github.com/LMCache/LMCache)，`lmcache/` 2026-11-25；vLLM 端 `kv_connector/v1/lmcache_connector.py` | 跨卡設計 | vLLM＋LMCache v0.5.8 | 同 vLLM | 文件範例都是 GPU0／GPU1，同卡未查到 | 未查到 | 未查到 | **中～大**：in-process 模式已 deprecated；MP 模式要 5 個 process，P→D 實際仍走 NixlConnector【文】 |
 | 4 | vLLM P2pNcclConnector | 已在 [PR #44854](https://github.com/vllm-project/vllm/pull/44854) 移除（2026-06-08）【文】 | 跨卡 | — | — | 不可行：NCCL 拒絕兩個 rank 落在同一張卡（`Duplicate GPU detected`；只有論壇證據）【文】 | — | — | 不建議 |
-| 5 | vLLM MooncakeConnector | `kv_connector/v1/mooncake/mooncake_connector.py` | 跨卡 | vLLM | 同 vLLM | `mooncake_protocol` 預設 `rdma`（`mooncake_connector.py:1410-1411`）【碼】；改 tcp 理論可行【推】 | RDMA 預設要 `nvidia-peermem`（載入要 root）；可設 `WITH_NVIDIA_PEERMEM=0` 改走 DMA-BUF【文】 | 未查到 | 中 |
+| 5 | vLLM MooncakeConnector | `vllm/distributed/kv_transfer/kv_connector/v1/mooncake/` 2026-11-25 | 跨卡 | vLLM | 同 vLLM | `mooncake_protocol` 預設 `rdma`（`mooncake_connector.py:1410-1411`）【碼】；改 tcp 理論可行【推】 | RDMA 預設要 `nvidia-peermem`（載入要 root）；可設 `WITH_NVIDIA_PEERMEM=0` 改走 DMA-BUF【文】 | 未查到 | 中 |
 | 6 | **NVIDIA Dynamo** | [ai-dynamo/dynamo](https://github.com/ai-dynamo/dynamo)；`examples/backends/sglang/launch/disagg_same_gpu.sh` 2026-10-06 | 跨卡為主，**有官方同卡腳本**。不切 SM，只限制每個 worker 的 KV token 上限（`examples/backends/sglang/launch/disagg_same_gpu.sh:60-76`）【碼】 | 只是 frontend／router，KV 傳輸交給引擎。main 綁 `sglang==0.5.23`、`vllm==0.34.0`、`tensorrt-llm==1.4.0rc4`（`pyproject.toml:57,68,81`）【碼】 | 依底層引擎；CI 用 Qwen3-0.6B【碼】 | **可行**：SGLang 同卡測試見 #1；vLLM 也有同卡測試；TRT-LLM 同卡測試目前被 skip（`tests/serve/test_trtllm.py:164-170`）【碼】。腳本用 `--enable-memory-saver`，但註解說它的 preload 綁 `libcudart.so.12`，CUDA 13 image 要設 `DYN_SGLANG_DISABLE_MEMORY_SAVER=1`（`disagg_same_gpu.sh:66-72`）【碼】 | 不需要：`DYN_DISCOVERY_BACKEND=file` 可以不用 etcd／NATS（`lib/runtime/src/distributed.rs:1186-1190`）【碼】 | SGLang 版 spec decoding 文件寫 disagg 要兩張卡（`docs/.../speculative-decoding-with-sglang.md:14`）【文】；同卡加 spec 未查到 | **小～中**：只支援當前與前一版 SGLang（`components/src/dynamo/sglang/_compat.py:12`）【碼】，0.5.19 只有一個 dev tag 綁定；而且對 SGLang 而言本質就是 #1 外面多包一層 |
-| 7 | **Mooncake**（Transfer Engine／Store） | [kvcache-ai/Mooncake](https://github.com/kvcache-ai/Mooncake)；`mooncake-transfer-engine/` 2026-11-24 | **不是 serving 系統**，是 KV 傳輸層與 KV store，不切 SM | 已作為 SGLang 0.5.19 的傳輸後端內建（`srt/environ.py:763` 預設 `MOONCAKE_PROTOCOL=rdma`）【碼】 | 與模型無關 | 同卡三條路：(a) `mooncake_tcp`，GPU→DRAM→GPU，文件實測約 1.3 GB/s；(b) `MC_INTRANODE_NVLINK=true`，走 cudaIpc，同卡的 P2P 檢查已註解掉（`intranode_nvlink_transport.cpp:387`）【碼】，但只收 `cudaMalloc` 配的記憶體，`expandable_segments`／VMM 不行（`docs/source/getting_started/supported-protocols.md:394`）【文】；(c) RDMA loopback | TE 不需要 root；hugepage 只有 Store／HiCache 要（要 sudo sysctl）【文】 | 不適用（由 SGLang 決定） | **小**：在 #1 裡換 backend |
+| 7 | **Mooncake**（Transfer Engine／Store） | [kvcache-ai/Mooncake](https://github.com/kvcache-ai/Mooncake)；`mooncake-transfer-engine/` 2026-11-24 | **不是 serving 系統**，是 KV 傳輸層與 KV store，不切 SM | 已作為 SGLang 0.5.19 的傳輸後端內建（`srt/environ.py:763` 預設 `MOONCAKE_PROTOCOL=rdma`）【碼】 | 與模型無關 | 同卡三條路：(a) `mooncake_tcp`，GPU→DRAM→GPU，文件實測約 1.3 GB/s；(b) Mooncake 端設 `MC_INTRANODE_NVLINK=true`，走 cudaIpc，同卡的 P2P 檢查已註解掉（Mooncake HEAD `intranode_nvlink_transport.cpp:387`）【碼】，但只收 `cudaMalloc` 配的記憶體，`expandable_segments`／VMM 不行（`docs/source/getting_started/supported-protocols.md:394`）【文】。SGLang 0.5.19 端對應的開關 `SGLANG_MOONCAKE_CUSTOM_MEM_POOL=INTRA_NODE_NVLINK` 只把第一個輸出 token 的 metadata buffer 放到 cuda（`srt/disaggregation/utils.py:325-326`），不建自訂 allocator（`srt/disaggregation/mooncake/utils.py:58-59`）【碼】。傳輸層實際選哪條路由裝在 nano4 上的 Mooncake 版本決定，未查到【推】；(c) RDMA loopback | TE 不需要 root；hugepage 只有 Store／HiCache 要（要 sudo sysctl）【文】 | 不適用（由 SGLang 決定） | **小**：在 #1 裡換 backend |
 | 8 | **TensorRT-LLM disaggregated serving** | [NVIDIA/TensorRT-LLM](https://github.com/NVIDIA/TensorRT-LLM)；`tensorrt_llm/_torch/disaggregation/` 2026-11-24；`tests/.../test_disaggregated_single_gpu.py` 2026-11-17 | 跨卡為主，**CI 有同卡測試**。不切 SM：repo 裡的 green context 只用在模型內部（`minimax_m3/ops/green_partition.py`），與 PD 無關【碼】 | 自家 PyTorch backend，1.4.0rc5；要 torch 2.14、`cuda-python>=13`、mpi4py（`requirements.txt:10,18,37`）【碼】 | **Qwen3MoE 支援 disagg**，spec 欄是 EAGLE-3（`docs/source/models/supported-models.md:55,99`）【文】。H100 CI 跑 `TestQwen3_30B_A3B::test_fp8_block_scales`（`l0_h100.yml:461-462`）【碼】 | **可行，有官方測試**：`test_disaggregated_single_gpu.py:435` 註解 "Both engines share one GPU"；H100 pre-merge 跑 `test_disaggregated_simple_qwen3[...-Qwen3-8B-FP8]`（`l0_h100.yml:224-227`）；Hopper 上設 `UCX_TLS=^ib,gdr_copy`，保留 cuda_ipc（`test_disaggregated_single_gpu.py:83-95`）【碼】 | 不需要 root【推】；要 MPI 與支援 CUDA 13 的驅動（nano4 現況未查到）；通常用 NGC 容器，nano4 有沒有 enroot／apptainer 未查到 | **有**：單卡 disagg＋Eagle3 測試 `test_disaggregated_spec_dec_batch_slot_limit[...Qwen3-8B-eagle3...]`（`l0_h100.yml:229`）【碼】 | **大**：整套引擎另裝，依賴版本和我們的環境差很多 |
 | 9 | LMDeploy PD | [InternLM/lmdeploy](https://github.com/InternLM/lmdeploy)；`lmdeploy/pytorch/disagg/` 2026-10-19 | 跨卡；README 範例 P 用 GPU0、D 用 GPU1（`lmdeploy/pytorch/disagg/README.md:36-38`）【碼】 | PytorchEngine 0.18.0 | Qwen3 在支援表上【文】；blocked FP8 MoE kernel＋`qwen3_moe.py:47` 會傳 `quant_config`【碼】；Hopper 沒有明確證據 | **難**：預設走 RDMA＋GPUDirect（`config.py:66-68`），TCP 只寫了 TODO（`config.py:71-72`），Mooncake 後端寫死 `'rdma'`（`backend/mooncake.py:108-109`）【碼】。NVLink 要 DLSlime 從原始碼開 `BUILD_NVLINK=ON` 編（預設 OFF）【碼】，同卡理論可行【推】 | RDMA 路線要 `nv_peer_mem` 核心模組（要管理員）；NVLink 路線不需要【推】 | 未查到 | **大** |
 | 10 | llm-d | [llm-d/llm-d](https://github.com/llm-d/llm-d)；`guides/pd-disaggregation/` 2026-11-25 | 跨卡；只做路由與編排，傳輸交給引擎的 connector【文】 | release 版 vLLM v0.31.0、SGLang v0.5.22【碼：kustomization】 | NVIDIA 驗證組態：H200、gpt-oss-120b、1P＋1D 共 5 卡【文】 | 沒有單卡組態 | **需要**：k8s＋LeaderWorkerSet；不用 k8s 的指南也要 docker 與 `sudo mkdir /etc/epp`【文】 | 跟著引擎走 | **大**，而且沒有新的 PD 機制 |
@@ -101,7 +113,7 @@
 
 | # | 系統 | repo／最近 commit | 切 SM 方式；比例 | 基底引擎與版本 | Qwen3 MoE／FP8／Hopper | 單張 H200 | root | spec | 工作量 |
 |---|---|---|---|---|---|---|---|---|---|
-| 36 | **SGLang pdmux**（＝MuxWise 公開版） | sgl-project/sglang：tag v0.5.4.post2～v0.5.23 都有 `srt/multiplex/`；main 在 [PR #43898](https://github.com/sgl-project/sglang/pull/43898)（2026-10-30）移除【文】 | green ctx，sm_90 以 8 SM 為倍數；預建 G 組，**依 decode batch size 查表**換組（`pdmux_context.py:55,104`；`multiplexing_mixin.py:214`）【碼，PORT_SPEC §1.1】 | SGLang 0.5.19 | MoE 有 `forward_split_prefill`（`qwen3_moe.py:1029`）【碼】；FP8 用原生支援；H200 上我們的 A0 已經跑過 30B【實測】 | **可以**（要先套 `VP_PDMUX_FIX`，原樣會 AttributeError，見 PORT_SPEC） | 不需要 | 不支援：EAGLE draft graph 寫 `enable_pdmux=False`（`eagle_draft_cuda_graph_runner.py:141`）、adaptive spec 明確拒絕（`speculative/adaptive_spec_params.py:84-87`）【碼】 | **小**（已在用，就是我們的 `pd_prio` 基底） |
+| 36 | **SGLang pdmux**（＝MuxWise 公開版） | sgl-project/sglang tag v0.5.19（`0bcd822`，2026-09-03）；tag v0.5.4.post2～v0.5.23 都有 `srt/multiplex/`；main 在 [PR #43898](https://github.com/sgl-project/sglang/pull/43898)（2026-10-30）移除【文】 | green ctx，sm_90 以 8 SM 為倍數；預建 G 組，**依 decode batch size 查表**換組（`pdmux_context.py:55,104`；`multiplexing_mixin.py:214`）【碼，PORT_SPEC §1.1】 | SGLang 0.5.19 | MoE 有 `forward_split_prefill`（`qwen3_moe.py:1029`）【碼】；FP8 用原生支援；H200 上我們的 A0 已經跑過 30B【實測】 | **可以**（要先套 `VP_PDMUX_FIX`，原樣會 AttributeError，見 PORT_SPEC） | 不需要 | 不支援：EAGLE draft graph 寫 `enable_pdmux=False`（`eagle_draft_cuda_graph_runner.py:141`）、adaptive spec 明確拒絕（`speculative/adaptive_spec_params.py:84-87`）【碼】 | **小**（已在用，就是我們的 `pd_prio` 基底） |
 | 37 | MuxWise fork（ASPLOS'26） | [ykcombat/sglang](https://github.com/ykcombat/sglang) `slo_config`，2025-12-15（UTC），只有一個 commit | 同 pdmux，另加兩份 yml 查表；論文的 TBT 預測與 SLO 調比例不在碼裡【碼，PORT_SPEC】 | SGLang 0.5.3rc0 | MoE 有 `forward_split_prefill`（`qwen3_moe.py:705`）【碼】；作者用 H200 NVL【文】 | 可以，但要另建 torch 2.6 環境【碼，PORT_SPEC】 | 不需要 | 同 pdmux【推】；LMSYS blog 列為 future work【文】 | 中；演算法與 #36 相同，比了等於重跑 |
 | 38 | Bullet（ASPLOS'26） | [zejia-lin/Bullet](https://github.com/zejia-lin/Bullet) 2026-09-23 | libsmctrl TPC mask＋MPS；固定比例要 `--disable-overlap-schedule`；動態模式需要的 predictor .so 不在 repo【碼，PORT_SPEC §3】 | SGLang 0.4.9 | 有 `qwen3_moe.py`，但 decode 端清權重的程式被註解掉（`models/qwen3_moe.py:589-595`），推論 30B 會載兩份權重；論文跑 Qwen3-235B-FP8【文】 | **原樣不行**：TPC 表沒有 h200，import 時 KeyError；內附 libsmctrl 在 driver 13000 上會 abort【碼】 | MPS 不需要；`start_mps.sh` 會 `chmod 777`，要改 | 不支援：`bullet/req_rpc.py:163,275` 寫死 `SpeculativeAlgorithm.NONE`【碼】 | **大** |
 | 39 | semi-PD | [infinigence/Semi-PD](https://github.com/infinigence/Semi-PD) 2025-12-25 | MPS `ACTIVE_THREAD_PERCENTAGE`（P80／D100，可重疊），啟動時固定【碼，PORT_SPEC §4】 | SGLang 0.4.4.post1 | 沒有 Qwen3：`models/` 只有 qwen2／qwen2_moe【碼】；有 `w8a8_fp8.py`【碼】；論文用 H200 跑 DeepSeek-V3 FP8【文】 | 原樣不行：沒有 model 檔，依賴太舊 | 腳本用 sudo；單使用者 MPS 不需要 | 不支援：`managers/scheduler.py:273-275` assert "EAGLE is not supported in semi-PD mode"【碼】 | **大** |
@@ -142,9 +154,13 @@
 
 ### 4.2 本次查到、與既有文件不一致的地方（這次只記錄，沒有改那些檔案）
 
+第一點的 PR 狀態與 tag 內容已用 `gh` 複核；其餘三點是 subagent 讀碼或讀論文的回報，未複核。
+
+
 - **pdmux 沿革**（`PORT_SPEC.md`）：
-  - PR #10692 是 PoC，關閉未合併；真正落地的是 #11592，被 #12267 revert，再由 #12275（2025-10-31）重新合併，最早出現在 v0.5.4.post2／v0.5.5。
-  - #43898 在 2026-10-30 從 main 移除 pdmux；v0.5.23 的分支點早於移除，所以**所有已發布的 tag 都還有 pdmux**【文：gh api】。
+  - PR #10692 是 PoC，關閉未合併（`gh pr view`：state CLOSED、mergedAt null）【文，已複核】。
+  - 真正落地的是 #11592，被 #12267 revert，再由 #12275 重新合併（mergedAt 2025-10-31，已複核）；最早出現在 v0.5.4.post2／v0.5.5（未複核）。
+  - #43898 在 2026-10-30 合併，從 main 移除 pdmux（已複核）。v0.5.23 的 `python/sglang/srt/multiplex/` 仍有 `multiplexing_mixin.py`、`pdmux_context.py`，main 上這個目錄已經 404（已複核）。所以**已發布的 tag 都還有 pdmux**。
 - **libsmctrl**（`PORT_SPEC.md`）：說它在 driver 13000 上「一定 abort」只適用上游與 Bullet 內附的版本，見 4.1。
 - **NanoFlow**（`same-gpu-pd-survey.md` §1）：它有用 green ctx 切 SM（切的是 operator），所以「kernel 內重疊、不切 SM」不成立。
 - **ConfluxServe**（`same-gpu-pd-survey.md`、`same-gpu-pd-eval-settings.md`）：全文 §6.1 用 green ctx 切 attention 的 SM，不是「沒提 SM 切分」【文，WebFetch 摘要】。
@@ -159,7 +175,14 @@
 - 原樣跑不起來、要大改的：Bullet、semi-PD、NanoFlow、MuxServe、Adrenaline、DistServe；
 - 和現有臂重複的：MuxWise fork 的演算法就是 SGLang pdmux，`pd_prio` 已經涵蓋（PORT_SPEC 結論 1）。
 
-剩下有代表性又跑得起來的，全是**跨卡 PD 在單卡上用兩個 process 模擬**這一型。它代表業界主流的 PD 做法（Dynamo、llm-d、AIBrix 底下都是這套），也正好是「時間切片或 MPS 固定比例」對上 `pd_prio_go`「green ctx 動態切 SM」的對照。
+剩下有代表性又跑得起來的，全是**跨卡 PD 在單卡上用兩個 process 模擬**這一型。它代表業界主流的 PD 做法（Dynamo、llm-d、AIBrix 底下都是這套）。
+
+它和我們兩個臂的差別：
+- `pd_prio_go` 是**單一 process、共用一份權重與 KV、整卡不切 SM**，靠 stream priority 讓 decode 先跑；
+- 跨 process PD 是**兩份權重、兩個 KV pool、KV 要經 IPC 或 TCP 搬**，GPU 由時間切片（無 MPS）或 MPS 固定百分比分配；
+- colocate（`mixed4096`）則是同一批裡混 prefill chunk 與 decode。
+
+所以這個對照回答的是：「業界標準 PD 架構搬到單卡上，相對於 process 內解耦加 priority、相對於混批，代價與收益是多少」。
 
 以下依「代表性 ÷ 工作量」排序：
 
@@ -171,7 +194,10 @@
 - **跑法**：
   - 起兩個 server，都設 `CUDA_VISIBLE_DEVICES=0`：先起 `--disaggregation-mode prefill`，就緒後再起 `--disaggregation-mode decode`；前面加 `sglang_router` 的 `--pd-disaggregation`。
   - 兩邊 `--mem-fraction-static` 要壓到兩份權重加 KV 放得下。
-  - 傳輸後端擇一：`nixl`，有 Dynamo 同卡 CI 先例【碼】；或 `mooncake` 加 `MC_INTRANODE_NVLINK=true`（cudaIpc；KV pool 不能用 expandable_segments／VMM）。`mooncake_tcp` 只當退路。
+  - 傳輸後端擇一：
+    - `nixl`：有 Dynamo 同卡 CI 先例，但那是 SGLang 0.5.23【碼】；
+    - `mooncake`：Mooncake 端設 `MC_INTRANODE_NVLINK=true`，SGLang 端設 `SGLANG_MOONCAKE_CUSTOM_MEM_POOL=INTRA_NODE_NVLINK`；KV pool 不能用 expandable_segments／VMM。這套組合在 0.5.19 上能不能用是【推】，看第 1 節 #7；
+    - `mooncake_tcp`：只當退路，很慢。
   - 分兩個子臂：(a) 不開 MPS，時間切片；(b) 開使用者 MPS，P、D 各設 `CUDA_MPS_ACTIVE_THREAD_PERCENTAGE`，比例在啟動時固定。
 - **加分**：PD 模式支援 EAGLE3【碼】，可以和現有的 `+EAGLE3` 臂成對比較。
 - **風險**（都是推論，要上 nano4 確認）：
@@ -183,7 +209,7 @@
 
 - **代表性**：
   - vLLM 是另一個主流引擎；NixlConnector 是 vLLM 現在主推的 PD connector，Ray Serve、llm-d、AIBrix 都用它。
-  - 它的官方測試腳本已經寫好「decode 疊到 prefill 的卡上」的邏輯（`run_accuracy_test.sh:218-230,277-286`）【碼】。
+  - 它的官方測試腳本已經寫好「decode 疊到 prefill 的卡上」的邏輯：GPU 編號用 `% get_num_gpus` 繞回（`tests/v1/kv_connector/nixl_integration/run_accuracy_test.sh:218-230`）；需要的卡數超過實際卡數時，先等 prefill 就緒再起 decode（L275-284 的註解與 `wait_for_server`）【碼】。
 - **跑法**：
   - 另建 vLLM v0.34.0＋nixl 環境；兩個 `vllm serve` 都設 `CUDA_VISIBLE_DEVICES=0`，`--kv-transfer-config` 用 NixlConnector，`--gpu-memory-utilization` 壓低、依序啟動，前面加 proxy。
   - 用 `UCX_PROTO_INFO=y` 確認走的是 cuda_ipc，不是 tcp；必要時用 `kv_buffer_device=cpu`。

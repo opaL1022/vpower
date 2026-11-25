@@ -3517,3 +3517,31 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
   - 接受長度：bs 1 是 2.54、bs 4～40 是 2.57（上限 4）。
   - 輸出：solo 與不開 spec 的 PD 64/64 相同；8 req/s 57/300 相同，分岔點中位數第 45 個字元。
 - 已加進第二段（854010，同台 hgpn008）。(c) 的 8192 token context 超出 drafter 訓練長度，接受長度會另外報。
+
+## PD＋EAGLE3（整卡 PRIO）實作進度：三次 smoke（job 854805、854839、854869，單卡；真實文本 (a)；合計約 22 SU）
+
+**做法（`src/pyhook27` → `src/pyhook28`）。**
+- PD 的 prefill 改走 spec worker 的 extend 路徑（`EAGLEWorkerV2.forward_batch_generation`）：先跑目標模型 prefill 並擷取 hidden state，再跑 drafter 的 draft-extend。
+- 照 SGLang overlap `run_batch` 的作法接 draft 狀態：
+  - `_relay_forward_payload(b, req_pool_indices, …)` 把 bonus token、topk_p／topk_index、hidden state stash 進 future_map。
+  - `new_seq_lens_buf` 寫入 seq_lens。
+  - `b.spec_info`＝next_draft_input，future_indices＝req_pool_indices。
+
+| 次 | 結果 | 原因 | 修法 |
+|--|--|--|--|
+| 1（854805） | server 起不來：錄 draft decode graph 時 `forward_metadata` 是 None | drafter 的 ModelRunner 也繼承了 `enable_pdmux`，eager runner 去查 pdmux 的分組 decode attention backend；但 draft graph runner（`eagle_draft_cuda_graph_runner.py:141` 寫死 enable_pdmux=False）只在 drafter 自己的 attn_backend 上準備 metadata | pyhook28：drafter 的 ModelRunner 一律不走 pdmux，也就是 attention backend 不分組，且它的每個 runner 都 `enable_pdmux=False` |
+| 2（854839） | 第一個 prefill 成功（log：next_draft_input 為 EagleDraftInput、topk_p (1,1)、hidden (1,2048)），處理結果時 `_record_step_counters` 出現 TypeError | prefill batch 不經過 `run_batch`，所以沒有 `forward_iter`／`launch_ts` | 在 PD prefill 路徑補上 `run_batch` 原本會蓋的這幾個欄位 |
+| 3（854869） | **solo 通過；8 req/s 時 CUDA illegal memory access**（非同步回報，回報位置在 decode 迴圈 `run_batch` 的 `wait_stream`） | 推論（未證）：prefill worker thread 跑 drafter 的 draft-extend（eager），同時 decode 迴圈在 decode stream 上跑 drafter 的 draft／verify graph，兩邊共用 drafter 的 runner 狀態（attention metadata、輸入 buffer、forward context）。warm（64 個同時湧入）沒有出事，推論是那時幾乎沒有 prefill 和 decode 重疊 | 沒修，照指示停下 |
+
+**smoke 3 的 solo 結果【已證】**
+- solo TPOT 1.98 ms；colocate＋EAGLE3 是 1.94，不開 spec 的 PD 是 3.61。
+- 接受長度 bs 1 平均 2.54（165 筆），與 colocate＋EAGLE3 的 2.52～2.54 相同。
+- solo 的 64 條輸出與 PD（不開 spec）、colocate＋EAGLE3 都是 64/64 逐字相同。
+- 表示第一個 decode 步讀到的 draft 狀態都寫對了：seq_lens、bonus token、topk、hidden。
+- logprob 探針（lp_probe）因為 8 req/s 時當掉而沒有跑到。
+
+**下一步建議（尚未做）**：讓 drafter 只在 decode 迴圈的 thread 與 stream 上跑。
+- prefill worker 只做目標模型 prefill，並擷取 hidden state。
+- 合併進 running batch 時，由 decode 迴圈在 decode stream 上補跑 `_draft_extend_for_prefill`，再 relay。
+- 這樣就不會有兩條 thread 同時使用 drafter。代價是 draft-extend 的時間會落在 decode 步之間（drafter 只有 1 層，預估每次 < 1 ms）。
+- 比較便宜的替代方案：用一把鎖讓兩條 thread 的 drafter 呼叫互斥。但鎖的範圍要涵蓋 decode 迴圈的整個 draft／verify，會拖慢 decode。

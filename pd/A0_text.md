@@ -901,6 +901,13 @@ coordinator 決定：
 - 嚴格家族在 Poisson 下網格太高，多數判不了；(d) 只有 pd_prio_go 在 3～4 req/s 通過 joint。
 - gamma (d) 達成率對 rate 是平的（約 0.5～0.65），goodput 沒有意義，改比固定 rate 的達成率：mixed 最高。
 
+## round C：低 rate 網格、修好的 PD＋EAGLE3、MuxWise、ngram 公平重跑（2026-11-25 晚；詳見 `pd/SCENARIOS.md`、MEASURE）
+
+- v1 tight 仍是 mixed4096+EAGLE3 最強：(a) +19.6%、(b) +20.6%（857477／857478）。
+- 嚴格 TBT 家族（joint、Sarathi P99 ≤5·T_iter）由 pd_prio_go 勝，(a)～(d) 都是。
+- PD＋EAGLE3 不 sync 版（fence2，`_kH_kK`）不再當掉。但它的 TTFT 變差，v1 反而低於每步 sync 的下界。
+- MuxWise 在 v1 都比同 job 的 mixed control 差 33～81%；加 EAGLE3 不相容。
+
 ## 限制
 
 - **兩段式網格的第一段在 decode 重的負載會高估。** 每點 300 個 request 太短：(b) 在 32 req/s 只送 9 秒，系統還沒穩態，每臂都 ≥92% 達標。round I (b) 的第二段因此改用 round H 的交叉點來放。

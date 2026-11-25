@@ -1,92 +1,444 @@
-# SCENARIOS：四臂在不同負載、到達過程、SLO 定義下的勝負（2026-11-25）
+# SCENARIOS：各臂在不同負載、到達過程、SLO 定義下的勝負（2026-11-25，round C 版）
 
-由 `src/pd/scenarios_table.py` 從 `results/a0/scen_*.md` 產生；後者由 `src/pd/score_multi.py`（多臂目錄用 `src/pd/score_multi_dirs.py`）重新計分逐請求資料（0 SU 重算＋新跑的 (d)、gamma 兩輪）。
+由 `src/pd/scenarios_table.py` 從 `results/a0/scen_*.md` 產生。後者由 `src/pd/scen_all.py` 呼叫 `src/pd/score_multi.py` 產生，情境定義在 `src/pd/scen_defs.py`。
+
+**本頁以 round C 為主**：
+- 每個情境的主要臂都在同一個 job（同一個節點）。
+- rate 網格同時含低段（約 v1 交叉點的 0.05～0.6 倍）與 v1 段，所以嚴格家族能判出勝負。
+- 舊的幾輪（hgpn075、hgpn008、hgpn027、hgpn072）放在表格後半，當作先前證據。
 
 ## 設定
 
-- 模型 Qwen3-30B-A3B-Instruct-2507-FP8，H200 單卡，SGLang 0.5.19。所有臂開 dense graph buckets（_kE）。真實文本 prompt，每個 rate 點用互不重疊的 1,000 個 prompt（TEXTPOOL）。
-- 四臂：`mixed4096`（基準）、`mixed4096+EAGLE3`、`pd_prio_go`、`pd_prio_go+EAGLE3_sync`。
-  - **PD＋EAGLE3 一律是每步 synchronize 的保守下界**（pyhook33＋`VP_SPEC_SYNC=1`；solo TPOT 2.34 ms，不 sync 時是 1.96 ms）。
-  - EAGLE3 是 3 步、topk 1。
+- 模型 Qwen3-30B-A3B-Instruct-2507-FP8，H200 單卡，SGLang 0.5.19；所有 PD 臂開 dense graph buckets（_kE）。
+- 真實文本，每個 rate 點用互不重疊的 prompt 段（TEXTPOOL，slice k0～k11）。
 - 負載：
-  - (a) in 2048／out 256；(b) in 512／out 512；(c) in 8192／out 256。
-  - **(d) 新**：80% 512＋20% 8192 token（真實文本），out 256。
-- 到達過程：Poisson；**gamma CV 4（新）**，shape k＝1/16，由 client 端 `src/clienthook/sitecustomize.py` 把 `np.random.exponential` 換成 gamma。
-- 門檻：同一 job 的 `mixed4096` solo（並行 1，不開 spec）。TTFT_solo 依輸入長度內插，T_iter＝solo TPOT 中位數。
-- SLO 家族：
-  - **v1 tight**：TTFT ≤ 7.5×TTFT_solo 且 TPOT ≤ 7.5×T_iter，goodput＝達成率 ≥ 90%／99% 的最大 rate（內插）。
-  - **Sarathi**：全體 token 的 P99（另附 P90）TBT ≤ m·T_iter（m＝2、3、5、10），且 queueing 中位數 median(TTFT−TTFT_solo) < 2 s。結果是通過的最大 rate：取最後一個通過點與第一個失敗點的中點，所以**解析度是半個網格間距**，小於一格的差距不算數。
-  - **deadline（ConfluxServe 式）**：第 i 個 token 的截止時間是 TTFT_slo＋(i−1)·TBT_slo，TTFT_slo＝7.5×TTFT_solo，TBT_slo＝2、3、5×T_iter；一個 request 要有 ≥95% 的 token 準時才算數。
-  - **joint**：TTFT tight，且該 rate 點全體 P99 TBT ≤ 5·T_iter。
-- 表格記號：
-  - `<x`：網格最低點 x 已經不及格，真值在 0 和 x 之間。`>=x`：網格最高點 x 仍及格。
-  - 括號內是相對 `mixed4096` 的百分比；兩邊有一邊是界時寫成不等式或 n/a。
-  - winner 欄只在勝者確定高於其他所有臂（含界）時才判，margin 是對次佳臂。差距 < 2% 記為 tie（節點內散布約 1～2%）。
-- v1 數字和 A0.md 稍有出入（≤0.5%），因為這裡的 TTFT 門檻依長度內插。
-- **TBT 的兩種算法（2026-11-25 晚改）**：bench_serving 收到一個含多個 token 的 SSE chunk 時，把間隔平均分給這幾個 token（同一 chunk 的 ITL 是完全相同的浮點數）。spec 臂一步吐約 2.5 個 token，所以 per-token ITL 低估了使用者看到的停頓。
-  - **主算法＝步間隔**（`TBT=step`）：連續完全相同的 ITL 合併成一次送達，TBT 樣本是送達間隔（每步一個）。deadline 家族裡，同一 chunk 的 token 都在 chunk 到達時才算到。
-  - 舊算法（`TBT=token`，bench_serving 的分攤）放在格子裡的 `[token: x]`，只在兩者不同時列出。非 spec 臂兩種算法相同；v1（TPOT 平均）也不受影響。
-- 「判定」欄：winner 欄確定（含 tie）記「已判出」，否則「判不出」。
+  - (a) in 2048／out 256；(b) in 512／out 512；(c) in 8192／out 256；
+  - (d) 80% 512＋20% 8192 token，out 256。
+- 到達過程：Poisson；gamma CV 4（shape 1/16，client 端 `src/clienthook`）。
+- 臂：
+  - `mixed4096`（基準）、`mixed4096+EAGLE3`；
+  - `pd_prio_go`（round C 起帶 fence2 `_kH`，見 MEASURE「PD＋EAGLE3 不開每步 sync 的競態」）；
+  - `pd_prio_go+EAGLE3`：round C 是**不開每步 sync 的修好版**（`_kH_kK`）；舊輪的 `pd_prio_go+EAGLE3_sync` 是每步 sync 的保守下界；
+  - `muxwise_pub`：SGLang pdmux 原樣＋MuxWise 分區，`_v3`，256 版門檻；
+  - native SGLang PD 臂：見下方「E」。
+- 門檻：同一 job 的 `mixed4096` solo（ngram 情境用 `chunk4096` solo）。TTFT_solo 依輸入長度內插，T_iter＝solo TPOT 中位數。
+- request 數：
+  - 低段每點 150～300 個，v1 段 400～1,000 個，gamma 200～350 個（見各 job 的 pack 檔）。
+  - 同一 job 內各臂的 request 數相同，所以比較公平。
+  - 但 request 少時排隊來不及累積，達成率偏高，**不同 request 數的輪次之間不能直接比絕對值**。例如 round C (c) 的 v1 @90%，所有臂的格點都還不夠高。
 
-## 結論
+## SLO 家族
 
-1. **v1 tight（原始計分）**：
-   - (a)(b)：`mixed4096+EAGLE3` 勝，兩個節點一致。(a) hgpn075 對 PD＋E3 下界 +3.1%；(b) 對 mixed +18.5%。
-   - (c) 8192 in：`pd_prio_go+EAGLE3_sync` 勝，@90% +7.2%、@99% +2.7%（對 mixed+E3，hgpn075）。hgpn008 沒有 PD＋E3 臂，由 mixed+E3 勝。
-   - (d) Poisson：`mixed4096` 與 `mixed4096+EAGLE3` **打平**（7.66 對 7.61）；PD 兩臂明顯落後（4.68、5.81）。
-2. **更嚴的家族（Sarathi m≤5、deadline、joint）在 Poisson (a)(b)(c) 幾乎全部無法判定**：
-   - 網格是對著 v1 交叉點排的，所有臂在最低 rate 就已經不及格，例如 (a) 的 joint 在 mixed 11～18 req/s 達成率都是 0。
-   - 少數能判的格子：
-     - (b) hgpn008 deadline 5T @90%：mixed+E3 勝（+27.1%）。
-     - (c) hgpn008 Sarathi P90 5T：mixed+E3 勝。
-     - (b) hgpn008 Sarathi P99 10T：PD 比 mixed 高 +1.8%，小於一格解析度，不算。
-   - 要判這些家族，需要另跑「rate 從 v1 交叉點的 0.2～0.6 倍」的低 rate 網格（未跑，需另行核准）。
-3. **(d) Poisson，嚴格家族**：
-   - `pd_prio_go` 在 3～4 req/s 是唯一 joint 及格的臂（joint 達成率 0.94／0.93；colocate 在最低的 6 req/s 都是 0），deadline 3T 也 ≥0.94。
-   - colocate 在 6 以下沒有資料，所以勝負仍判不了，只能說 **PD 的 TBT 隔離在長短混合負載上有可見的效果**。
-   - Sarathi P99 10T：PD ≥6，mixed <6（步間隔算法下 PD＋E3 <4；token 算法是 5.5）。
-   - joint 那一格：**判不出：colocate 沒量 <6 req/s**（待 C1 低 rate 網格補）。
-4. **gamma CV 4**：
-   - (a)：v1 tight @90% `mixed4096` 勝（1.92 req/s，對 mixed+E3 +27.2%）；deadline 5T @90% 也是 mixed 勝（+4.4%）；PD 兩臂在 1 req/s 就不及 90%。
-   - (a) Sarathi P99 10T：**pd_prio_go 勝**（≥4 req/s，mixed <1、mixed+E3 <1）。用舊的 token 分攤算法時 PD＋E3 也是 ≥4、mixed+E3 是 1.5；改用步間隔後兩個 spec 臂在 1 req/s 就不及格。
-   - (d)：**所有家族、所有臂在 1 req/s 都不及 90%**，達成率對 rate 幾乎是平的：v1 mixed 0.65／0.59／0.62／0.60，PD 0.58／0.49／0.52／0.51。
-     - 推論（未證）：k＝1/16 時 65% 的間隔小於平均的 1%，一個 request 平均落在約 6 個「幾乎同時到」的群裡（模擬）。所以排隊由群的大小決定，不太隨 rate 變；短 prompt 卡在 8192 的 prefill 後面就超過 7.5×TTFT_solo。
-     - 這個情境下 goodput（rate 交叉點）沒有意義，應比較固定 rate 的達成率：v1 達成率 mixed 在 1～4 req/s 都比 PD 高 6～10 個百分點，mixed+E3 和 mixed 差不多；deadline 3T 達成率 EAGLE3 兩臂較高。
-5. **整體**：
-   - v1 tight 下 colocate＋EAGLE3 是預設最佳；PD＋E3 只在 (c) 長 prompt 勝，而且是保守下界。
-   - PD 的優勢只出現在以 TBT 尾端為主的家族（joint、Sarathi m=10），以及 (d)、gamma 這種有長 prefill 干擾的情境；而且都受限於網格，只拿得到「不比較差」等級的證據。
+- **v1 tight**：TTFT ≤ 7.5×TTFT_solo 且 TPOT ≤ 7.5×T_iter；goodput＝達成率 ≥90%／99% 的最大 rate（線性內插）。
+- **Sarathi m**：全體 TBT 樣本的 P99（另附 P90）≤ m·T_iter（m＝2、3、5、10），且 queueing 中位數 median(TTFT−TTFT_solo) < 2 s。
+  - 值是通過的最大 rate，取「最後通過點」與「第一個失敗點」的中點，解析度是半個網格間距。
+- **deadline（ConfluxServe 式）**：第 i 個 token 的截止時間是 7.5×TTFT_solo＋(i−1)·k·T_iter（k＝2、3、5）；一個 request 要有 ≥95% 的 token 準時才算數。
+- **joint**：TTFT tight，且該 rate 點全體 P99 TBT ≤ 5·T_iter。
+- **TBT 以步間隔為主**（`TBT=step`）：bench_serving 把多 token 的 SSE chunk 平均攤到每個 token，spec 臂因此低估停頓。
+  - 這裡把同一 chunk 合回一次送達。舊算法的值附在格子裡 `[token: x]`，只在兩者不同時列出。
 
-## 855449 的 TIMEOUT（30:26）
+## 表格記號
 
-- 超時的是 g0 的 `mixed4096`（(c) 負載）。四個 rate 點（2.75／3／3.25／3.5）都完成了：r3.5 的 1,000 個 request 全部完成，耗時 288 s。
-- 撞到 30 分鐘時，job 正在跑結尾的 echo／清理，**沒有缺點**。其他三個 GPU 上的臂也都完整。
+- `<x`：網格最低點 x 已經不及格。`>=x`：網格最高點仍及格。括號是相對同 job 第一欄（基準臂）的百分比。
+- **winner** 只在同一 job 的臂裡判。勝者必須確定高於其他所有臂（含界）才算；margin 是對次佳臂。差距 < 2% 記 tie（同節點散布約 1～2%）。
+- **判定**：winner 確定（含 tie）記「已判出」，否則記「判不出」。
+- **jobs** 欄是該列所有格子的 job ID：主要臂的 job／MuxWise 的 job。
+- **MuxWise 欄**：MuxWise 跑在另一個 job，裡面附一個同 job 的 `mixed4096 (control)`，括號是相對那個 control 的百分比。
+  - 兩個 job 的 mixed4096 在 (a)(b)(d) 相差 ≤0.3%（例如 (a) 15.51／15.51、(d) 8.12／8.14），可以拿來當節點換算的依據。
+  - MuxWise 不參與 winner 判定。
+
+## 結論（round C）
+
+1. **v1 tight（原始計分）：colocate＋EAGLE3 最強，與先前一致。**
+   - (a) mixed+E3 18.55，比 mixed 高 +19.6%（857477）；(b) 29.47，+20.6%（857478）；(c) @99% 3.70，+22.1%（857578）；(d) 與 mixed 打平（8.14／8.12，857523）。
+   - gamma (a)：mixed 勝，比 mixed+E3 高 +11.3%（857665）。
+   - PD 臂在 v1 都落後 20～57%。
+2. **嚴格的 TBT 家族，低 rate 網格判出來了：PD 的 TBT 隔離在這裡贏。**
+   - **joint**：pd_prio_go 在所有負載都勝。
+     - (a) 8.30 對 mixed 1.15；(b) 14.4 對 9.5，+52%；(c) 1.07 對 0.55，+95%；(d) 4.02 對 2.09，+92%；gamma (a) 1.03 對 <0.5。
+     - 例外是 (d) @99%：mixed 2.00，勝過 PD 的 1.00。
+   - **Sarathi P99 ≤5·T_iter**：pd_prio_go 在 (a)(b)(c)(d) 都勝，+39%～+443%。
+   - **Sarathi P99 ≤3·T_iter**：(a)(b) 由 pd_prio_go 勝；(c)(d) 由 mixed 勝。
+   - **Sarathi m＝2**：所有臂在最低點就不及格，判不出。
+   - 舊輪 (d) joint 那格「判不出：colocate 沒量 <6 req/s」已由 round C 補上，pd_prio_go 勝 +92%。
+3. **deadline 家族：EAGLE3 兩臂勝，彼此多在 2% 內。**
+   - (c) 長 prompt 是 pd_prio_go+E3 勝：k＝2 @90% +6.9%、@99% +21.9%；k＝3 @90% +15.2%；k＝5 @90% +18.8%（857578）。
+   - (b)(d) 的 k＝3、5 多半是 mixed+E3 勝或打平。
+4. **PD＋EAGLE3 修好了，但不 sync 版的 v1 反而比 sync 下界差**（不符預期，已記入 MEASURE）。
+   - 它的 TPOT 比 sync 版好 25%，TTFT 卻多 50% 以上。(a) v1：11.00（857477），sync 版 17.79（855448，另一節點）。
+   - 推論：每步 sync 時 decode 會留下 GPU 空檔，低優先權的 prefill 可以用；不 sync 時這些空檔沒了。另外 fence2 本身讓 PD prefill 多等約一個 decode 步，pd_prio_go 的 TTFT 因此多 9～16 ms。
+   - 更便宜的修法是「延後釋放」，未做，要另外核准 smoke。
+5. **MuxWise**（同 job 有 mixed control）：
+   - v1 都比 control 差：(a) −33.5%（857572）、(b) −68.8%（857572）、(c) 2.56 對 ≥3.5（857630）、(d) −56.5%（857630）、gamma (a) <−80%（857687）。
+   - **加 EAGLE3 不相容**：原生 pdmux 在 draft decode CUDA graph capture 時當掉（`forward_metadata` 是 None，`swa_out_cache_loc`），job 857246。
+6. **ngram 公平重跑**（每個 rate 用不重疊的 prompt；857380、857849）：
+   - chunk4096＋ngram 對 chunk4096：(a) @90% +7.0%（@99% 輸 3.4%）、(b) −12.9%、(c) +34.2%。
+   - pd_prio_go＋ngram 對 pd_prio_go：(a) −6.1%、(b) ≥ 持平、(c) 持平。
+7. **(c) overlap A/B**（857687，同 job）：pd_prio_g 3.45 對 pd_prio_go(H) 3.40，tie（−1.4%）。嚴格家族兩臂都在最低點不及格。
+8. **gamma (d) 改報固定 rate 的達成率曲線**（857810＋857811，同節點，0.25～2 req/s）：
+   - v1 達成率：mixed 0.81／0.81／0.71／0.70，mixed+E3 0.81／0.80／0.71／0.70，pd_prio_go 0.78／0.78／0.68／0.57，PD+E3 0.78／0.74／0.66／0.53。
+   - 0.25 req/s 時仍只有 0.8 左右，代表排隊由「同時到達的群」決定，不隨 rate 改善（模擬：一個 request 平均落在約 6 個近乎同時到的群裡）。
+   - joint 只有 pd_prio_go 在 ≤1 req/s 有非零達成率（0.78／0.78／0.68）。
+   - 每點只有 200～300 個 request，在 CV 4 下有效樣本約幾十個群，誤差約 ±0.08。
+9. **功耗回饋臂（C5，857910，單卡）：觸發有效。**
+   - 600 次 prefill 讓出 707 步；舊的 851778 只讓出 12 步（當時是在途判斷的 bug）。
+   - (a) 13 req/s，對同卡同 job 的 pd_prio_go(H)：TTFT p50 174→128 ms（−26%）、p90 307→211；TPOT p50 14.30→16.27 ms（+14%）；P99 TBT 28.4→46.9 ms（+65%）。
+   - 也就是落在「decode 讓出」的 TTFT 對 TBT 取捨上。時脈對照未拆。
 
 ## 表格
+
+### (a) Poisson, round C (job 857477, low+v1 grid)
+
+job ids: mixed4096 857477; mixed4096+EAGLE3 857477; pd_prio_go 857477; pd_prio_go+EAGLE3 857477; mixed4096 (control) 857572; muxwise_pub 857572
+
+| SLO family | mixed4096 | mixed4096+EAGLE3 | pd_prio_go | pd_prio_go+EAGLE3 | mixed4096 (control) | muxwise_pub | winner among the same-job arms (margin vs runner-up) | 判定 | jobs |
+|--|--:|--:|--:|--:|--:|--:|--|--|--|
+| v1 tight @90% | 15.51 | 18.55 (+19.6%) | 12.33 (-20.5%) | 11.00 (-29.1%) | 15.51 | 10.31 (-33.5% vs control) | **mixed4096+EAGLE3** by +19.6% over mixed4096 | 已判出 | 857477／857572 |
+| v1 tight @99% | 15.05 | 18.05 (+19.9%) | 8.83 (-41.3%) | 8.30 (-44.9%) | 15.05 | 9.00 (-40.2% vs control) | **mixed4096+EAGLE3** by +19.9% over mixed4096 | 已判出 | 857477／857572 |
+| Sarathi P99 TBT<=2T_iter | <1 | <1 (n/a) [token: 1.75] | <1 (n/a) | <1 (n/a) [token: 1.75] | <1 | <1 (n/a vs control) | undetermined (bounds overlap / grid too high) | 判不出 | 857477／857572 |
+| Sarathi P90 TBT<=2T_iter (extra) | 3.75 | 1.75 (-53.3%) [token: 3.75] | 3.75 (+0.0%) | 1.75 (-53.3%) [token: 6.50] | 3.75 | 1.75 (-53.3% vs control) | tie (<2%): pd_prio_go +0.0% over mixed4096 | 已判出 | 857477／857572 |
+| Sarathi P99 TBT<=3T_iter | 1.75 | <1 (<-42.9%) [token: 3.75] | 3.75 (+114.3%) | 1.75 (+0.0%) [token: 3.75] | 1.75 | <1 (<-42.9% vs control) | **pd_prio_go** by +114.3% over mixed4096 | 已判出 | 857477／857572 |
+| Sarathi P90 TBT<=3T_iter (extra) | 11.00 | 6.50 (-40.9%) [token: 12.50] | 3.75 (-65.9%) | 3.75 (-65.9%) [token: 12.00] | 11.00 | 3.75 (-65.9% vs control) | **mixed4096** by +69.2% over mixed4096+EAGLE3 | 已判出 | 857477／857572 |
+| Sarathi P99 TBT<=5T_iter | 1.75 | 1.75 (+0.0%) [token: 3.75] | 9.50 (+442.9%) | 6.50 (+271.4%) [token: 12.00] | 1.75 | <1 (<-42.9% vs control) | **pd_prio_go** by +46.2% over pd_prio_go+EAGLE3 | 已判出 | 857477／857572 |
+| Sarathi P90 TBT<=5T_iter (extra) | 11.00 | 12.50 (+13.6%) | 11.50 (+4.5%) | 12.00 (+9.1%) [token: 18.25] | 11.00 | 3.75 (-65.9% vs control) | **mixed4096+EAGLE3** by +4.2% over pd_prio_go+EAGLE3 | 已判出 | 857477／857572 |
+| Sarathi P99 TBT<=10T_iter | 11.00 | 12.50 (+13.6%) | >=15 (>=+36.4%) | 18.25 (+65.9%) | 11.00 | 1.75 (-84.1% vs control) | undetermined (bounds overlap / grid too high) | 判不出 | 857477／857572 |
+| Sarathi P90 TBT<=10T_iter (extra) | 14.50 | 12.50 (-13.8%) [token: 17.50] | >=15 (>=+3.4%) | 21.25 (+46.6%) [token: >=22] | 14.50 | 9.00 (-37.9% vs control) | undetermined (bounds overlap / grid too high) | 判不出 | 857477／857572 |
+| deadline TBT_slo=2T_iter @90% | 3.02 | 8.76 (+190.1%) | 3.21 (+6.3%) | 8.77 (+190.4%) [token: 8.78] | 3.01 | 1.38 (-54.2% vs control) | tie (<2%): pd_prio_go+EAGLE3 +0.1% over mixed4096+EAGLE3 | 已判出 | 857477／857572 |
+| deadline TBT_slo=2T_iter @99% | 2.55 | 6.20 (+143.1%) | 2.57 (+0.8%) | 6.29 (+146.7%) | 2.55 | <1 (<-60.8% vs control) | tie (<2%): pd_prio_go+EAGLE3 +1.5% over mixed4096+EAGLE3 | 已判出 | 857477／857572 |
+| deadline TBT_slo=3T_iter @90% | 7.37 | 9.15 (+24.2%) [token: 9.16] | 8.31 (+12.8%) | 9.67 (+31.2%) [token: 9.69] | 7.05 | 2.79 (-60.4% vs control) | **pd_prio_go+EAGLE3** by +5.7% over mixed4096+EAGLE3 | 已判出 | 857477／857572 |
+| deadline TBT_slo=3T_iter @99% | 5.24 | 8.12 (+55.0%) | 8.01 (+52.9%) | 8.17 (+55.9%) | 5.20 | 2.13 (-59.0% vs control) | tie (<2%): pd_prio_go+EAGLE3 +0.6% over mixed4096+EAGLE3 | 已判出 | 857477／857572 |
+| deadline TBT_slo=5T_iter @90% | 10.52 | 12.84 (+22.1%) [token: 12.97] | 12.29 (+16.8%) | 12.37 (+17.6%) [token: 12.40] | 10.37 | 5.60 (-46.0% vs control) | **mixed4096+EAGLE3** by +3.8% over pd_prio_go+EAGLE3 | 已判出 | 857477／857572 |
+| deadline TBT_slo=5T_iter @99% | 8.25 | 8.48 (+2.8%) [token: 8.50] | 9.25 (+12.1%) | 8.44 (+2.3%) | 8.24 | 5.06 (-38.6% vs control) | **pd_prio_go** by +9.1% over mixed4096+EAGLE3 | 已判出 | 857477／857572 |
+| joint @90% | 1.15 | 1.15 (+0.0%) [token: 2.75] | 8.30 (+621.7%) | 5.30 (+360.9%) [token: 8.80] | 1.15 | <1 (<-13.0% vs control) | **pd_prio_go** by +56.6% over pd_prio_go+EAGLE3 | 已判出 | 857477／857572 |
+| joint @99% | 1.02 | 1.02 (+0.0%) [token: 2.52] | 8.03 (+687.3%) | 5.03 (+393.1%) [token: 8.08] | 1.02 | <1 (<-2.0% vs control) | **pd_prio_go** by +59.6% over pd_prio_go+EAGLE3 | 已判出 | 857477／857572 |
+
+attainment per offered rate (req/s), v1 tight / deadline k=3 / joint:
+
+- mixed4096 (857477): r1: 1.00 / 1.00 / 1.00; r2.5: 1.00 / 1.00 / 0.00; r5: 1.00 / 1.00 / 0.00; r8: 1.00 / 0.87 / 0.00; r14: 1.00 / 0.01 / 0.00; r15: 1.00 / 0.00 / 0.00; r16: 0.81 / 0.00 / 0.00; r17: 0.69 / 0.00 / 0.00; r18: 0.35 / 0.00 / 0.00
+- mixed4096+EAGLE3 (857477): r1: 1.00 / 1.00 / 1.00; r2.5: 1.00 / 1.00 / 0.00; r5: 1.00 / 1.00 / 0.00; r8: 1.00 / 1.00 / 0.00; r17: 1.00 / 0.22 / 0.00; r18: 1.00 / 0.06 / 0.00; r19: 0.82 / 0.03 / 0.00; r20: 0.94 / 0.03 / 0.00; r21: 0.55 / 0.01 / 0.00
+- pd_prio_go (857477): r1: 1.00 / 1.00 / 1.00; r2.5: 1.00 / 1.00 / 1.00; r5: 1.00 / 1.00 / 1.00; r8: 1.00 / 0.99 / 1.00; r11: 0.96 / 0.09 / 0.00; r12: 0.94 / 0.04 / 0.00; r13: 0.82 / 0.02 / 0.00; r14: 0.80 / 0.01 / 0.00; r15: 0.66 / 0.01 / 0.00
+- pd_prio_go+EAGLE3 (857477): r1: 1.00 / 1.00 / 1.00; r2.5: 1.00 / 1.00 / 1.00; r5: 1.00 / 1.00 / 1.00; r8: 1.00 / 1.00 / 0.00; r16: 0.73 / 0.52 / 0.00; r17.5: 0.44 / 0.20 / 0.00; r19: 0.29 / 0.10 / 0.00; r20.5: 0.17 / 0.08 / 0.00; r22: 0.03 / 0.02 / 0.00
+- mixed4096 (control) (857572): r1: 1.00 / 1.00 / 1.00; r2.5: 1.00 / 1.00 / 0.00; r5: 1.00 / 1.00 / 0.00; r8: 1.00 / 0.85 / 0.00; r14: 1.00 / 0.01 / 0.00; r15: 1.00 / 0.00 / 0.00; r16: 0.80 / 0.00 / 0.00; r17: 0.68 / 0.00 / 0.00; r18: 0.35 / 0.00 / 0.00
+- muxwise_pub (857572): r1: 1.00 / 1.00 / 0.00; r2.5: 1.00 / 0.99 / 0.00; r5: 1.00 / 0.24 / 0.00; r8: 1.00 / 0.01 / 0.00; r10: 0.98 / 0.00 / 0.00; r12: 0.46 / 0.00 / 0.00
+
+### (b) Poisson, round C (job 857478, low+v1 grid)
+
+job ids: mixed4096 857478; mixed4096+EAGLE3 857478; pd_prio_go 857478; pd_prio_go+EAGLE3 857478; mixed4096 (control) 857572; muxwise_pub 857572
+
+| SLO family | mixed4096 | mixed4096+EAGLE3 | pd_prio_go | pd_prio_go+EAGLE3 | mixed4096 (control) | muxwise_pub | winner among the same-job arms (margin vs runner-up) | 判定 | jobs |
+|--|--:|--:|--:|--:|--:|--:|--|--|--|
+| v1 tight @90% | 24.43 | 29.47 (+20.6%) | 19.39 (-20.6%) | 17.06 (-30.2%) | 24.42 | 7.62 (-68.8% vs control) | **mixed4096+EAGLE3** by +20.6% over mixed4096 | 已判出 | 857478／857572 |
+| v1 tight @99% | 24.03 | 28.03 (+16.6%) | 15.03 (-37.5%) | 14.33 (-40.4%) | 24.03 | <2 (<-91.7% vs control) | **mixed4096+EAGLE3** by +16.6% over mixed4096 | 已判出 | 857478／857572 |
+| Sarathi P99 TBT<=2T_iter | <2 | <2 (n/a) | <2 (n/a) | <2 (n/a) | <2 | <2 (n/a vs control) | undetermined (bounds overlap / grid too high) | 判不出 | 857478／857572 |
+| Sarathi P90 TBT<=2T_iter (extra) | 3.50 | <2 (<-42.9%) [token: 3.50] | 3.50 (+0.0%) | <2 (<-42.9%) [token: 3.50] | 3.50 | <2 (<-42.9% vs control) | tie (<2%): pd_prio_go +0.0% over mixed4096 | 已判出 | 857478／857572 |
+| Sarathi P99 TBT<=3T_iter | <2 | <2 (n/a) [token: 7.00] | 3.50 (>+75.0%) | <2 (n/a) [token: 3.50] | <2 | <2 (n/a vs control) | **pd_prio_go** by >+75.0% over mixed4096 | 已判出 | 857478／857572 |
+| Sarathi P90 TBT<=3T_iter (extra) | 11.50 | 7.00 (-39.1%) [token: 11.50] | 7.00 (-39.1%) | 7.00 (-39.1%) [token: 11.50] | 11.50 | 3.50 (-69.6% vs control) | **mixed4096** by +64.3% over mixed4096+EAGLE3 | 已判出 | 857478／857572 |
+| Sarathi P99 TBT<=5T_iter | 11.50 | 3.50 (-69.6%) [token: 7.00] | 16.00 (+39.1%) | 11.50 (+0.0%) [token: 15.00] | 18.00 | <2 (<-88.9% vs control) | **pd_prio_go** by +39.1% over mixed4096 | 已判出 | 857478／857572 |
+| Sarathi P90 TBT<=5T_iter (extra) | 18.00 | 11.50 (-36.1%) [token: 20.00] | 19.00 (+5.6%) | 15.00 (-16.7%) [token: 26.50] | 18.00 | 6.75 (-62.5% vs control) | **pd_prio_go** by +5.6% over mixed4096 | 已判出 | 857478／857572 |
+| Sarathi P99 TBT<=10T_iter | 25.00 | 20.00 (-20.0%) [token: 27.00] | >=26 (>=+4.0%) | >=28 (>=+12.0%) | 25.00 | <2 (<-92.0% vs control) | undetermined (bounds overlap / grid too high) | 判不出 | 857478／857572 |
+| Sarathi P90 TBT<=10T_iter (extra) | >=30 | 29.00 (n/a) [token: >=34] | >=26 (n/a) | >=28 (n/a) | >=30 | 6.75 (n/a vs control) | undetermined (bounds overlap / grid too high) | 判不出 | 857478／857572 |
+| deadline TBT_slo=2T_iter @90% | 2.33 | 7.05 (+202.6%) [token: 7.11] | 2.31 (-0.9%) | 6.38 (+173.8%) | 2.31 | <2 (<-13.4% vs control) | **mixed4096+EAGLE3** by +10.5% over pd_prio_go+EAGLE3 | 已判出 | 857478／857572 |
+| deadline TBT_slo=2T_iter @99% | 2.03 | 2.67 (+31.5%) | 2.03 (+0.0%) | 2.75 (+35.5%) | 2.03 | <2 (<-1.5% vs control) | **pd_prio_go+EAGLE3** by +3.0% over mixed4096+EAGLE3 | 已判出 | 857478／857572 |
+| deadline TBT_slo=3T_iter @90% | 9.85 | 15.16 (+53.9%) [token: 15.17] | 9.57 (-2.8%) | 15.46 (+57.0%) [token: 15.52] | 9.79 | <2 (<-79.6% vs control) | tie (<2%): pd_prio_go+EAGLE3 +2.0% over mixed4096+EAGLE3 | 已判出 | 857478／857572 |
+| deadline TBT_slo=3T_iter @99% | 9.08 | 12.00 (+32.2%) | 9.06 (-0.2%) | 9.83 (+8.3%) | 9.08 | <2 (<-78.0% vs control) | **mixed4096+EAGLE3** by +22.1% over pd_prio_go+EAGLE3 | 已判出 | 857478／857572 |
+| deadline TBT_slo=5T_iter @90% | 22.27 | 26.23 (+17.8%) [token: 26.26] | 20.35 (-8.6%) | 25.74 (+15.6%) [token: 25.83] | 22.26 | 5.04 (-77.4% vs control) | tie (<2%): mixed4096+EAGLE3 +1.9% over pd_prio_go+EAGLE3 | 已判出 | 857478／857572 |
+| deadline TBT_slo=5T_iter @99% | 22.03 | 15.88 (-27.9%) [token: 15.94] | 19.67 (-10.7%) | 19.93 (-9.5%) [token: 19.96] | 22.03 | 2.39 (-89.2% vs control) | **mixed4096** by +10.5% over pd_prio_go+EAGLE3 | 已判出 | 857478／857572 |
+| joint @90% | 9.50 | 2.30 (-75.8%) [token: 5.40] | 14.40 (+51.6%) | 9.50 (+0.0%) [token: 14.19] | 14.80 | <2 (<-86.5% vs control) | **pd_prio_go** by +51.6% over mixed4096 | 已判出 | 857478／857572 |
+| joint @99% | 9.05 | 2.03 (-77.6%) [token: 5.04] | 14.04 (+55.1%) | 9.05 (+0.0%) [token: 14.01] | 14.08 | <2 (<-85.8% vs control) | **pd_prio_go** by +55.1% over mixed4096 | 已判出 | 857478／857572 |
+
+attainment per offered rate (req/s), v1 tight / deadline k=3 / joint:
+
+- mixed4096 (857478): r2: 1.00 / 1.00 / 1.00; r5: 1.00 / 1.00 / 1.00; r9: 1.00 / 1.00 / 1.00; r14: 1.00 / 0.41 / 0.00; r22: 1.00 / 0.00 / 0.00; r24: 1.00 / 0.00 / 0.00; r26: 0.54 / 0.00 / 0.00; r28: 0.38 / 0.00 / 0.00; r30: 0.29 / 0.00 / 0.00
+- mixed4096+EAGLE3 (857478): r2: 1.00 / 1.00 / 1.00; r5: 1.00 / 1.00 / 0.00; r9: 1.00 / 1.00 / 0.00; r14: 1.00 / 0.98 / 0.00; r26: 1.00 / 0.12 / 0.00; r28: 0.99 / 0.09 / 0.00; r30: 0.87 / 0.08 / 0.00; r32: 0.72 / 0.07 / 0.00; r34: 0.40 / 0.02 / 0.00
+- pd_prio_go (857478): r2: 1.00 / 1.00 / 1.00; r5: 1.00 / 1.00 / 1.00; r9: 1.00 / 1.00 / 1.00; r14: 1.00 / 0.12 / 1.00; r18: 0.96 / 0.01 / 0.00; r20: 0.87 / 0.01 / 0.00; r22: 0.73 / 0.00 / 0.00; r24: 0.65 / 0.00 / 0.00; r26: 0.36 / 0.00 / 0.00
+- pd_prio_go+EAGLE3 (857478): r2: 1.00 / 1.00 / 1.00; r5: 1.00 / 1.00 / 1.00; r9: 1.00 / 1.00 / 1.00; r14: 1.00 / 0.96 / 0.00; r16: 0.96 / 0.88 / 0.00; r19: 0.80 / 0.52 / 0.00; r22: 0.65 / 0.35 / 0.00; r25: 0.54 / 0.23 / 0.00; r28: 0.35 / 0.08 / 0.00
+- mixed4096 (control) (857572): r2: 1.00 / 1.00 / 1.00; r5: 1.00 / 1.00 / 1.00; r9: 1.00 / 1.00 / 1.00; r14: 1.00 / 0.37 / 1.00; r22: 1.00 / 0.00 / 0.00; r24: 1.00 / 0.00 / 0.00; r26: 0.54 / 0.00 / 0.00; r28: 0.36 / 0.00 / 0.00; r30: 0.29 / 0.00 / 0.00
+- muxwise_pub (857572): r2: 0.98 / 0.79 / 0.00; r5: 0.93 / 0.01 / 0.00; r6: 0.93 / 0.00 / 0.00; r7.5: 0.90 / 0.00 / 0.00; r9: 0.86 / 0.00 / 0.00; r14: 0.19 / 0.00 / 0.00
+
+### (c) Poisson, round C (job 857578, low+v1 grid)
+
+job ids: mixed4096 857578; mixed4096+EAGLE3 857578; pd_prio_go 857578; pd_prio_go+EAGLE3 857578; mixed4096 (control) 857630; muxwise_pub 857630
+
+| SLO family | mixed4096 | mixed4096+EAGLE3 | pd_prio_go | pd_prio_go+EAGLE3 | mixed4096 (control) | muxwise_pub | winner among the same-job arms (margin vs runner-up) | 判定 | jobs |
+|--|--:|--:|--:|--:|--:|--:|--|--|--|
+| v1 tight @90% | >=3.5 | >=4.25 (n/a) | 3.46 (n/a) | 3.86 (n/a) | >=3.5 | 2.56 (n/a vs control) | undetermined (bounds overlap / grid too high) | 判不出 | 857578／857630 |
+| v1 tight @99% | 3.03 | 3.70 (+22.1%) | 2.25 (-25.7%) | 2.06 (-32.0%) | 3.03 | 2.28 (-24.8% vs control) | **mixed4096+EAGLE3** by +22.1% over mixed4096 | 已判出 | 857578／857630 |
+| Sarathi P99 TBT<=2T_iter | <0.5 | <0.5 (n/a) | <0.5 (n/a) | <0.5 (n/a) | 0.75 [token: <0.5] | <0.5 (<-33.3% vs control) | undetermined (bounds overlap / grid too high) | 判不出 | 857578／857630 |
+| Sarathi P90 TBT<=2T_iter (extra) | 1.38 | 0.75 (-45.7%) [token: 2.62] | 0.75 (-45.7%) | 0.75 (-45.7%) [token: 1.38] | 1.38 | 0.75 (-45.7% vs control) | **mixed4096** by +84.0% over mixed4096+EAGLE3 | 已判出 | 857578／857630 |
+| Sarathi P99 TBT<=3T_iter | 0.75 | <0.5 (<-33.3%) [token: 0.75] | <0.5 (<-33.3%) | <0.5 (<-33.3%) [token: 0.75] | 0.75 | <0.5 (<-33.3% vs control) | **mixed4096** by >+50.0% over mixed4096+EAGLE3 | 已判出 | 857578／857630 |
+| Sarathi P90 TBT<=3T_iter (extra) | 2.25 | 2.62 (+16.4%) | 1.38 (-38.7%) | 1.38 (-38.7%) [token: 2.75] | 2.25 | 1.38 (-38.7% vs control) | **mixed4096+EAGLE3** by +16.4% over mixed4096 | 已判出 | 857578／857630 |
+| Sarathi P99 TBT<=5T_iter | 0.75 | <0.5 (<-33.3%) [token: 1.38] | 1.38 (+84.0%) [token: 2.38] | <0.5 (<-33.3%) [token: 1.38] | 0.75 | 0.75 (+0.0% vs control) | **pd_prio_go** by +84.0% over mixed4096 | 已判出 | 857578／857630 |
+| Sarathi P90 TBT<=5T_iter (extra) | 2.25 [token: 2.88] | 2.62 (+16.4%) [token: 3.62] | 2.38 (+5.8%) | 1.38 (-38.7%) [token: 3.92] | 2.25 [token: 2.88] | 2.00 (-11.1% vs control) | **mixed4096+EAGLE3** by +10.1% over pd_prio_go | 已判出 | 857578／857630 |
+| Sarathi P99 TBT<=10T_iter | 0.75 | 0.75 (+0.0%) [token: 1.38] | 3.12 (+316.0%) | 2.75 (+266.7%) [token: 3.92] | 0.75 | 2.00 (+166.7% vs control) | **pd_prio_go** by +13.5% over pd_prio_go+EAGLE3 | 已判出 | 857578／857630 |
+| Sarathi P90 TBT<=10T_iter (extra) | 2.88 | 2.62 (-9.0%) [token: 3.62] | >=3.75 (>=+30.2%) | 4.28 (+48.6%) [token: >=4.8] | 2.88 | 2.50 (-13.2% vs control) | undetermined (bounds overlap / grid too high) | 判不出 | 857578／857630 |
+| deadline TBT_slo=2T_iter @90% | 1.79 | 2.04 (+14.0%) [token: 2.05] | 1.82 (+1.7%) | 2.18 (+21.8%) | 1.79 | 1.40 (-21.8% vs control) | **pd_prio_go+EAGLE3** by +6.9% over mixed4096+EAGLE3 | 已判出 | 857578／857630 |
+| deadline TBT_slo=2T_iter @99% | 1.10 | 1.28 (+16.4%) | 1.12 (+1.8%) | 1.56 (+41.8%) | 1.10 | 1.04 (-5.5% vs control) | **pd_prio_go+EAGLE3** by +21.9% over mixed4096+EAGLE3 | 已判出 | 857578／857630 |
+| deadline TBT_slo=3T_iter @90% | 1.97 | 2.24 (+13.7%) | 2.06 (+4.6%) | 2.58 (+31.0%) [token: 2.59] | 1.97 | 1.82 (-7.6% vs control) | **pd_prio_go+EAGLE3** by +15.2% over mixed4096+EAGLE3 | 已判出 | 857578／857630 |
+| deadline TBT_slo=3T_iter @99% | 1.38 | 1.80 (+30.4%) | 1.78 (+29.0%) | 1.83 (+32.6%) | 1.38 | 1.14 (-17.4% vs control) | tie (<2%): pd_prio_go+EAGLE3 +1.7% over mixed4096+EAGLE3 | 已判出 | 857578／857630 |
+| deadline TBT_slo=5T_iter @90% | 2.58 | 2.59 (+0.4%) | 3.04 (+17.8%) | 3.61 (+39.9%) | 2.77 | 2.08 (-24.9% vs control) | **pd_prio_go+EAGLE3** by +18.8% over pd_prio_go | 已判出 | 857578／857630 |
+| deadline TBT_slo=5T_iter @99% | 1.83 | 1.83 (+0.0%) | 1.92 (+4.9%) | 1.94 (+6.0%) | 1.86 | 1.78 (-4.3% vs control) | tie (<2%): pd_prio_go+EAGLE3 +1.0% over pd_prio_go | 已判出 | 857578／857630 |
+| joint @90% | 0.55 | <0.5 (<-9.1%) [token: 1.07] | 1.07 (+94.5%) [token: 1.88] | <0.5 (<-9.1%) [token: 1.07] | 0.55 | 0.55 (+0.0% vs control) | **pd_prio_go** by +94.5% over mixed4096 | 已判出 | 857578／857630 |
+| joint @99% | 0.51 | <0.5 (<-2.0%) [token: 1.01] | 1.01 (+98.0%) [token: 1.76] | <0.5 (<-2.0%) [token: 1.01] | 0.51 | 0.51 (+0.0% vs control) | **pd_prio_go** by +98.0% over mixed4096 | 已判出 | 857578／857630 |
+
+attainment per offered rate (req/s), v1 tight / deadline k=3 / joint:
+
+- mixed4096 (857578): r0.5: 1.00 / 1.00 / 1.00; r1: 1.00 / 1.00 / 0.00; r1.75: 1.00 / 0.98 / 0.00; r2.75: 1.00 / 0.61 / 0.00; r3: 1.00 / 0.31 / 0.00; r3.25: 0.92 / 0.33 / 0.00; r3.5: 0.91 / 0.21 / 0.00
+- mixed4096+EAGLE3 (857578): r0.5: 1.00 / 1.00 / 0.00; r1: 1.00 / 1.00 / 0.00; r1.75: 1.00 / 1.00 / 0.00; r3.5: 1.00 / 0.64 / 0.00; r3.75: 0.99 / 0.44 / 0.00; r4: 0.91 / 0.49 / 0.00; r4.25: 0.94 / 0.40 / 0.00
+- pd_prio_go (857578): r0.5: 1.00 / 1.00 / 1.00; r1: 1.00 / 1.00 / 1.00; r1.75: 1.00 / 1.00 / 0.00; r3: 0.97 / 0.59 / 0.00; r3.25: 0.97 / 0.30 / 0.00; r3.5: 0.89 / 0.33 / 0.00; r3.75: 0.91 / 0.24 / 0.00
+- pd_prio_go+EAGLE3 (857578): r0.5: 1.00 / 1.00 / 0.00; r1: 1.00 / 1.00 / 0.00; r1.75: 1.00 / 1.00 / 0.00; r3.75: 0.94 / 0.76 / 0.00; r4.1: 0.82 / 0.55 / 0.00; r4.45: 0.69 / 0.49 / 0.00; r4.8: 0.53 / 0.35 / 0.00
+- mixed4096 (control) (857630): r0.5: 1.00 / 1.00 / 1.00; r1: 1.00 / 1.00 / 0.00; r1.75: 1.00 / 0.98 / 0.00; r2.75: 1.00 / 0.61 / 0.00; r3: 1.00 / 0.32 / 0.00; r3.25: 0.93 / 0.35 / 0.00; r3.5: 0.93 / 0.21 / 0.00
+- muxwise_pub (857630): r0.5: 1.00 / 1.00 / 1.00; r1: 1.00 / 1.00 / 0.00; r1.75: 1.00 / 0.95 / 0.00; r2.25: 1.00 / 0.63 / 0.00; r2.75: 0.84 / 0.28 / 0.00; r3.25: 0.59 / 0.02 / 0.00
+
+### (d) Poisson, round C (job 857523, low+v1 grid)
+
+job ids: mixed4096 857523; mixed4096+EAGLE3 857523; pd_prio_go 857523; pd_prio_go+EAGLE3 857523; mixed4096 (control) 857630; muxwise_pub 857630
+
+| SLO family | mixed4096 | mixed4096+EAGLE3 | pd_prio_go | pd_prio_go+EAGLE3 | mixed4096 (control) | muxwise_pub | winner among the same-job arms (margin vs runner-up) | 判定 | jobs |
+|--|--:|--:|--:|--:|--:|--:|--|--|--|
+| v1 tight @90% | 8.12 | 8.14 (+0.2%) | 5.14 (-36.7%) | 5.35 (-34.1%) | 8.14 | 3.54 (-56.5% vs control) | tie (<2%): mixed4096+EAGLE3 +0.2% over mixed4096 | 已判出 | 857523／857630 |
+| v1 tight @99% | 3.12 | 1.00 (-67.9%) | 1.00 (-67.9%) | 1.00 (-67.9%) | 1.00 | <1 (<+0.0% vs control) | **mixed4096** by +212.0% over mixed4096+EAGLE3 | 已判出 | 857523／857630 |
+| Sarathi P99 TBT<=2T_iter | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | <1 | <1 (n/a vs control) | undetermined (bounds overlap / grid too high) | 判不出 | 857523／857630 |
+| Sarathi P90 TBT<=2T_iter (extra) | 2.50 | <1 (<-60.0%) [token: 3.50] | 2.50 (+0.0%) | <1 (<-60.0%) [token: 3.50] | 2.50 | 1.50 (-40.0% vs control) | tie (<2%): pd_prio_go +0.0% over mixed4096 | 已判出 | 857523／857630 |
+| Sarathi P99 TBT<=3T_iter | 1.50 [token: 2.50] | <1 (<-33.3%) [token: 2.50] | <1 (<-33.3%) | <1 (<-33.3%) [token: 2.50] | 1.50 [token: 2.50] | <1 (<-33.3% vs control) | **mixed4096** by >+50.0% over mixed4096+EAGLE3 | 已判出 | 857523／857630 |
+| Sarathi P90 TBT<=3T_iter (extra) | 5.75 | 4.50 (-21.7%) [token: 7.25] | 4.25 (-26.1%) | 3.50 (-39.1%) [token: 7.50] | 5.75 | 3.50 (-39.1% vs control) | **mixed4096** by +27.8% over mixed4096+EAGLE3 | 已判出 | 857523／857630 |
+| Sarathi P99 TBT<=5T_iter | 2.50 | 2.50 (+0.0%) [token: 4.50] | 4.25 (+70.0%) | <1 (<-60.0%) [token: 4.50] | 2.50 | 1.50 (-40.0% vs control) | **pd_prio_go** by +70.0% over mixed4096 | 已判出 | 857523／857630 |
+| Sarathi P90 TBT<=5T_iter (extra) | 5.75 | 7.25 (+26.1%) [token: >=9.5] | 6.00 (+4.3%) | 6.50 (+13.0%) [token: >=8] | 7.25 | 3.50 (-51.7% vs control) [token: 4.50] | **mixed4096+EAGLE3** by +11.5% over pd_prio_go+EAGLE3 | 已判出 | 857523／857630 |
+| Sarathi P99 TBT<=10T_iter | 3.50 | 2.50 (-28.6%) [token: 4.50] | >=7.5 (>=+114.3%) | >=8 (>=+128.6%) | 3.50 | 2.50 (-28.6% vs control) | undetermined (bounds overlap / grid too high) | 判不出 | 857523／857630 |
+| Sarathi P90 TBT<=10T_iter (extra) | >=9.5 | >=9.5 (n/a) | >=7.5 (n/a) | >=8 (n/a) | >=9.5 | >=5 (n/a vs control) | undetermined (bounds overlap / grid too high) | 判不出 | 857523／857630 |
+| deadline TBT_slo=2T_iter @90% | 2.39 | 3.91 (+63.6%) | 2.54 (+6.3%) | 4.07 (+70.3%) [token: 4.10] | 2.39 | <1 (<-58.2% vs control) | **pd_prio_go+EAGLE3** by +4.1% over mixed4096+EAGLE3 | 已判出 | 857523／857630 |
+| deadline TBT_slo=2T_iter @99% | 1.18 | 1.20 (+1.7%) | 1.20 (+1.7%) | 1.20 (+1.7%) [token: 1.22] | 1.18 | <1 (<-15.3% vs control) | tie (<2%): pd_prio_go+EAGLE3 +0.0% over mixed4096+EAGLE3 | 已判出 | 857523／857630 |
+| deadline TBT_slo=3T_iter @90% | 4.33 | 5.67 (+30.9%) [token: 5.71] | 4.36 (+0.7%) | 5.67 (+30.9%) | 4.35 | 1.72 (-60.5% vs control) | tie (<2%): pd_prio_go+EAGLE3 +0.0% over mixed4096+EAGLE3 | 已判出 | 857523／857630 |
+| deadline TBT_slo=3T_iter @99% | 2.50 | 3.00 (+20.0%) | 1.75 (-30.0%) | 1.60 (-36.0%) | 2.50 | <1 (<-60.0% vs control) | **mixed4096+EAGLE3** by +20.0% over mixed4096 | 已判出 | 857523／857630 |
+| deadline TBT_slo=5T_iter @90% | 5.82 | 8.09 (+39.0%) [token: 8.17] | 5.93 (+1.9%) | 7.29 (+25.3%) [token: 7.31] | 5.84 | 3.56 (-39.0% vs control) | **mixed4096+EAGLE3** by +11.0% over pd_prio_go+EAGLE3 | 已判出 | 857523／857630 |
+| deadline TBT_slo=5T_iter @99% | 4.18 | 4.36 (+4.3%) [token: 4.40] | 3.67 (-12.2%) | 4.00 (-4.3%) | 4.20 | 1.43 (-66.0% vs control) | **mixed4096+EAGLE3** by +4.3% over mixed4096 | 已判出 | 857523／857630 |
+| joint @90% | 2.09 | 2.08 (-0.5%) [token: 4.07] | 4.02 (+92.3%) | <1 (<-52.2%) [token: 4.05] | 2.09 | 1.08 (-48.3% vs control) | **pd_prio_go** by +92.3% over mixed4096 | 已判出 | 857523／857630 |
+| joint @99% | 2.00 | 1.00 (-50.0%) | 1.00 (-50.0%) | <1 (<-50.0%) [token: 1.00] | 1.00 | <1 (<+0.0% vs control) | **mixed4096** by +100.0% over mixed4096+EAGLE3 | 已判出 | 857523／857630 |
+
+attainment per offered rate (req/s), v1 tight / deadline k=3 / joint:
+
+- mixed4096 (857523): r1: 0.99 / 1.00 / 0.99; r2: 0.99 / 0.99 / 0.99; r3: 0.99 / 0.99 / 0.00; r4: 0.97 / 0.94 / 0.00; r5: 0.97 / 0.81 / 0.00; r6.5: 0.95 / 0.35 / 0.00; r8: 0.90 / 0.04 / 0.00; r9.5: 0.86 / 0.00 / 0.00
+- mixed4096+EAGLE3 (857523): r1: 0.99 / 1.00 / 0.99; r2: 0.98 / 1.00 / 0.98; r3: 0.99 / 0.99 / 0.00; r4: 0.96 / 0.97 / 0.00; r5: 0.96 / 0.91 / 0.00; r6.5: 0.94 / 0.88 / 0.00; r8: 0.90 / 0.73 / 0.00; r9.5: 0.87 / 0.60 / 0.00
+- pd_prio_go (857523): r1: 0.99 / 1.00 / 0.99; r2: 0.96 / 0.99 / 0.96; r3: 0.96 / 0.97 / 0.96; r4: 0.94 / 0.93 / 0.94; r4.5: 0.92 / 0.89 / 0.00; r5.5: 0.89 / 0.79 / 0.00; r6.5: 0.85 / 0.43 / 0.00; r7.5: 0.79 / 0.13 / 0.00
+- pd_prio_go+EAGLE3 (857523): r1: 0.99 / 1.00 / 0.00; r2: 0.96 / 0.98 / 0.00; r3: 0.96 / 0.99 / 0.00; r4: 0.94 / 0.95 / 0.00; r5: 0.91 / 0.92 / 0.00; r6: 0.88 / 0.89 / 0.00; r7: 0.84 / 0.79 / 0.00; r8: 0.77 / 0.74 / 0.00
+- mixed4096 (control) (857630): r1: 0.99 / 1.00 / 0.99; r2: 0.99 / 0.99 / 0.99; r3: 0.99 / 0.99 / 0.00; r4: 0.97 / 0.94 / 0.00; r5: 0.97 / 0.82 / 0.00; r6.5: 0.95 / 0.36 / 0.00; r8: 0.90 / 0.04 / 0.00; r9.5: 0.87 / 0.01 / 0.00
+- muxwise_pub (857630): r1: 0.97 / 0.99 / 0.97; r2: 0.93 / 0.87 / 0.00; r3: 0.92 / 0.58 / 0.00; r4: 0.88 / 0.30 / 0.00; r5: 0.81 / 0.05 / 0.00
+
+### (a) gamma CV4, round C (job 857665)
+
+job ids: mixed4096 857665; mixed4096+EAGLE3 857665; pd_prio_go 857665; pd_prio_go+EAGLE3 857665; mixed4096 (control) 857687; muxwise_pub 857687
+
+| SLO family | mixed4096 | mixed4096+EAGLE3 | pd_prio_go | pd_prio_go+EAGLE3 | mixed4096 (control) | muxwise_pub | winner among the same-job arms (margin vs runner-up) | 判定 | jobs |
+|--|--:|--:|--:|--:|--:|--:|--|--|--|
+| v1 tight @90% | 2.56 | 2.30 (-10.2%) | 1.11 (-56.6%) | 1.35 (-47.3%) | 2.60 | <0.5 (<-80.8% vs control) | **mixed4096** by +11.3% over mixed4096+EAGLE3 | 已判出 | 857665／857687 |
+| v1 tight @99% | <0.5 | <0.5 (n/a) | <0.5 (n/a) | <0.5 (n/a) | <0.5 | <0.5 (n/a vs control) | undetermined (bounds overlap / grid too high) | 判不出 | 857665／857687 |
+| Sarathi P99 TBT<=2T_iter | <0.5 | <0.5 (n/a) | <0.5 (n/a) | <0.5 (n/a) | <0.5 | <0.5 (n/a vs control) | undetermined (bounds overlap / grid too high) | 判不出 | 857665／857687 |
+| Sarathi P90 TBT<=2T_iter (extra) | <0.5 | <0.5 (n/a) [token: 1.50] | <0.5 (n/a) | <0.5 (n/a) [token: 1.50] | <0.5 | <0.5 (n/a vs control) | undetermined (bounds overlap / grid too high) | 判不出 | 857665／857687 |
+| Sarathi P99 TBT<=3T_iter | <0.5 | <0.5 (n/a) | <0.5 (n/a) | <0.5 (n/a) | <0.5 | <0.5 (n/a vs control) | undetermined (bounds overlap / grid too high) | 判不出 | 857665／857687 |
+| Sarathi P90 TBT<=3T_iter (extra) | 3.50 | <0.5 (<-85.7%) [token: >=4] | 3.50 (+0.0%) | <0.5 (<-85.7%) [token: >=4] | 3.50 | 1.50 (-57.1% vs control) | tie (<2%): pd_prio_go +0.0% over mixed4096 | 已判出 | 857665／857687 |
+| Sarathi P99 TBT<=5T_iter | <0.5 | <0.5 (n/a) | 1.50 (>+200.0%) | <0.5 (n/a) [token: 1.50] | <0.5 | <0.5 (n/a vs control) | **pd_prio_go** by >+200.0% over mixed4096 | 已判出 | 857665／857687 |
+| Sarathi P90 TBT<=5T_iter (extra) | >=4 | >=4 (n/a) | >=4 (n/a) | 3.50 (n/a) [token: >=4] | >=4 | 3.50 (n/a vs control) | undetermined (bounds overlap / grid too high) | 判不出 | 857665／857687 |
+| Sarathi P99 TBT<=10T_iter | 1.50 | <0.5 (<-66.7%) [token: 1.50] | >=4 (>=+166.7%) | >=4 (>=+166.7%) | 1.50 | >=4 (>=+166.7% vs control) | undetermined (bounds overlap / grid too high) | 判不出 | 857665／857687 |
+| Sarathi P90 TBT<=10T_iter (extra) | >=4 | >=4 (n/a) | >=4 (n/a) | >=4 (n/a) | >=4 | >=4 (n/a vs control) | undetermined (bounds overlap / grid too high) | 判不出 | 857665／857687 |
+| deadline TBT_slo=2T_iter @90% | <0.5 | <0.5 (n/a) | <0.5 (n/a) | <0.5 (n/a) | <0.5 | <0.5 (n/a vs control) | undetermined (bounds overlap / grid too high) | 判不出 | 857665／857687 |
+| deadline TBT_slo=2T_iter @99% | <0.5 | <0.5 (n/a) | <0.5 (n/a) | <0.5 (n/a) | <0.5 | <0.5 (n/a vs control) | undetermined (bounds overlap / grid too high) | 判不出 | 857665／857687 |
+| deadline TBT_slo=3T_iter @90% | <0.5 | <0.5 (n/a) | 1.28 (>+156.0%) | <0.5 (n/a) | <0.5 | <0.5 (n/a vs control) | **pd_prio_go** by >+156.0% over mixed4096 | 已判出 | 857665／857687 |
+| deadline TBT_slo=3T_iter @99% | <0.5 | <0.5 (n/a) | <0.5 (n/a) | <0.5 (n/a) | <0.5 | <0.5 (n/a vs control) | undetermined (bounds overlap / grid too high) | 判不出 | 857665／857687 |
+| deadline TBT_slo=5T_iter @90% | 2.23 | 1.97 (-11.7%) | 1.49 (-33.2%) | 1.85 (-17.0%) [token: 1.87] | 2.25 | <0.5 (<-77.8% vs control) | **mixed4096** by +13.2% over mixed4096+EAGLE3 | 已判出 | 857665／857687 |
+| deadline TBT_slo=5T_iter @99% | 1.12 | <0.5 (<-55.4%) | <0.5 (<-55.4%) | <0.5 (<-55.4%) | 1.12 | <0.5 (<-55.4% vs control) | **mixed4096** by >+124.0% over mixed4096+EAGLE3 | 已判出 | 857665／857687 |
+| joint @90% | <0.5 | <0.5 (n/a) | 1.03 (>+106.0%) | <0.5 (n/a) [token: 1.07] | <0.5 | <0.5 (n/a vs control) | **pd_prio_go** by >+106.0% over mixed4096 | 已判出 | 857665／857687 |
+| joint @99% | <0.5 | <0.5 (n/a) | <0.5 (n/a) | <0.5 (n/a) | <0.5 | <0.5 (n/a vs control) | undetermined (bounds overlap / grid too high) | 判不出 | 857665／857687 |
+
+attainment per offered rate (req/s), v1 tight / deadline k=3 / joint:
+
+- mixed4096 (857665): r0.5: 0.98 / 0.87 / 0.00; r1: 1.00 / 1.00 / 0.00; r2: 0.95 / 0.71 / 0.00; r3: 0.86 / 0.63 / 0.00; r4: 0.78 / 0.43 / 0.00
+- mixed4096+EAGLE3 (857665): r0.5: 0.96 / 0.86 / 0.00; r1: 1.00 / 1.00 / 0.00; r2: 0.93 / 0.79 / 0.00; r3: 0.83 / 0.67 / 0.00; r4: 0.75 / 0.49 / 0.00
+- pd_prio_go (857665): r0.5: 0.92 / 0.90 / 0.92; r1: 0.93 / 1.00 / 0.93; r2: 0.65 / 0.64 / 0.00; r3: 0.63 / 0.63 / 0.00; r4: 0.55 / 0.46 / 0.00
+- pd_prio_go+EAGLE3 (857665): r0.5: 0.90 / 0.86 / 0.00; r1: 0.97 / 1.00 / 0.97; r2: 0.77 / 0.76 / 0.00; r3: 0.69 / 0.66 / 0.00; r4: 0.55 / 0.51 / 0.00
+- mixed4096 (control) (857687): r0.5: 0.98 / 0.87 / 0.00; r1: 1.00 / 1.00 / 0.00; r2: 0.96 / 0.71 / 0.00; r3: 0.86 / 0.61 / 0.00; r4: 0.78 / 0.43 / 0.00
+- muxwise_pub (857687): r0.5: 0.80 / 0.76 / 0.00; r1: 0.89 / 0.87 / 0.00; r2: 0.60 / 0.43 / 0.00; r3: 0.51 / 0.37 / 0.00; r4: 0.46 / 0.25 / 0.00
+
+### (d) gamma CV4, round C (jobs 857810+857811, same node)
+
+job ids: mixed4096 857810; mixed4096+EAGLE3 857810; pd_prio_go 857811; pd_prio_go+EAGLE3 857811
+
+| SLO family | mixed4096 | mixed4096+EAGLE3 | pd_prio_go | pd_prio_go+EAGLE3 | winner among the same-job arms (margin vs runner-up) | 判定 | jobs |
+|--|--:|--:|--:|--:|--|--|--|
+| v1 tight @90% | <0.25 | <0.25 (n/a) | <0.25 (n/a) | <0.25 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857810／857811 |
+| v1 tight @99% | <0.25 | <0.25 (n/a) | <0.25 (n/a) | <0.25 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857810／857811 |
+| Sarathi P99 TBT<=2T_iter | <0.25 | <0.25 (n/a) | <0.25 (n/a) | <0.25 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857810／857811 |
+| Sarathi P90 TBT<=2T_iter (extra) | <0.25 | <0.25 (n/a) | <0.25 (n/a) | <0.25 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857810／857811 |
+| Sarathi P99 TBT<=3T_iter | <0.25 | <0.25 (n/a) | <0.25 (n/a) | <0.25 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857810／857811 |
+| Sarathi P90 TBT<=3T_iter (extra) | 1.50 | 0.38 (-74.7%) [token: >=2] | 0.75 (-50.0%) | 0.38 (-74.7%) [token: >=2] | **mixed4096** by +100.0% over pd_prio_go | 已判出 | 857810／857811 |
+| Sarathi P99 TBT<=5T_iter | <0.25 | <0.25 (n/a) [token: 0.75] | 1.50 (>+500.0%) | <0.25 (n/a) [token: 0.38] | **pd_prio_go** by >+500.0% over mixed4096 | 已判出 | 857810／857811 |
+| Sarathi P90 TBT<=5T_iter (extra) | >=2 | >=2 (n/a) | >=2 (n/a) | >=2 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857810／857811 |
+| Sarathi P99 TBT<=10T_iter | 0.75 | <0.25 (<-66.7%) [token: 1.50] | >=2 (>=+166.7%) | >=2 (>=+166.7%) | undetermined (bounds overlap / grid too high) | 判不出 | 857810／857811 |
+| Sarathi P90 TBT<=10T_iter (extra) | >=2 | >=2 (n/a) | >=2 (n/a) | >=2 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857810／857811 |
+| deadline TBT_slo=2T_iter @90% | <0.25 | <0.25 (n/a) | <0.25 (n/a) | <0.25 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857810／857811 |
+| deadline TBT_slo=2T_iter @99% | <0.25 | <0.25 (n/a) | <0.25 (n/a) | <0.25 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857810／857811 |
+| deadline TBT_slo=3T_iter @90% | <0.25 | <0.25 (n/a) | <0.25 (n/a) | <0.25 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857810／857811 |
+| deadline TBT_slo=3T_iter @99% | <0.25 | <0.25 (n/a) | <0.25 (n/a) | <0.25 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857810／857811 |
+| deadline TBT_slo=5T_iter @90% | <0.25 | <0.25 (n/a) | <0.25 (n/a) | <0.25 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857810／857811 |
+| deadline TBT_slo=5T_iter @99% | <0.25 | <0.25 (n/a) | <0.25 (n/a) | <0.25 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857810／857811 |
+| joint @90% | <0.25 | <0.25 (n/a) | <0.25 (n/a) | <0.25 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857810／857811 |
+| joint @99% | <0.25 | <0.25 (n/a) | <0.25 (n/a) | <0.25 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857810／857811 |
+
+attainment per offered rate (req/s), v1 tight / deadline k=3 / joint:
+
+- mixed4096 (857810): r0.25: 0.81 / 0.84 / 0.00; r0.5: 0.81 / 0.80 / 0.00; r1: 0.71 / 0.58 / 0.00; r2: 0.70 / 0.41 / 0.00
+- mixed4096+EAGLE3 (857810): r0.25: 0.81 / 0.83 / 0.00; r0.5: 0.80 / 0.79 / 0.00; r1: 0.71 / 0.66 / 0.00; r2: 0.70 / 0.54 / 0.00
+- pd_prio_go (857811): r0.25: 0.78 / 0.85 / 0.78; r0.5: 0.78 / 0.79 / 0.78; r1: 0.68 / 0.58 / 0.68; r2: 0.57 / 0.49 / 0.00
+- pd_prio_go+EAGLE3 (857811): r0.25: 0.78 / 0.82 / 0.00; r0.5: 0.74 / 0.79 / 0.00; r1: 0.66 / 0.67 / 0.00; r2: 0.53 / 0.54 / 0.00
+
+### (a) Poisson ngram fair rerun (job 857380)
+
+job ids: chunk4096 857380; pd_prio_go 857380; chunk4096+ngram 857380; pd_prio_go+ngram 857380
+
+| SLO family | chunk4096 | pd_prio_go | chunk4096+ngram | pd_prio_go+ngram | winner among the same-job arms (margin vs runner-up) | 判定 | jobs |
+|--|--:|--:|--:|--:|--|--|--|
+| v1 tight @90% | 14.22 | 12.31 (-13.4%) | 15.21 (+7.0%) | 11.56 (-18.7%) | **chunk4096+ngram** by +7.0% over chunk4096 | 已判出 | 857380 |
+| v1 tight @99% | 14.02 | <11 (<-21.5%) | 13.54 (-3.4%) | 9.15 (-34.7%) | **chunk4096** by +3.5% over chunk4096+ngram | 已判出 | 857380 |
+| Sarathi P99 TBT<=2T_iter | <14 | <11 (n/a) | <12 (n/a) | <9 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857380 |
+| Sarathi P90 TBT<=2T_iter (extra) | <14 | <11 (n/a) | <12 (n/a) | <9 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857380 |
+| Sarathi P99 TBT<=3T_iter | <14 | <11 (n/a) | <12 (n/a) | <9 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857380 |
+| Sarathi P90 TBT<=3T_iter (extra) | <14 | <11 (n/a) | <12 (n/a) | <9 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857380 |
+| Sarathi P99 TBT<=5T_iter | <14 | <11 (n/a) | <12 (n/a) | <9 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857380 |
+| Sarathi P90 TBT<=5T_iter (extra) | <14 | 11.50 (n/a) | <12 (n/a) | <9 (n/a) [token: 12.00] | undetermined (bounds overlap / grid too high) | 判不出 | 857380 |
+| Sarathi P99 TBT<=10T_iter | <14 | >=15 (n/a) | <12 (n/a) | 16.00 (>+14.3%) [token: >=17] | undetermined (bounds overlap / grid too high) | 判不出 | 857380 |
+| Sarathi P90 TBT<=10T_iter (extra) | <14 | >=15 (n/a) | <12 (n/a) [token: 15.00] | >=17 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857380 |
+| deadline TBT_slo=2T_iter @90% | <14 | <11 (n/a) | <12 (n/a) | <9 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857380 |
+| deadline TBT_slo=2T_iter @99% | <14 | <11 (n/a) | <12 (n/a) | <9 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857380 |
+| deadline TBT_slo=3T_iter @90% | <14 | <11 (n/a) | <12 (n/a) | 9.47 (n/a) [token: 9.51] | undetermined (bounds overlap / grid too high) | 判不出 | 857380 |
+| deadline TBT_slo=3T_iter @99% | <14 | <11 (n/a) | <12 (n/a) | <9 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857380 |
+| deadline TBT_slo=5T_iter @90% | <14 | 12.29 (n/a) | 12.02 (n/a) [token: 12.04] | 11.78 (n/a) [token: 11.83] | undetermined (bounds overlap / grid too high) | 判不出 | 857380 |
+| deadline TBT_slo=5T_iter @99% | <14 | <11 (n/a) | <12 (n/a) | 9.67 (n/a) [token: 9.88] | undetermined (bounds overlap / grid too high) | 判不出 | 857380 |
+| joint @90% | <14 | <11 (n/a) | <12 (n/a) | <9 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857380 |
+| joint @99% | <14 | <11 (n/a) | <12 (n/a) | <9 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857380 |
+
+attainment per offered rate (req/s), v1 tight / deadline k=3 / joint:
+
+- chunk4096 (857380): r14: 1.00 / 0.01 / 0.00; r15: 0.55 / 0.00 / 0.00; r16: 0.42 / 0.00 / 0.00; r17: 0.26 / 0.00 / 0.00; r18: 0.11 / 0.00 / 0.00
+- pd_prio_go (857380): r11: 0.97 / 0.09 / 0.00; r12: 0.93 / 0.03 / 0.00; r13: 0.83 / 0.02 / 0.00; r14: 0.80 / 0.01 / 0.00; r15: 0.66 / 0.01 / 0.00
+- chunk4096+ngram (857380): r12: 1.00 / 0.50 / 0.00; r14: 0.99 / 0.15 / 0.00; r16: 0.84 / 0.03 / 0.00; r18: 0.51 / 0.01 / 0.00; r20: 0.12 / 0.00 / 0.00
+- pd_prio_go+ngram (857380): r9: 0.99 / 0.93 / 0.00; r11: 0.95 / 0.79 / 0.00; r13: 0.77 / 0.53 / 0.00; r15: 0.65 / 0.38 / 0.00; r17: 0.37 / 0.13 / 0.00
+
+### (b) Poisson ngram fair rerun (job 857380)
+
+job ids: chunk4096 857380; pd_prio_go 857380; chunk4096+ngram 857380; pd_prio_go+ngram 857380
+
+| SLO family | chunk4096 | pd_prio_go | chunk4096+ngram | pd_prio_go+ngram | winner among the same-job arms (margin vs runner-up) | 判定 | jobs |
+|--|--:|--:|--:|--:|--|--|--|
+| v1 tight @90% | 22.32 | 19.43 (-12.9%) | <20 (<-10.4%) | 20.04 (-10.2%) | **chunk4096** by +11.4% over pd_prio_go+ngram | 已判出 | 857380 |
+| v1 tight @99% | 22.03 | <18 (<-18.3%) | <20 (<-9.2%) | <16 (<-27.4%) | **chunk4096** by >+10.2% over chunk4096+ngram | 已判出 | 857380 |
+| Sarathi P99 TBT<=2T_iter | <22 | <18 (n/a) | <20 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857380 |
+| Sarathi P90 TBT<=2T_iter (extra) | <22 | <18 (n/a) | <20 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857380 |
+| Sarathi P99 TBT<=3T_iter | <22 | <18 (n/a) | <20 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857380 |
+| Sarathi P90 TBT<=3T_iter (extra) | <22 | <18 (n/a) | <20 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857380 |
+| Sarathi P99 TBT<=5T_iter | <22 | <18 (n/a) | <20 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857380 |
+| Sarathi P90 TBT<=5T_iter (extra) | <22 | 19.00 (n/a) | <20 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857380 |
+| Sarathi P99 TBT<=10T_iter | <22 | >=26 (n/a) | <20 (n/a) | 20.50 (n/a) [token: >=28] | **pd_prio_go** by >+18.2% over chunk4096 | 已判出 | 857380 |
+| Sarathi P90 TBT<=10T_iter (extra) | 29.00 | >=26 (n/a) | <20 (<-31.0%) | >=28 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857380 |
+| deadline TBT_slo=2T_iter @90% | <22 | <18 (n/a) | <20 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857380 |
+| deadline TBT_slo=2T_iter @99% | <22 | <18 (n/a) | <20 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857380 |
+| deadline TBT_slo=3T_iter @90% | <22 | <18 (n/a) | <20 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857380 |
+| deadline TBT_slo=3T_iter @99% | <22 | <18 (n/a) | <20 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857380 |
+| deadline TBT_slo=5T_iter @90% | <22 | 20.23 (n/a) | <20 (n/a) | >=28 (n/a) | **pd_prio_go+ngram** by >+27.3% over chunk4096 | 已判出 | 857380 |
+| deadline TBT_slo=5T_iter @99% | <22 | 18.54 (n/a) | <20 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857380 |
+| joint @90% | <22 | <18 (n/a) | <20 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857380 |
+| joint @99% | <22 | <18 (n/a) | <20 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857380 |
+
+attainment per offered rate (req/s), v1 tight / deadline k=3 / joint:
+
+- chunk4096 (857380): r22: 1.00 / 0.00 / 0.00; r24: 0.38 / 0.00 / 0.00; r26: 0.36 / 0.00 / 0.00; r28: 0.30 / 0.00 / 0.00; r30: 0.26 / 0.00 / 0.00
+- pd_prio_go (857380): r18: 0.96 / 0.01 / 0.00; r20: 0.87 / 0.00 / 0.00; r22: 0.72 / 0.00 / 0.00; r24: 0.62 / 0.00 / 0.00; r26: 0.40 / 0.00 / 0.00
+- chunk4096+ngram (857380): r20: 0.64 / 0.04 / 0.00; r24: 0.31 / 0.04 / 0.00; r28: 0.27 / 0.02 / 0.00; r32: 0.23 / 0.01 / 0.00; r36: 0.19 / 0.00 / 0.00
+- pd_prio_go+ngram (857380): r16: 0.97 / 0.60 / 0.00; r19: 0.92 / 0.83 / 0.00; r22: 0.85 / 0.83 / 0.00; r25: 0.83 / 0.85 / 0.00; r28: 0.69 / 0.75 / 0.00
+
+### (c) Poisson ngram fair rerun (job 857849)
+
+job ids: chunk4096 857849; pd_prio_go 857849; chunk4096+ngram 857849; pd_prio_go+ngram 857849
+
+| SLO family | chunk4096 | pd_prio_go | chunk4096+ngram | pd_prio_go+ngram | winner among the same-job arms (margin vs runner-up) | 判定 | jobs |
+|--|--:|--:|--:|--:|--|--|--|
+| v1 tight @90% | 3.07 | 3.42 (+11.4%) | 4.12 (+34.2%) | 3.42 (+11.4%) | **chunk4096+ngram** by +20.5% over pd_prio_go | 已判出 | 857849 |
+| v1 tight @99% | 2.79 | <3 (n/a) | 3.31 (+18.6%) | 3.01 (+7.9%) | **chunk4096+ngram** by +10.0% over pd_prio_go+ngram | 已判出 | 857849 |
+| Sarathi P99 TBT<=2T_iter | <2.75 | <3 (n/a) | <2.5 (n/a) | <2.5 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857849 |
+| Sarathi P90 TBT<=2T_iter (extra) | <2.75 | <3 (n/a) | <2.5 (n/a) | <2.5 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857849 |
+| Sarathi P99 TBT<=3T_iter | <2.75 | <3 (n/a) | <2.5 (n/a) | <2.5 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857849 |
+| Sarathi P90 TBT<=3T_iter (extra) | <2.75 | <3 (n/a) | <2.5 (n/a) [token: 2.75] | <2.5 (n/a) [token: 2.75] | undetermined (bounds overlap / grid too high) | 判不出 | 857849 |
+| Sarathi P99 TBT<=5T_iter | <2.75 | <3 (n/a) | <2.5 (n/a) | <2.5 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857849 |
+| Sarathi P90 TBT<=5T_iter (extra) | >=3.5 | <3 (n/a) | 3.25 (n/a) [token: 4.25] | <2.5 (n/a) [token: 3.75] | **chunk4096** by +7.7% over chunk4096+ngram | 已判出 | 857849 |
+| Sarathi P99 TBT<=10T_iter | <2.75 | 3.12 (>+13.5%) | <2.5 (n/a) | 3.25 (>+18.2%) [token: >=4.5] | **pd_prio_go+ngram** by +4.2% over pd_prio_go | 已判出 | 857849 |
+| Sarathi P90 TBT<=10T_iter (extra) | >=3.5 | >=3.75 (n/a) | 4.25 (n/a) [token: >=4.5] | >=4.5 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857849 |
+| deadline TBT_slo=2T_iter @90% | <2.75 | <3 (n/a) | <2.5 (n/a) | 3.07 (>+11.6%) | **pd_prio_go+ngram** by >+2.3% over pd_prio_go | 已判出 | 857849 |
+| deadline TBT_slo=2T_iter @99% | <2.75 | <3 (n/a) | <2.5 (n/a) | <2.5 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857849 |
+| deadline TBT_slo=3T_iter @90% | <2.75 | <3 (n/a) | 2.95 (>+7.3%) [token: 2.97] | 3.26 (>+18.5%) | **pd_prio_go+ngram** by >+8.7% over pd_prio_go | 已判出 | 857849 |
+| deadline TBT_slo=3T_iter @99% | <2.75 | <3 (n/a) | <2.5 (n/a) | 2.61 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857849 |
+| deadline TBT_slo=5T_iter @90% | <2.75 | 3.05 (>+10.9%) | 3.18 (>+15.6%) [token: 3.19] | 3.40 (>+23.6%) [token: 3.41] | **pd_prio_go+ngram** by +6.9% over chunk4096+ngram | 已判出 | 857849 |
+| deadline TBT_slo=5T_iter @99% | <2.75 | <3 (n/a) | <2.5 (n/a) [token: 2.50] | 3.00 (>+9.1%) | **pd_prio_go+ngram** by >+0.0% over pd_prio_go | 已判出 | 857849 |
+| joint @90% | <2.75 | <3 (n/a) | <2.5 (n/a) | <2.5 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857849 |
+| joint @99% | <2.75 | <3 (n/a) | <2.5 (n/a) | <2.5 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857849 |
+
+attainment per offered rate (req/s), v1 tight / deadline k=3 / joint:
+
+- chunk4096 (857849): r2.75: 1.00 / 0.58 / 0.00; r3: 0.94 / 0.28 / 0.00; r3.25: 0.79 / 0.22 / 0.00; r3.5: 0.63 / 0.10 / 0.00
+- pd_prio_go (857849): r3: 0.98 / 0.65 / 0.00; r3.25: 0.97 / 0.31 / 0.00; r3.5: 0.87 / 0.30 / 0.00; r3.75: 0.91 / 0.17 / 0.00
+- chunk4096+ngram (857849): r2.5: 1.00 / 0.95 / 0.00; r3: 1.00 / 0.89 / 0.00; r3.5: 0.98 / 0.67 / 0.00; r4: 0.98 / 0.50 / 0.00; r4.5: 0.64 / 0.25 / 0.00
+- pd_prio_go+ngram (857849): r2.5: 1.00 / 0.99 / 0.00; r3: 0.99 / 0.98 / 0.00; r3.5: 0.88 / 0.83 / 0.00; r4: 0.90 / 0.82 / 0.00; r4.5: 0.40 / 0.33 / 0.00
+
+### (c) Poisson overlap A/B (job 857687; thresholds from mixed4096 solo of job 857578)
+
+job ids: pd_prio_g 857687; pd_prio_go 857687
+
+| SLO family | pd_prio_g | pd_prio_go | winner among the same-job arms (margin vs runner-up) | 判定 | jobs |
+|--|--:|--:|--|--|--|
+| v1 tight @90% | 3.45 | 3.40 (-1.4%) | tie (<2%): pd_prio_g +1.5% over pd_prio_go | 已判出 | 857687 |
+| v1 tight @99% | 3.05 | <3 (<-1.6%) | **pd_prio_g** by >+1.7% over pd_prio_go | 已判出 | 857687 |
+| Sarathi P99 TBT<=2T_iter | <3 | <3 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857687 |
+| Sarathi P90 TBT<=2T_iter (extra) | <3 | <3 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857687 |
+| Sarathi P99 TBT<=3T_iter | <3 | <3 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857687 |
+| Sarathi P90 TBT<=3T_iter (extra) | <3 | <3 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857687 |
+| Sarathi P99 TBT<=5T_iter | <3 | <3 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857687 |
+| Sarathi P90 TBT<=5T_iter (extra) | <3 | <3 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857687 |
+| Sarathi P99 TBT<=10T_iter | 3.12 | 3.12 (+0.0%) | tie (<2%): pd_prio_go +0.0% over pd_prio_g | 已判出 | 857687 |
+| Sarathi P90 TBT<=10T_iter (extra) | 3.62 | >=3.75 (>=+3.6%) | **pd_prio_go** by +3.6% over pd_prio_g | 已判出 | 857687 |
+| deadline TBT_slo=2T_iter @90% | <3 | <3 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857687 |
+| deadline TBT_slo=2T_iter @99% | <3 | <3 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857687 |
+| deadline TBT_slo=3T_iter @90% | <3 | <3 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857687 |
+| deadline TBT_slo=3T_iter @99% | <3 | <3 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857687 |
+| deadline TBT_slo=5T_iter @90% | <3 | 3.05 (>+1.7%) | **pd_prio_go** by >+1.7% over pd_prio_g | 已判出 | 857687 |
+| deadline TBT_slo=5T_iter @99% | <3 | <3 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857687 |
+| joint @90% | <3 | <3 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857687 |
+| joint @99% | <3 | <3 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 857687 |
+
+attainment per offered rate (req/s), v1 tight / deadline k=3 / joint:
+
+- pd_prio_g (857687): r3: 0.99 / 0.52 / 0.00; r3.25: 0.97 / 0.24 / 0.00; r3.5: 0.88 / 0.17 / 0.00; r3.75: 0.84 / 0.08 / 0.00
+- pd_prio_go (857687): r3: 0.97 / 0.63 / 0.00; r3.25: 0.97 / 0.31 / 0.00; r3.5: 0.86 / 0.28 / 0.00; r3.75: 0.89 / 0.16 / 0.00
 
 ### (a) Poisson, hgpn075
 
 job ids: mixed4096 855448; mixed4096+EAGLE3 855448; pd_prio_go 855448; pd_prio_go+EAGLE3_sync 855448
 
-| SLO family | mixed4096 | mixed4096+EAGLE3 | pd_prio_go | pd_prio_go+EAGLE3_sync | winner (margin vs runner-up) | 判定 |
-|--|--:|--:|--:|--:|--|--|
-| v1 tight @90% | 15.52 | 18.35 (+18.2%) | 13.02 (-16.1%) | 17.79 (+14.6%) | **mixed4096+EAGLE3** by +3.1% over pd_prio_go+EAGLE3_sync | 已判出 |
-| v1 tight @99% | 15.05 | 17.77 (+18.1%) | <11 (<-26.9%) | <16 (n/a) | **mixed4096+EAGLE3** by >+11.1% over pd_prio_go+EAGLE3_sync | 已判出 |
-| Sarathi P99 TBT<=2T_iter | <14 | <17 (n/a) | <11 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P90 TBT<=2T_iter (extra) | <14 | <17 (n/a) | <11 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P99 TBT<=3T_iter | <14 | <17 (n/a) | <11 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P90 TBT<=3T_iter (extra) | <14 | <17 (n/a) | <11 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P99 TBT<=5T_iter | <14 | <17 (n/a) | <11 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P90 TBT<=5T_iter (extra) | <14 | <17 (n/a) | 11.50 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P99 TBT<=10T_iter | <14 | <17 (n/a) | >=15 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P90 TBT<=10T_iter (extra) | 14.50 | <17 (n/a) [token: 17.50] | >=15 (>=+3.4%) | <16 (n/a) [token: >=20] | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=2T_iter @90% | <14 | <17 (n/a) | <11 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=2T_iter @99% | <14 | <17 (n/a) | <11 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=3T_iter @90% | <14 | <17 (n/a) | <11 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=3T_iter @99% | <14 | <17 (n/a) | <11 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=5T_iter @90% | <14 | <17 (n/a) | 12.50 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=5T_iter @99% | <14 | <17 (n/a) | 11.20 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| joint @90% | <14 | <17 (n/a) | <11 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| joint @99% | <14 | <17 (n/a) | <11 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
+| SLO family | mixed4096 | mixed4096+EAGLE3 | pd_prio_go | pd_prio_go+EAGLE3_sync | winner among the same-job arms (margin vs runner-up) | 判定 | jobs |
+|--|--:|--:|--:|--:|--|--|--|
+| v1 tight @90% | 15.52 | 18.35 (+18.2%) | 13.02 (-16.1%) | 17.79 (+14.6%) | **mixed4096+EAGLE3** by +3.1% over pd_prio_go+EAGLE3_sync | 已判出 | 855448 |
+| v1 tight @99% | 15.05 | 17.77 (+18.1%) | <11 (<-26.9%) | <16 (n/a) | **mixed4096+EAGLE3** by >+11.1% over pd_prio_go+EAGLE3_sync | 已判出 | 855448 |
+| Sarathi P99 TBT<=2T_iter | <14 | <17 (n/a) | <11 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855448 |
+| Sarathi P90 TBT<=2T_iter (extra) | <14 | <17 (n/a) | <11 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855448 |
+| Sarathi P99 TBT<=3T_iter | <14 | <17 (n/a) | <11 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855448 |
+| Sarathi P90 TBT<=3T_iter (extra) | <14 | <17 (n/a) | <11 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855448 |
+| Sarathi P99 TBT<=5T_iter | <14 | <17 (n/a) | <11 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855448 |
+| Sarathi P90 TBT<=5T_iter (extra) | <14 | <17 (n/a) | 11.50 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855448 |
+| Sarathi P99 TBT<=10T_iter | <14 | <17 (n/a) | >=15 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855448 |
+| Sarathi P90 TBT<=10T_iter (extra) | 14.50 | <17 (n/a) [token: 17.50] | >=15 (>=+3.4%) | <16 (n/a) [token: >=20] | undetermined (bounds overlap / grid too high) | 判不出 | 855448 |
+| deadline TBT_slo=2T_iter @90% | <14 | <17 (n/a) | <11 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855448 |
+| deadline TBT_slo=2T_iter @99% | <14 | <17 (n/a) | <11 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855448 |
+| deadline TBT_slo=3T_iter @90% | <14 | <17 (n/a) | <11 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855448 |
+| deadline TBT_slo=3T_iter @99% | <14 | <17 (n/a) | <11 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855448 |
+| deadline TBT_slo=5T_iter @90% | <14 | <17 (n/a) | 12.50 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855448 |
+| deadline TBT_slo=5T_iter @99% | <14 | <17 (n/a) | 11.20 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855448 |
+| joint @90% | <14 | <17 (n/a) | <11 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855448 |
+| joint @99% | <14 | <17 (n/a) | <11 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855448 |
 
 attainment per offered rate (req/s), v1 tight / deadline k=3 / joint:
 
@@ -99,26 +451,26 @@ attainment per offered rate (req/s), v1 tight / deadline k=3 / joint:
 
 job ids: mixed4096 855448; mixed4096+EAGLE3 855448; pd_prio_go 855448; pd_prio_go+EAGLE3_sync 855448
 
-| SLO family | mixed4096 | mixed4096+EAGLE3 | pd_prio_go | pd_prio_go+EAGLE3_sync | winner (margin vs runner-up) | 判定 |
-|--|--:|--:|--:|--:|--|--|
-| v1 tight @90% | 24.44 | 28.96 (+18.5%) | 20.58 (-15.8%) | 19.64 (-19.6%) | **mixed4096+EAGLE3** by +18.5% over mixed4096 | 已判出 |
-| v1 tight @99% | 24.03 | 28.06 (+16.8%) | <18 (<-25.1%) | <16 (<-33.4%) | **mixed4096+EAGLE3** by +16.8% over mixed4096 | 已判出 |
-| Sarathi P99 TBT<=2T_iter | <22 | <26 (n/a) | <18 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P90 TBT<=2T_iter (extra) | <22 | <26 (n/a) | <18 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P99 TBT<=3T_iter | <22 | <26 (n/a) | <18 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P90 TBT<=3T_iter (extra) | <22 | <26 (n/a) | <18 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P99 TBT<=5T_iter | <22 | <26 (n/a) | <18 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P90 TBT<=5T_iter (extra) | <22 | <26 (n/a) | 19.00 (n/a) | <16 (n/a) [token: 17.00] | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P99 TBT<=10T_iter | 25.00 | <26 (n/a) [token: 27.00] | >=26 (>=+4.0%) | 23.00 (-8.0%) [token: >=24] | **pd_prio_go** by >+0.0% over mixed4096+EAGLE3 | 已判出 |
-| Sarathi P90 TBT<=10T_iter (extra) | >=30 | 27.00 (n/a) [token: >=34] | >=26 (n/a) | >=24 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=2T_iter @90% | <22 | <26 (n/a) | <18 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=2T_iter @99% | <22 | <26 (n/a) | <18 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=3T_iter @90% | <22 | <26 (n/a) | <18 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=3T_iter @99% | <22 | <26 (n/a) | <18 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=5T_iter @90% | 22.26 | <26 (n/a) | 20.31 (-8.8%) | 19.81 (-11.0%) [token: 19.95] | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=5T_iter @99% | 22.03 | <26 (n/a) | 19.33 (-12.3%) | 16.83 (-23.6%) [token: 16.91] | undetermined (bounds overlap / grid too high) | 判不出 |
-| joint @90% | <22 | <26 (n/a) | <18 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| joint @99% | <22 | <26 (n/a) | <18 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
+| SLO family | mixed4096 | mixed4096+EAGLE3 | pd_prio_go | pd_prio_go+EAGLE3_sync | winner among the same-job arms (margin vs runner-up) | 判定 | jobs |
+|--|--:|--:|--:|--:|--|--|--|
+| v1 tight @90% | 24.44 | 28.96 (+18.5%) | 20.58 (-15.8%) | 19.64 (-19.6%) | **mixed4096+EAGLE3** by +18.5% over mixed4096 | 已判出 | 855448 |
+| v1 tight @99% | 24.03 | 28.06 (+16.8%) | <18 (<-25.1%) | <16 (<-33.4%) | **mixed4096+EAGLE3** by +16.8% over mixed4096 | 已判出 | 855448 |
+| Sarathi P99 TBT<=2T_iter | <22 | <26 (n/a) | <18 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855448 |
+| Sarathi P90 TBT<=2T_iter (extra) | <22 | <26 (n/a) | <18 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855448 |
+| Sarathi P99 TBT<=3T_iter | <22 | <26 (n/a) | <18 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855448 |
+| Sarathi P90 TBT<=3T_iter (extra) | <22 | <26 (n/a) | <18 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855448 |
+| Sarathi P99 TBT<=5T_iter | <22 | <26 (n/a) | <18 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855448 |
+| Sarathi P90 TBT<=5T_iter (extra) | <22 | <26 (n/a) | 19.00 (n/a) | <16 (n/a) [token: 17.00] | undetermined (bounds overlap / grid too high) | 判不出 | 855448 |
+| Sarathi P99 TBT<=10T_iter | 25.00 | <26 (n/a) [token: 27.00] | >=26 (>=+4.0%) | 23.00 (-8.0%) [token: >=24] | **pd_prio_go** by >+0.0% over mixed4096+EAGLE3 | 已判出 | 855448 |
+| Sarathi P90 TBT<=10T_iter (extra) | >=30 | 27.00 (n/a) [token: >=34] | >=26 (n/a) | >=24 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855448 |
+| deadline TBT_slo=2T_iter @90% | <22 | <26 (n/a) | <18 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855448 |
+| deadline TBT_slo=2T_iter @99% | <22 | <26 (n/a) | <18 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855448 |
+| deadline TBT_slo=3T_iter @90% | <22 | <26 (n/a) | <18 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855448 |
+| deadline TBT_slo=3T_iter @99% | <22 | <26 (n/a) | <18 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855448 |
+| deadline TBT_slo=5T_iter @90% | 22.26 | <26 (n/a) | 20.31 (-8.8%) | 19.81 (-11.0%) [token: 19.95] | undetermined (bounds overlap / grid too high) | 判不出 | 855448 |
+| deadline TBT_slo=5T_iter @99% | 22.03 | <26 (n/a) | 19.33 (-12.3%) | 16.83 (-23.6%) [token: 16.91] | undetermined (bounds overlap / grid too high) | 判不出 | 855448 |
+| joint @90% | <22 | <26 (n/a) | <18 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855448 |
+| joint @99% | <22 | <26 (n/a) | <18 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855448 |
 
 attainment per offered rate (req/s), v1 tight / deadline k=3 / joint:
 
@@ -131,26 +483,26 @@ attainment per offered rate (req/s), v1 tight / deadline k=3 / joint:
 
 job ids: mixed4096 855449; mixed4096+EAGLE3 855449; pd_prio_go 855449; pd_prio_go+EAGLE3_sync 855449
 
-| SLO family | mixed4096 | mixed4096+EAGLE3 | pd_prio_go | pd_prio_go+EAGLE3_sync | winner (margin vs runner-up) | 判定 |
-|--|--:|--:|--:|--:|--|--|
-| v1 tight @90% | 3.17 | 3.90 (+23.0%) | 3.39 (+6.9%) | 4.18 (+31.9%) | **pd_prio_go+EAGLE3_sync** by +7.2% over mixed4096+EAGLE3 | 已判出 |
-| v1 tight @99% | 3.02 | 3.76 (+24.5%) | <3 (<-0.7%) | 3.86 (+27.8%) | **pd_prio_go+EAGLE3_sync** by +2.7% over mixed4096+EAGLE3 | 已判出 |
-| Sarathi P99 TBT<=2T_iter | <2.75 | <3.5 (n/a) | <3 (n/a) | <3.75 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P90 TBT<=2T_iter (extra) | <2.75 | <3.5 (n/a) | <3 (n/a) | <3.75 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P99 TBT<=3T_iter | <2.75 | <3.5 (n/a) | <3 (n/a) | <3.75 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P90 TBT<=3T_iter (extra) | <2.75 | <3.5 (n/a) | <3 (n/a) | <3.75 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P99 TBT<=5T_iter | <2.75 | <3.5 (n/a) | <3 (n/a) | <3.75 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P90 TBT<=5T_iter (extra) | 2.88 | <3.5 (n/a) [token: 3.62] | <3 (n/a) | <3.75 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P99 TBT<=10T_iter | <2.75 | <3.5 (n/a) | 3.12 (>+13.5%) | <3.75 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P90 TBT<=10T_iter (extra) | 2.88 | <3.5 (n/a) [token: 3.62] | >=3.75 (>=+30.2%) | <3.75 (n/a) [token: 4.12] | **pd_prio_go** by >+0.0% over pd_prio_go+EAGLE3_sync | 已判出 |
-| deadline TBT_slo=2T_iter @90% | <2.75 | <3.5 (n/a) | <3 (n/a) | <3.75 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=2T_iter @99% | <2.75 | <3.5 (n/a) | <3 (n/a) | <3.75 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=3T_iter @90% | <2.75 | <3.5 (n/a) | <3 (n/a) | <3.75 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=3T_iter @99% | <2.75 | <3.5 (n/a) | <3 (n/a) | <3.75 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=5T_iter @90% | 2.76 | <3.5 (n/a) | 3.07 (+11.2%) | <3.75 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=5T_iter @99% | <2.75 | <3.5 (n/a) | <3 (n/a) | <3.75 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| joint @90% | <2.75 | <3.5 (n/a) | <3 (n/a) | <3.75 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| joint @99% | <2.75 | <3.5 (n/a) | <3 (n/a) | <3.75 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
+| SLO family | mixed4096 | mixed4096+EAGLE3 | pd_prio_go | pd_prio_go+EAGLE3_sync | winner among the same-job arms (margin vs runner-up) | 判定 | jobs |
+|--|--:|--:|--:|--:|--|--|--|
+| v1 tight @90% | 3.17 | 3.90 (+23.0%) | 3.39 (+6.9%) | 4.18 (+31.9%) | **pd_prio_go+EAGLE3_sync** by +7.2% over mixed4096+EAGLE3 | 已判出 | 855449 |
+| v1 tight @99% | 3.02 | 3.76 (+24.5%) | <3 (<-0.7%) | 3.86 (+27.8%) | **pd_prio_go+EAGLE3_sync** by +2.7% over mixed4096+EAGLE3 | 已判出 | 855449 |
+| Sarathi P99 TBT<=2T_iter | <2.75 | <3.5 (n/a) | <3 (n/a) | <3.75 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855449 |
+| Sarathi P90 TBT<=2T_iter (extra) | <2.75 | <3.5 (n/a) | <3 (n/a) | <3.75 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855449 |
+| Sarathi P99 TBT<=3T_iter | <2.75 | <3.5 (n/a) | <3 (n/a) | <3.75 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855449 |
+| Sarathi P90 TBT<=3T_iter (extra) | <2.75 | <3.5 (n/a) | <3 (n/a) | <3.75 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855449 |
+| Sarathi P99 TBT<=5T_iter | <2.75 | <3.5 (n/a) | <3 (n/a) | <3.75 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855449 |
+| Sarathi P90 TBT<=5T_iter (extra) | 2.88 | <3.5 (n/a) [token: 3.62] | <3 (n/a) | <3.75 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855449 |
+| Sarathi P99 TBT<=10T_iter | <2.75 | <3.5 (n/a) | 3.12 (>+13.5%) | <3.75 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855449 |
+| Sarathi P90 TBT<=10T_iter (extra) | 2.88 | <3.5 (n/a) [token: 3.62] | >=3.75 (>=+30.2%) | <3.75 (n/a) [token: 4.12] | **pd_prio_go** by >+0.0% over pd_prio_go+EAGLE3_sync | 已判出 | 855449 |
+| deadline TBT_slo=2T_iter @90% | <2.75 | <3.5 (n/a) | <3 (n/a) | <3.75 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855449 |
+| deadline TBT_slo=2T_iter @99% | <2.75 | <3.5 (n/a) | <3 (n/a) | <3.75 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855449 |
+| deadline TBT_slo=3T_iter @90% | <2.75 | <3.5 (n/a) | <3 (n/a) | <3.75 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855449 |
+| deadline TBT_slo=3T_iter @99% | <2.75 | <3.5 (n/a) | <3 (n/a) | <3.75 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855449 |
+| deadline TBT_slo=5T_iter @90% | 2.76 | <3.5 (n/a) | 3.07 (+11.2%) | <3.75 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855449 |
+| deadline TBT_slo=5T_iter @99% | <2.75 | <3.5 (n/a) | <3 (n/a) | <3.75 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855449 |
+| joint @90% | <2.75 | <3.5 (n/a) | <3 (n/a) | <3.75 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855449 |
+| joint @99% | <2.75 | <3.5 (n/a) | <3 (n/a) | <3.75 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 855449 |
 
 attainment per offered rate (req/s), v1 tight / deadline k=3 / joint:
 
@@ -163,26 +515,26 @@ attainment per offered rate (req/s), v1 tight / deadline k=3 / joint:
 
 job ids: mixed4096 853997; mixed4096+EAGLE3 854010; pd_prio_go 853997+854092
 
-| SLO family | mixed4096 | mixed4096+EAGLE3 | pd_prio_go | winner (margin vs runner-up) | 判定 |
-|--|--:|--:|--:|--|--|
-| v1 tight @90% | 16.21 | 19.48 (+20.2%) | 12.81 (-21.0%) | **mixed4096+EAGLE3** by +20.2% over mixed4096 | 已判出 |
-| v1 tight @99% | 16.02 | 17.14 (+7.0%) | 10.00 (-37.6%) | **mixed4096+EAGLE3** by +7.0% over mixed4096 | 已判出 |
-| Sarathi P99 TBT<=2T_iter | <16 | <16 (n/a) | <9 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P90 TBT<=2T_iter (extra) | <16 | <16 (n/a) | <9 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P99 TBT<=3T_iter | <16 | <16 (n/a) | <9 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P90 TBT<=3T_iter (extra) | <16 | <16 (n/a) | <9 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P99 TBT<=5T_iter | <16 | <16 (n/a) | <9 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P90 TBT<=5T_iter (extra) | <16 | <16 (n/a) | 11.50 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P99 TBT<=10T_iter | <16 | <16 (n/a) | >=15 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P90 TBT<=10T_iter (extra) | <16 | <16 (n/a) [token: 16.50] | >=15 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=2T_iter @90% | <16 | <16 (n/a) | <9 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=2T_iter @99% | <16 | <16 (n/a) | <9 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=3T_iter @90% | <16 | <16 (n/a) | <9 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=3T_iter @99% | <16 | <16 (n/a) | <9 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=5T_iter @90% | <16 | <16 (n/a) | 12.44 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=5T_iter @99% | <16 | <16 (n/a) | 11.17 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| joint @90% | <16 | <16 (n/a) | <9 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| joint @99% | <16 | <16 (n/a) | <9 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
+| SLO family | mixed4096 | mixed4096+EAGLE3 | pd_prio_go | winner among the same-job arms (margin vs runner-up) | 判定 | jobs |
+|--|--:|--:|--:|--|--|--|
+| v1 tight @90% | 16.21 | 19.48 (+20.2%) | 12.81 (-21.0%) | **mixed4096+EAGLE3** by +20.2% over mixed4096 | 已判出 | 853997／854010／853997+854092 |
+| v1 tight @99% | 16.02 | 17.14 (+7.0%) | 10.00 (-37.6%) | **mixed4096+EAGLE3** by +7.0% over mixed4096 | 已判出 | 853997／854010／853997+854092 |
+| Sarathi P99 TBT<=2T_iter | <16 | <16 (n/a) | <9 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853997／854010／853997+854092 |
+| Sarathi P90 TBT<=2T_iter (extra) | <16 | <16 (n/a) | <9 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853997／854010／853997+854092 |
+| Sarathi P99 TBT<=3T_iter | <16 | <16 (n/a) | <9 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853997／854010／853997+854092 |
+| Sarathi P90 TBT<=3T_iter (extra) | <16 | <16 (n/a) | <9 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853997／854010／853997+854092 |
+| Sarathi P99 TBT<=5T_iter | <16 | <16 (n/a) | <9 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853997／854010／853997+854092 |
+| Sarathi P90 TBT<=5T_iter (extra) | <16 | <16 (n/a) | 11.50 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853997／854010／853997+854092 |
+| Sarathi P99 TBT<=10T_iter | <16 | <16 (n/a) | >=15 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853997／854010／853997+854092 |
+| Sarathi P90 TBT<=10T_iter (extra) | <16 | <16 (n/a) [token: 16.50] | >=15 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853997／854010／853997+854092 |
+| deadline TBT_slo=2T_iter @90% | <16 | <16 (n/a) | <9 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853997／854010／853997+854092 |
+| deadline TBT_slo=2T_iter @99% | <16 | <16 (n/a) | <9 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853997／854010／853997+854092 |
+| deadline TBT_slo=3T_iter @90% | <16 | <16 (n/a) | <9 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853997／854010／853997+854092 |
+| deadline TBT_slo=3T_iter @99% | <16 | <16 (n/a) | <9 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853997／854010／853997+854092 |
+| deadline TBT_slo=5T_iter @90% | <16 | <16 (n/a) | 12.44 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853997／854010／853997+854092 |
+| deadline TBT_slo=5T_iter @99% | <16 | <16 (n/a) | 11.17 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853997／854010／853997+854092 |
+| joint @90% | <16 | <16 (n/a) | <9 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853997／854010／853997+854092 |
+| joint @99% | <16 | <16 (n/a) | <9 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853997／854010／853997+854092 |
 
 attainment per offered rate (req/s), v1 tight / deadline k=3 / joint:
 
@@ -194,26 +546,26 @@ attainment per offered rate (req/s), v1 tight / deadline k=3 / joint:
 
 job ids: mixed4096 853997+854092; mixed4096+EAGLE3 854010; pd_prio_go 853997+854092
 
-| SLO family | mixed4096 | mixed4096+EAGLE3 | pd_prio_go | winner (margin vs runner-up) | 判定 |
-|--|--:|--:|--:|--|--|
-| v1 tight @90% | 26.27 | 29.78 (+13.4%) | 20.90 (-20.4%) | **mixed4096+EAGLE3** by +13.4% over mixed4096 | 已判出 |
-| v1 tight @99% | 22.08 | 29.05 (+31.6%) | 16.78 (-24.0%) | **mixed4096+EAGLE3** by +31.6% over mixed4096 | 已判出 |
-| Sarathi P99 TBT<=2T_iter | <20 | <26 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P90 TBT<=2T_iter (extra) | <20 | <26 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P99 TBT<=3T_iter | <20 | <26 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P90 TBT<=3T_iter (extra) | <20 | <26 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P99 TBT<=5T_iter | <20 | <26 (n/a) | 17.00 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P90 TBT<=5T_iter (extra) | <20 | <26 (n/a) | 19.00 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P99 TBT<=10T_iter | 27.50 | <26 (<-5.5%) [token: 27.50] | >=28 (>=+1.8%) | tie (<2%): pd_prio_go +1.8% over mixed4096 | 已判出 |
-| Sarathi P90 TBT<=10T_iter (extra) | 30.50 | 27.50 (-9.8%) [token: >=38] | >=28 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=2T_iter @90% | <20 | <26 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=2T_iter @99% | <20 | <26 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=3T_iter @90% | <20 | <26 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=3T_iter @99% | <20 | <26 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=5T_iter @90% | 20.77 | 26.37 (+27.0%) [token: 26.39] | 20.46 (-1.5%) | **mixed4096+EAGLE3** by +27.0% over mixed4096 | 已判出 |
-| deadline TBT_slo=5T_iter @99% | 20.08 | <26 (n/a) | 20.04 (-0.2%) | undetermined (bounds overlap / grid too high) | 判不出 |
-| joint @90% | <20 | <26 (n/a) | 16.20 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| joint @99% | <20 | <26 (n/a) | 16.02 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
+| SLO family | mixed4096 | mixed4096+EAGLE3 | pd_prio_go | winner among the same-job arms (margin vs runner-up) | 判定 | jobs |
+|--|--:|--:|--:|--|--|--|
+| v1 tight @90% | 26.27 | 29.78 (+13.4%) | 20.90 (-20.4%) | **mixed4096+EAGLE3** by +13.4% over mixed4096 | 已判出 | 853997+854092／854010 |
+| v1 tight @99% | 22.08 | 29.05 (+31.6%) | 16.78 (-24.0%) | **mixed4096+EAGLE3** by +31.6% over mixed4096 | 已判出 | 853997+854092／854010 |
+| Sarathi P99 TBT<=2T_iter | <20 | <26 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853997+854092／854010 |
+| Sarathi P90 TBT<=2T_iter (extra) | <20 | <26 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853997+854092／854010 |
+| Sarathi P99 TBT<=3T_iter | <20 | <26 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853997+854092／854010 |
+| Sarathi P90 TBT<=3T_iter (extra) | <20 | <26 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853997+854092／854010 |
+| Sarathi P99 TBT<=5T_iter | <20 | <26 (n/a) | 17.00 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853997+854092／854010 |
+| Sarathi P90 TBT<=5T_iter (extra) | <20 | <26 (n/a) | 19.00 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853997+854092／854010 |
+| Sarathi P99 TBT<=10T_iter | 27.50 | <26 (<-5.5%) [token: 27.50] | >=28 (>=+1.8%) | tie (<2%): pd_prio_go +1.8% over mixed4096 | 已判出 | 853997+854092／854010 |
+| Sarathi P90 TBT<=10T_iter (extra) | 30.50 | 27.50 (-9.8%) [token: >=38] | >=28 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853997+854092／854010 |
+| deadline TBT_slo=2T_iter @90% | <20 | <26 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853997+854092／854010 |
+| deadline TBT_slo=2T_iter @99% | <20 | <26 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853997+854092／854010 |
+| deadline TBT_slo=3T_iter @90% | <20 | <26 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853997+854092／854010 |
+| deadline TBT_slo=3T_iter @99% | <20 | <26 (n/a) | <16 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853997+854092／854010 |
+| deadline TBT_slo=5T_iter @90% | 20.77 | 26.37 (+27.0%) [token: 26.39] | 20.46 (-1.5%) | **mixed4096+EAGLE3** by +27.0% over mixed4096 | 已判出 | 853997+854092／854010 |
+| deadline TBT_slo=5T_iter @99% | 20.08 | <26 (n/a) | 20.04 (-0.2%) | undetermined (bounds overlap / grid too high) | 判不出 | 853997+854092／854010 |
+| joint @90% | <20 | <26 (n/a) | 16.20 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853997+854092／854010 |
+| joint @99% | <20 | <26 (n/a) | 16.02 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853997+854092／854010 |
 
 attainment per offered rate (req/s), v1 tight / deadline k=3 / joint:
 
@@ -225,26 +577,26 @@ attainment per offered rate (req/s), v1 tight / deadline k=3 / joint:
 
 job ids: mixed4096 853998; mixed4096+EAGLE3 854010; pd_prio_go 853998
 
-| SLO family | mixed4096 | mixed4096+EAGLE3 | pd_prio_go | winner (margin vs runner-up) | 判定 |
-|--|--:|--:|--:|--|--|
-| v1 tight @90% | 3.25 | 4.04 (+24.3%) | 3.58 (+10.2%) | **mixed4096+EAGLE3** by +12.8% over pd_prio_go | 已判出 |
-| v1 tight @99% | 3.02 | 3.57 (+18.2%) | <3 (<-0.7%) | **mixed4096+EAGLE3** by +18.2% over mixed4096 | 已判出 |
-| Sarathi P99 TBT<=2T_iter | <3 | <3.5 (n/a) | <3 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P90 TBT<=2T_iter (extra) | <3 | <3.5 (n/a) | <3 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P99 TBT<=3T_iter | <3 | <3.5 (n/a) | <3 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P90 TBT<=3T_iter (extra) | <3 | <3.5 (n/a) | <3 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P99 TBT<=5T_iter | <3 | <3.5 (n/a) | <3 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P90 TBT<=5T_iter (extra) | <3 | <3.5 (n/a) [token: 3.75] | <3 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P99 TBT<=10T_iter | <3 | <3.5 (n/a) | 3.25 (>+8.3%) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P90 TBT<=10T_iter (extra) | 3.25 | <3.5 (n/a) [token: 3.75] | 3.75 (+15.4%) | **pd_prio_go** by >+7.1% over mixed4096+EAGLE3 | 已判出 |
-| deadline TBT_slo=2T_iter @90% | <3 | <3.5 (n/a) | <3 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=2T_iter @99% | <3 | <3.5 (n/a) | <3 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=3T_iter @90% | <3 | <3.5 (n/a) | <3 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=3T_iter @99% | <3 | <3.5 (n/a) | <3 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=5T_iter @90% | <3 | <3.5 (n/a) | 3.08 (>+2.7%) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=5T_iter @99% | <3 | <3.5 (n/a) | <3 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| joint @90% | <3 | <3.5 (n/a) | <3 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| joint @99% | <3 | <3.5 (n/a) | <3 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
+| SLO family | mixed4096 | mixed4096+EAGLE3 | pd_prio_go | winner among the same-job arms (margin vs runner-up) | 判定 | jobs |
+|--|--:|--:|--:|--|--|--|
+| v1 tight @90% | 3.25 | 4.04 (+24.3%) | 3.58 (+10.2%) | **mixed4096+EAGLE3** by +12.8% over pd_prio_go | 已判出 | 853998／854010 |
+| v1 tight @99% | 3.02 | 3.57 (+18.2%) | <3 (<-0.7%) | **mixed4096+EAGLE3** by +18.2% over mixed4096 | 已判出 | 853998／854010 |
+| Sarathi P99 TBT<=2T_iter | <3 | <3.5 (n/a) | <3 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853998／854010 |
+| Sarathi P90 TBT<=2T_iter (extra) | <3 | <3.5 (n/a) | <3 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853998／854010 |
+| Sarathi P99 TBT<=3T_iter | <3 | <3.5 (n/a) | <3 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853998／854010 |
+| Sarathi P90 TBT<=3T_iter (extra) | <3 | <3.5 (n/a) | <3 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853998／854010 |
+| Sarathi P99 TBT<=5T_iter | <3 | <3.5 (n/a) | <3 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853998／854010 |
+| Sarathi P90 TBT<=5T_iter (extra) | <3 | <3.5 (n/a) [token: 3.75] | <3 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853998／854010 |
+| Sarathi P99 TBT<=10T_iter | <3 | <3.5 (n/a) | 3.25 (>+8.3%) | undetermined (bounds overlap / grid too high) | 判不出 | 853998／854010 |
+| Sarathi P90 TBT<=10T_iter (extra) | 3.25 | <3.5 (n/a) [token: 3.75] | 3.75 (+15.4%) | **pd_prio_go** by >+7.1% over mixed4096+EAGLE3 | 已判出 | 853998／854010 |
+| deadline TBT_slo=2T_iter @90% | <3 | <3.5 (n/a) | <3 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853998／854010 |
+| deadline TBT_slo=2T_iter @99% | <3 | <3.5 (n/a) | <3 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853998／854010 |
+| deadline TBT_slo=3T_iter @90% | <3 | <3.5 (n/a) | <3 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853998／854010 |
+| deadline TBT_slo=3T_iter @99% | <3 | <3.5 (n/a) | <3 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853998／854010 |
+| deadline TBT_slo=5T_iter @90% | <3 | <3.5 (n/a) | 3.08 (>+2.7%) | undetermined (bounds overlap / grid too high) | 判不出 | 853998／854010 |
+| deadline TBT_slo=5T_iter @99% | <3 | <3.5 (n/a) | <3 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853998／854010 |
+| joint @90% | <3 | <3.5 (n/a) | <3 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853998／854010 |
+| joint @99% | <3 | <3.5 (n/a) | <3 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 853998／854010 |
 
 attainment per offered rate (req/s), v1 tight / deadline k=3 / joint:
 
@@ -256,26 +608,26 @@ attainment per offered rate (req/s), v1 tight / deadline k=3 / joint:
 
 job ids: mixed4096 856513; mixed4096+EAGLE3 856513; pd_prio_go 856513; pd_prio_go+EAGLE3_sync 856513
 
-| SLO family | mixed4096 | mixed4096+EAGLE3 | pd_prio_go | pd_prio_go+EAGLE3_sync | winner (margin vs runner-up) | 判定 |
-|--|--:|--:|--:|--:|--|--|
-| v1 tight @90% | 7.66 | 7.61 (-0.7%) | 4.68 (-38.9%) | 5.81 (-24.2%) | tie (<2%): mixed4096 +0.7% over mixed4096+EAGLE3 | 已判出 |
-| v1 tight @99% | <6 | <6 (n/a) | <3 (n/a) | <4 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P99 TBT<=2T_iter | <6 | <6 (n/a) | <3 (n/a) | <4 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P90 TBT<=2T_iter (extra) | <6 | <6 (n/a) | <3 (n/a) | <4 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P99 TBT<=3T_iter | <6 | <6 (n/a) | <3 (n/a) | <4 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P90 TBT<=3T_iter (extra) | <6 | <6 (n/a) [token: 7.50] | 4.50 (n/a) | <4 (n/a) [token: 4.50] | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P99 TBT<=5T_iter | <6 | <6 (n/a) | 4.50 (n/a) | <4 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P90 TBT<=5T_iter (extra) | 6.50 | 6.50 (+0.0%) [token: >=10] | >=6 (n/a) | 6.50 (+0.0%) [token: >=8] | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P99 TBT<=10T_iter | <6 | <6 (n/a) | >=6 (n/a) | <4 (n/a) [token: 5.50] | **pd_prio_go** by >+0.0% over mixed4096 | 已判出 |
-| Sarathi P90 TBT<=10T_iter (extra) | >=10 | >=10 (n/a) | >=6 (n/a) | >=8 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=2T_iter @90% | <6 | <6 (n/a) | <3 (n/a) | <4 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=2T_iter @99% | <6 | <6 (n/a) | <3 (n/a) | <4 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=3T_iter @90% | <6 | <6 (n/a) | 4.19 (n/a) | 4.54 (n/a) [token: 4.57] | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=3T_iter @99% | <6 | <6 (n/a) | <3 (n/a) | <4 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=5T_iter @90% | 6.10 | 7.72 (+26.6%) [token: 7.76] | >=6 (n/a) | 7.85 (+28.7%) [token: 7.93] | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=5T_iter @99% | <6 | <6 (n/a) | 3.25 (n/a) | <4 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| joint @90% | <6 | <6 (n/a) | 4.04 (n/a) | <4 (n/a) | 判不出：colocate 沒量 <6 req/s | 判不出 |
-| joint @99% | <6 | <6 (n/a) | <3 (n/a) | <4 (n/a) | 判不出：colocate 沒量 <6 req/s | 判不出 |
+| SLO family | mixed4096 | mixed4096+EAGLE3 | pd_prio_go | pd_prio_go+EAGLE3_sync | winner among the same-job arms (margin vs runner-up) | 判定 | jobs |
+|--|--:|--:|--:|--:|--|--|--|
+| v1 tight @90% | 7.66 | 7.61 (-0.7%) | 4.68 (-38.9%) | 5.81 (-24.2%) | tie (<2%): mixed4096 +0.7% over mixed4096+EAGLE3 | 已判出 | 856513 |
+| v1 tight @99% | <6 | <6 (n/a) | <3 (n/a) | <4 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 856513 |
+| Sarathi P99 TBT<=2T_iter | <6 | <6 (n/a) | <3 (n/a) | <4 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 856513 |
+| Sarathi P90 TBT<=2T_iter (extra) | <6 | <6 (n/a) | <3 (n/a) | <4 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 856513 |
+| Sarathi P99 TBT<=3T_iter | <6 | <6 (n/a) | <3 (n/a) | <4 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 856513 |
+| Sarathi P90 TBT<=3T_iter (extra) | <6 | <6 (n/a) [token: 7.50] | 4.50 (n/a) | <4 (n/a) [token: 4.50] | undetermined (bounds overlap / grid too high) | 判不出 | 856513 |
+| Sarathi P99 TBT<=5T_iter | <6 | <6 (n/a) | 4.50 (n/a) | <4 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 856513 |
+| Sarathi P90 TBT<=5T_iter (extra) | 6.50 | 6.50 (+0.0%) [token: >=10] | >=6 (n/a) | 6.50 (+0.0%) [token: >=8] | undetermined (bounds overlap / grid too high) | 判不出 | 856513 |
+| Sarathi P99 TBT<=10T_iter | <6 | <6 (n/a) | >=6 (n/a) | <4 (n/a) [token: 5.50] | **pd_prio_go** by >+0.0% over mixed4096 | 已判出 | 856513 |
+| Sarathi P90 TBT<=10T_iter (extra) | >=10 | >=10 (n/a) | >=6 (n/a) | >=8 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 856513 |
+| deadline TBT_slo=2T_iter @90% | <6 | <6 (n/a) | <3 (n/a) | <4 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 856513 |
+| deadline TBT_slo=2T_iter @99% | <6 | <6 (n/a) | <3 (n/a) | <4 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 856513 |
+| deadline TBT_slo=3T_iter @90% | <6 | <6 (n/a) | 4.19 (n/a) | 4.54 (n/a) [token: 4.57] | undetermined (bounds overlap / grid too high) | 判不出 | 856513 |
+| deadline TBT_slo=3T_iter @99% | <6 | <6 (n/a) | <3 (n/a) | <4 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 856513 |
+| deadline TBT_slo=5T_iter @90% | 6.10 | 7.72 (+26.6%) [token: 7.76] | >=6 (n/a) | 7.85 (+28.7%) [token: 7.93] | undetermined (bounds overlap / grid too high) | 判不出 | 856513 |
+| deadline TBT_slo=5T_iter @99% | <6 | <6 (n/a) | 3.25 (n/a) | <4 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 856513 |
+| joint @90% | <6 | <6 (n/a) | 4.04 (n/a) | <4 (n/a) | 判不出：colocate 沒量 <6 req/s（已由 round C (d) 補上，見該節：pd_prio_go 勝） | 判不出 | 856513 |
+| joint @99% | <6 | <6 (n/a) | <3 (n/a) | <4 (n/a) | 判不出：colocate 沒量 <6 req/s（已由 round C (d) 補上，見該節：pd_prio_go 勝） | 判不出 | 856513 |
 
 attainment per offered rate (req/s), v1 tight / deadline k=3 / joint:
 
@@ -288,26 +640,26 @@ attainment per offered rate (req/s), v1 tight / deadline k=3 / joint:
 
 job ids: mixed4096 856572; mixed4096+EAGLE3 856572; pd_prio_go 856576; pd_prio_go+EAGLE3_sync 856576
 
-| SLO family | mixed4096 | mixed4096+EAGLE3 | pd_prio_go | pd_prio_go+EAGLE3_sync | winner (margin vs runner-up) | 判定 |
-|--|--:|--:|--:|--:|--|--|
-| v1 tight @90% | 1.92 | 1.51 (-21.4%) | <1 (<-47.9%) | <1 (<-47.9%) | **mixed4096** by +27.2% over mixed4096+EAGLE3 | 已判出 |
-| v1 tight @99% | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P99 TBT<=2T_iter | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P90 TBT<=2T_iter (extra) | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P99 TBT<=3T_iter | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P90 TBT<=3T_iter (extra) | 1.50 | <1 (<-33.3%) [token: >=4] | 1.50 (+0.0%) | <1 (<-33.3%) [token: 2.50] | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P99 TBT<=5T_iter | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P90 TBT<=5T_iter (extra) | >=4 | >=4 (n/a) | >=4 (n/a) | 3.50 (n/a) [token: >=4] | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P99 TBT<=10T_iter | <1 | <1 (n/a) [token: 1.50] | >=4 (n/a) | <1 (n/a) [token: >=4] | **pd_prio_go** by >+300.0% over mixed4096 | 已判出 |
-| Sarathi P90 TBT<=10T_iter (extra) | >=4 | >=4 (n/a) | >=4 (n/a) | >=4 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=2T_iter @90% | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=2T_iter @99% | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=3T_iter @90% | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=3T_iter @99% | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=5T_iter @90% | 1.43 | 1.36 (-4.9%) [token: 1.37] | 1.02 (-28.7%) | 1.22 (-14.7%) [token: 1.26] | **mixed4096** by +5.1% over mixed4096+EAGLE3 | 已判出 |
-| deadline TBT_slo=5T_iter @99% | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| joint @90% | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| joint @99% | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
+| SLO family | mixed4096 | mixed4096+EAGLE3 | pd_prio_go | pd_prio_go+EAGLE3_sync | winner among the same-job arms (margin vs runner-up) | 判定 | jobs |
+|--|--:|--:|--:|--:|--|--|--|
+| v1 tight @90% | 1.92 | 1.51 (-21.4%) | <1 (<-47.9%) | <1 (<-47.9%) | **mixed4096** by +27.2% over mixed4096+EAGLE3 | 已判出 | 856572／856576 |
+| v1 tight @99% | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 856572／856576 |
+| Sarathi P99 TBT<=2T_iter | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 856572／856576 |
+| Sarathi P90 TBT<=2T_iter (extra) | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 856572／856576 |
+| Sarathi P99 TBT<=3T_iter | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 856572／856576 |
+| Sarathi P90 TBT<=3T_iter (extra) | 1.50 | <1 (<-33.3%) [token: >=4] | 1.50 (+0.0%) | <1 (<-33.3%) [token: 2.50] | tie (<2%): pd_prio_go +0.0% over mixed4096 | 已判出 | 856572／856576 |
+| Sarathi P99 TBT<=5T_iter | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 856572／856576 |
+| Sarathi P90 TBT<=5T_iter (extra) | >=4 | >=4 (n/a) | >=4 (n/a) | 3.50 (n/a) [token: >=4] | undetermined (bounds overlap / grid too high) | 判不出 | 856572／856576 |
+| Sarathi P99 TBT<=10T_iter | <1 | <1 (n/a) [token: 1.50] | >=4 (n/a) | <1 (n/a) [token: >=4] | **pd_prio_go** by >+300.0% over mixed4096 | 已判出 | 856572／856576 |
+| Sarathi P90 TBT<=10T_iter (extra) | >=4 | >=4 (n/a) | >=4 (n/a) | >=4 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 856572／856576 |
+| deadline TBT_slo=2T_iter @90% | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 856572／856576 |
+| deadline TBT_slo=2T_iter @99% | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 856572／856576 |
+| deadline TBT_slo=3T_iter @90% | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 856572／856576 |
+| deadline TBT_slo=3T_iter @99% | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 856572／856576 |
+| deadline TBT_slo=5T_iter @90% | 1.43 | 1.36 (-4.9%) [token: 1.37] | 1.02 (-28.7%) | 1.22 (-14.7%) [token: 1.26] | **mixed4096** by +5.1% over mixed4096+EAGLE3 | 已判出 | 856572／856576 |
+| deadline TBT_slo=5T_iter @99% | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 856572／856576 |
+| joint @90% | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 856572／856576 |
+| joint @99% | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 856572／856576 |
 
 attainment per offered rate (req/s), v1 tight / deadline k=3 / joint:
 
@@ -320,26 +672,26 @@ attainment per offered rate (req/s), v1 tight / deadline k=3 / joint:
 
 job ids: mixed4096 856654; mixed4096+EAGLE3 856654; pd_prio_go 856752; pd_prio_go+EAGLE3_sync 856752
 
-| SLO family | mixed4096 | mixed4096+EAGLE3 | pd_prio_go | pd_prio_go+EAGLE3_sync | winner (margin vs runner-up) | 判定 |
-|--|--:|--:|--:|--:|--|--|
-| v1 tight @90% | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| v1 tight @99% | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P99 TBT<=2T_iter | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P90 TBT<=2T_iter (extra) | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P99 TBT<=3T_iter | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P90 TBT<=3T_iter (extra) | <1 | <1 (n/a) [token: 2.50] | <1 (n/a) | <1 (n/a) [token: 1.50] | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P99 TBT<=5T_iter | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P90 TBT<=5T_iter (extra) | >=4 | >=4 (n/a) | >=4 (n/a) | 2.50 (n/a) [token: >=4] | undetermined (bounds overlap / grid too high) | 判不出 |
-| Sarathi P99 TBT<=10T_iter | <1 | <1 (n/a) | 1.50 (>+50.0%) | <1 (n/a) [token: 1.50] | **pd_prio_go** by >+50.0% over mixed4096 | 已判出 |
-| Sarathi P90 TBT<=10T_iter (extra) | >=4 | >=4 (n/a) | >=4 (n/a) | >=4 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=2T_iter @90% | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=2T_iter @99% | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=3T_iter @90% | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=3T_iter @99% | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=5T_iter @90% | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| deadline TBT_slo=5T_iter @99% | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| joint @90% | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
-| joint @99% | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 |
+| SLO family | mixed4096 | mixed4096+EAGLE3 | pd_prio_go | pd_prio_go+EAGLE3_sync | winner among the same-job arms (margin vs runner-up) | 判定 | jobs |
+|--|--:|--:|--:|--:|--|--|--|
+| v1 tight @90% | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 856654／856752 |
+| v1 tight @99% | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 856654／856752 |
+| Sarathi P99 TBT<=2T_iter | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 856654／856752 |
+| Sarathi P90 TBT<=2T_iter (extra) | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 856654／856752 |
+| Sarathi P99 TBT<=3T_iter | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 856654／856752 |
+| Sarathi P90 TBT<=3T_iter (extra) | <1 | <1 (n/a) [token: 2.50] | <1 (n/a) | <1 (n/a) [token: 1.50] | undetermined (bounds overlap / grid too high) | 判不出 | 856654／856752 |
+| Sarathi P99 TBT<=5T_iter | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 856654／856752 |
+| Sarathi P90 TBT<=5T_iter (extra) | >=4 | >=4 (n/a) | >=4 (n/a) | 2.50 (n/a) [token: >=4] | undetermined (bounds overlap / grid too high) | 判不出 | 856654／856752 |
+| Sarathi P99 TBT<=10T_iter | <1 | <1 (n/a) | 1.50 (>+50.0%) | <1 (n/a) [token: 1.50] | **pd_prio_go** by >+50.0% over mixed4096 | 已判出 | 856654／856752 |
+| Sarathi P90 TBT<=10T_iter (extra) | >=4 | >=4 (n/a) | >=4 (n/a) | >=4 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 856654／856752 |
+| deadline TBT_slo=2T_iter @90% | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 856654／856752 |
+| deadline TBT_slo=2T_iter @99% | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 856654／856752 |
+| deadline TBT_slo=3T_iter @90% | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 856654／856752 |
+| deadline TBT_slo=3T_iter @99% | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 856654／856752 |
+| deadline TBT_slo=5T_iter @90% | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 856654／856752 |
+| deadline TBT_slo=5T_iter @99% | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 856654／856752 |
+| joint @90% | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 856654／856752 |
+| joint @99% | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 856654／856752 |
 
 attainment per offered rate (req/s), v1 tight / deadline k=3 / joint:
 
@@ -347,3 +699,7 @@ attainment per offered rate (req/s), v1 tight / deadline k=3 / joint:
 - mixed4096+EAGLE3 (856654): r1: 0.64 / 0.57 / 0.00; r2: 0.58 / 0.46 / 0.00; r3: 0.61 / 0.43 / 0.00; r4: 0.57 / 0.41 / 0.00
 - pd_prio_go (856752): r1: 0.58 / 0.51 / 0.00; r2: 0.49 / 0.38 / 0.00; r3: 0.52 / 0.30 / 0.00; r4: 0.51 / 0.30 / 0.00
 - pd_prio_go+EAGLE3_sync (856752): r1: 0.59 / 0.51 / 0.00; r2: 0.53 / 0.42 / 0.00; r3: 0.55 / 0.39 / 0.00; r4: 0.52 / 0.37 / 0.00
+
+### (a) Poisson, native SGLang PD on one GPU (jobs 858105+858106, same node)
+
+(missing: scen_E_a_native.md)

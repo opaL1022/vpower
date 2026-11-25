@@ -1,64 +1,86 @@
-# SCENARIOS：四臂在不同負載、到達過程、SLO 定義下的勝負（2026-11-25）
+# SCENARIOS：各臂在不同負載、到達過程、SLO 定義下的勝負（2026-11-25，round C 版）
 
-由 `src/pd/scenarios_table.py` 從 `results/a0/scen_*.md` 產生；後者由 `src/pd/score_multi.py`（多臂目錄用 `src/pd/score_multi_dirs.py`）重新計分逐請求資料（0 SU 重算＋新跑的 (d)、gamma 兩輪）。
+由 `src/pd/scenarios_table.py` 從 `results/a0/scen_*.md` 產生。後者由 `src/pd/scen_all.py` 呼叫 `src/pd/score_multi.py` 產生，情境定義在 `src/pd/scen_defs.py`。
+
+**本頁以 round C 為主**：
+- 每個情境的主要臂都在同一個 job（同一個節點）。
+- rate 網格同時含低段（約 v1 交叉點的 0.05～0.6 倍）與 v1 段，所以嚴格家族能判出勝負。
+- 舊的幾輪（hgpn075、hgpn008、hgpn027、hgpn072）放在表格後半，當作先前證據。
 
 ## 設定
 
-- 模型 Qwen3-30B-A3B-Instruct-2507-FP8，H200 單卡，SGLang 0.5.19。所有臂開 dense graph buckets（_kE）。真實文本 prompt，每個 rate 點用互不重疊的 1,000 個 prompt（TEXTPOOL）。
-- 四臂：`mixed4096`（基準）、`mixed4096+EAGLE3`、`pd_prio_go`、`pd_prio_go+EAGLE3_sync`。
-  - **PD＋EAGLE3 一律是每步 synchronize 的保守下界**（pyhook33＋`VP_SPEC_SYNC=1`；solo TPOT 2.34 ms，不 sync 時是 1.96 ms）。
-  - EAGLE3 是 3 步、topk 1。
+- 模型 Qwen3-30B-A3B-Instruct-2507-FP8，H200 單卡，SGLang 0.5.19；所有 PD 臂開 dense graph buckets（_kE）。
+- 真實文本，每個 rate 點用互不重疊的 prompt 段（TEXTPOOL，slice k0～k11）。
 - 負載：
-  - (a) in 2048／out 256；(b) in 512／out 512；(c) in 8192／out 256。
-  - **(d) 新**：80% 512＋20% 8192 token（真實文本），out 256。
-- 到達過程：Poisson；**gamma CV 4（新）**，shape k＝1/16，由 client 端 `src/clienthook/sitecustomize.py` 把 `np.random.exponential` 換成 gamma。
-- 門檻：同一 job 的 `mixed4096` solo（並行 1，不開 spec）。TTFT_solo 依輸入長度內插，T_iter＝solo TPOT 中位數。
-- SLO 家族：
-  - **v1 tight**：TTFT ≤ 7.5×TTFT_solo 且 TPOT ≤ 7.5×T_iter，goodput＝達成率 ≥ 90%／99% 的最大 rate（內插）。
-  - **Sarathi**：全體 token 的 P99（另附 P90）TBT ≤ m·T_iter（m＝2、3、5、10），且 queueing 中位數 median(TTFT−TTFT_solo) < 2 s。結果是通過的最大 rate：取最後一個通過點與第一個失敗點的中點，所以**解析度是半個網格間距**，小於一格的差距不算數。
-  - **deadline（ConfluxServe 式）**：第 i 個 token 的截止時間是 TTFT_slo＋(i−1)·TBT_slo，TTFT_slo＝7.5×TTFT_solo，TBT_slo＝2、3、5×T_iter；一個 request 要有 ≥95% 的 token 準時才算數。
-  - **joint**：TTFT tight，且該 rate 點全體 P99 TBT ≤ 5·T_iter。
-- 表格記號：
-  - `<x`：網格最低點 x 已經不及格，真值在 0 和 x 之間。`>=x`：網格最高點 x 仍及格。
-  - 括號內是相對 `mixed4096` 的百分比；兩邊有一邊是界時寫成不等式或 n/a。
-  - winner 欄只在勝者確定高於其他所有臂（含界）時才判，margin 是對次佳臂。差距 < 2% 記為 tie（節點內散布約 1～2%）。
-- v1 數字和 A0.md 稍有出入（≤0.5%），因為這裡的 TTFT 門檻依長度內插。
-- **TBT 的兩種算法（2026-11-25 晚改）**：bench_serving 收到一個含多個 token 的 SSE chunk 時，把間隔平均分給這幾個 token（同一 chunk 的 ITL 是完全相同的浮點數）。spec 臂一步吐約 2.5 個 token，所以 per-token ITL 低估了使用者看到的停頓。
-  - **主算法＝步間隔**（`TBT=step`）：連續完全相同的 ITL 合併成一次送達，TBT 樣本是送達間隔（每步一個）。deadline 家族裡，同一 chunk 的 token 都在 chunk 到達時才算到。
-  - 舊算法（`TBT=token`，bench_serving 的分攤）放在格子裡的 `[token: x]`，只在兩者不同時列出。非 spec 臂兩種算法相同；v1（TPOT 平均）也不受影響。
-- 「判定」欄：winner 欄確定（含 tie）記「已判出」，否則「判不出」。
+  - (a) in 2048／out 256；(b) in 512／out 512；(c) in 8192／out 256；
+  - (d) 80% 512＋20% 8192 token，out 256。
+- 到達過程：Poisson；gamma CV 4（shape 1/16，client 端 `src/clienthook`）。
+- 臂：
+  - `mixed4096`（基準）、`mixed4096+EAGLE3`；
+  - `pd_prio_go`（round C 起帶 fence2 `_kH`，見 MEASURE「PD＋EAGLE3 不開每步 sync 的競態」）；
+  - `pd_prio_go+EAGLE3`：round C 是**不開每步 sync 的修好版**（`_kH_kK`）；舊輪的 `pd_prio_go+EAGLE3_sync` 是每步 sync 的保守下界；
+  - `muxwise_pub`：SGLang pdmux 原樣＋MuxWise 分區，`_v3`，256 版門檻；
+  - native SGLang PD 臂：見下方「E」。
+- 門檻：同一 job 的 `mixed4096` solo（ngram 情境用 `chunk4096` solo）。TTFT_solo 依輸入長度內插，T_iter＝solo TPOT 中位數。
+- request 數：
+  - 低段每點 150～300 個，v1 段 400～1,000 個，gamma 200～350 個（見各 job 的 pack 檔）。
+  - 同一 job 內各臂的 request 數相同，所以比較公平。
+  - 但 request 少時排隊來不及累積，達成率偏高，**不同 request 數的輪次之間不能直接比絕對值**。例如 round C (c) 的 v1 @90%，所有臂的格點都還不夠高。
 
-## 結論
+## SLO 家族
 
-1. **v1 tight（原始計分）**：
-   - (a)(b)：`mixed4096+EAGLE3` 勝，兩個節點一致。(a) hgpn075 對 PD＋E3 下界 +3.1%；(b) 對 mixed +18.5%。
-   - (c) 8192 in：`pd_prio_go+EAGLE3_sync` 勝，@90% +7.2%、@99% +2.7%（對 mixed+E3，hgpn075）。hgpn008 沒有 PD＋E3 臂，由 mixed+E3 勝。
-   - (d) Poisson：`mixed4096` 與 `mixed4096+EAGLE3` **打平**（7.66 對 7.61）；PD 兩臂明顯落後（4.68、5.81）。
-2. **更嚴的家族（Sarathi m≤5、deadline、joint）在 Poisson (a)(b)(c) 幾乎全部無法判定**：
-   - 網格是對著 v1 交叉點排的，所有臂在最低 rate 就已經不及格，例如 (a) 的 joint 在 mixed 11～18 req/s 達成率都是 0。
-   - 少數能判的格子：
-     - (b) hgpn008 deadline 5T @90%：mixed+E3 勝（+27.1%）。
-     - (c) hgpn008 Sarathi P90 5T：mixed+E3 勝。
-     - (b) hgpn008 Sarathi P99 10T：PD 比 mixed 高 +1.8%，小於一格解析度，不算。
-   - 要判這些家族，需要另跑「rate 從 v1 交叉點的 0.2～0.6 倍」的低 rate 網格（未跑，需另行核准）。
-3. **(d) Poisson，嚴格家族**：
-   - `pd_prio_go` 在 3～4 req/s 是唯一 joint 及格的臂（joint 達成率 0.94／0.93；colocate 在最低的 6 req/s 都是 0），deadline 3T 也 ≥0.94。
-   - colocate 在 6 以下沒有資料，所以勝負仍判不了，只能說 **PD 的 TBT 隔離在長短混合負載上有可見的效果**。
-   - Sarathi P99 10T：PD ≥6，mixed <6（步間隔算法下 PD＋E3 <4；token 算法是 5.5）。
-   - joint 那一格：**判不出：colocate 沒量 <6 req/s**（待 C1 低 rate 網格補）。
-4. **gamma CV 4**：
-   - (a)：v1 tight @90% `mixed4096` 勝（1.92 req/s，對 mixed+E3 +27.2%）；deadline 5T @90% 也是 mixed 勝（+4.4%）；PD 兩臂在 1 req/s 就不及 90%。
-   - (a) Sarathi P99 10T：**pd_prio_go 勝**（≥4 req/s，mixed <1、mixed+E3 <1）。用舊的 token 分攤算法時 PD＋E3 也是 ≥4、mixed+E3 是 1.5；改用步間隔後兩個 spec 臂在 1 req/s 就不及格。
-   - (d)：**所有家族、所有臂在 1 req/s 都不及 90%**，達成率對 rate 幾乎是平的：v1 mixed 0.65／0.59／0.62／0.60，PD 0.58／0.49／0.52／0.51。
-     - 推論（未證）：k＝1/16 時 65% 的間隔小於平均的 1%，一個 request 平均落在約 6 個「幾乎同時到」的群裡（模擬）。所以排隊由群的大小決定，不太隨 rate 變；短 prompt 卡在 8192 的 prefill 後面就超過 7.5×TTFT_solo。
-     - 這個情境下 goodput（rate 交叉點）沒有意義，應比較固定 rate 的達成率：v1 達成率 mixed 在 1～4 req/s 都比 PD 高 6～10 個百分點，mixed+E3 和 mixed 差不多；deadline 3T 達成率 EAGLE3 兩臂較高。
-5. **整體**：
-   - v1 tight 下 colocate＋EAGLE3 是預設最佳；PD＋E3 只在 (c) 長 prompt 勝，而且是保守下界。
-   - PD 的優勢只出現在以 TBT 尾端為主的家族（joint、Sarathi m=10），以及 (d)、gamma 這種有長 prefill 干擾的情境；而且都受限於網格，只拿得到「不比較差」等級的證據。
+- **v1 tight**：TTFT ≤ 7.5×TTFT_solo 且 TPOT ≤ 7.5×T_iter；goodput＝達成率 ≥90%／99% 的最大 rate（線性內插）。
+- **Sarathi m**：全體 TBT 樣本的 P99（另附 P90）≤ m·T_iter（m＝2、3、5、10），且 queueing 中位數 median(TTFT−TTFT_solo) < 2 s。
+  - 值是通過的最大 rate，取「最後通過點」與「第一個失敗點」的中點，解析度是半個網格間距。
+- **deadline（ConfluxServe 式）**：第 i 個 token 的截止時間是 7.5×TTFT_solo＋(i−1)·k·T_iter（k＝2、3、5）；一個 request 要有 ≥95% 的 token 準時才算數。
+- **joint**：TTFT tight，且該 rate 點全體 P99 TBT ≤ 5·T_iter。
+- **TBT 以步間隔為主**（`TBT=step`）：bench_serving 把多 token 的 SSE chunk 平均攤到每個 token，spec 臂因此低估停頓。
+  - 這裡把同一 chunk 合回一次送達。舊算法的值附在格子裡 `[token: x]`，只在兩者不同時列出。
 
-## 855449 的 TIMEOUT（30:26）
+## 表格記號
 
-- 超時的是 g0 的 `mixed4096`（(c) 負載）。四個 rate 點（2.75／3／3.25／3.5）都完成了：r3.5 的 1,000 個 request 全部完成，耗時 288 s。
-- 撞到 30 分鐘時，job 正在跑結尾的 echo／清理，**沒有缺點**。其他三個 GPU 上的臂也都完整。
+- `<x`：網格最低點 x 已經不及格。`>=x`：網格最高點仍及格。括號是相對同 job 第一欄（基準臂）的百分比。
+- **winner** 只在同一 job 的臂裡判。勝者必須確定高於其他所有臂（含界）才算；margin 是對次佳臂。差距 < 2% 記 tie（同節點散布約 1～2%）。
+- **判定**：winner 確定（含 tie）記「已判出」，否則記「判不出」。
+- **jobs** 欄是該列所有格子的 job ID：主要臂的 job／MuxWise 的 job。
+- **MuxWise 欄**：MuxWise 跑在另一個 job，裡面附一個同 job 的 `mixed4096 (control)`，括號是相對那個 control 的百分比。
+  - 兩個 job 的 mixed4096 在 (a)(b)(d) 相差 ≤0.3%（例如 (a) 15.51／15.51、(d) 8.12／8.14），可以拿來當節點換算的依據。
+  - MuxWise 不參與 winner 判定。
 
-## 表格
+## 結論（round C）
+
+1. **v1 tight（原始計分）：colocate＋EAGLE3 最強，與先前一致。**
+   - (a) mixed+E3 18.55，比 mixed 高 +19.6%（857477）；(b) 29.47，+20.6%（857478）；(c) @99% 3.70，+22.1%（857578）；(d) 與 mixed 打平（8.14／8.12，857523）。
+   - gamma (a)：mixed 勝，比 mixed+E3 高 +11.3%（857665）。
+   - PD 臂在 v1 都落後 20～57%。
+2. **嚴格的 TBT 家族，低 rate 網格判出來了：PD 的 TBT 隔離在這裡贏。**
+   - **joint**：pd_prio_go 在所有負載都勝。
+     - (a) 8.30 對 mixed 1.15；(b) 14.4 對 9.5，+52%；(c) 1.07 對 0.55，+95%；(d) 4.02 對 2.09，+92%；gamma (a) 1.03 對 <0.5。
+     - 例外是 (d) @99%：mixed 2.00，勝過 PD 的 1.00。
+   - **Sarathi P99 ≤5·T_iter**：pd_prio_go 在 (a)(b)(c)(d) 都勝，+39%～+443%。
+   - **Sarathi P99 ≤3·T_iter**：(a)(b) 由 pd_prio_go 勝；(c)(d) 由 mixed 勝。
+   - **Sarathi m＝2**：所有臂在最低點就不及格，判不出。
+   - 舊輪 (d) joint 那格「判不出：colocate 沒量 <6 req/s」已由 round C 補上，pd_prio_go 勝 +92%。
+3. **deadline 家族：EAGLE3 兩臂勝，彼此多在 2% 內。**
+   - (c) 長 prompt 是 pd_prio_go+E3 勝：k＝2 @90% +6.9%、@99% +21.9%；k＝3 @90% +15.2%；k＝5 @90% +18.8%（857578）。
+   - (b)(d) 的 k＝3、5 多半是 mixed+E3 勝或打平。
+4. **PD＋EAGLE3 修好了，但不 sync 版的 v1 反而比 sync 下界差**（不符預期，已記入 MEASURE）。
+   - 它的 TPOT 比 sync 版好 25%，TTFT 卻多 50% 以上。(a) v1：11.00（857477），sync 版 17.79（855448，另一節點）。
+   - 推論：每步 sync 時 decode 會留下 GPU 空檔，低優先權的 prefill 可以用；不 sync 時這些空檔沒了。另外 fence2 本身讓 PD prefill 多等約一個 decode 步，pd_prio_go 的 TTFT 因此多 9～16 ms。
+   - 更便宜的修法是「延後釋放」，未做，要另外核准 smoke。
+5. **MuxWise**（同 job 有 mixed control）：
+   - v1 都比 control 差：(a) −33.5%（857572）、(b) −68.8%（857572）、(c) 2.56 對 ≥3.5（857630）、(d) −56.5%（857630）、gamma (a) <−80%（857687）。
+   - **加 EAGLE3 不相容**：原生 pdmux 在 draft decode CUDA graph capture 時當掉（`forward_metadata` 是 None，`swa_out_cache_loc`），job 857246。
+6. **ngram 公平重跑**（每個 rate 用不重疊的 prompt；857380、857849）：
+   - chunk4096＋ngram 對 chunk4096：(a) @90% +7.0%（@99% 輸 3.4%）、(b) −12.9%、(c) +34.2%。
+   - pd_prio_go＋ngram 對 pd_prio_go：(a) −6.1%、(b) ≥ 持平、(c) 持平。
+7. **(c) overlap A/B**（857687，同 job）：pd_prio_g 3.45 對 pd_prio_go(H) 3.40，tie（−1.4%）。嚴格家族兩臂都在最低點不及格。
+8. **gamma (d) 改報固定 rate 的達成率曲線**（857810＋857811，同節點，0.25～2 req/s）：
+   - v1 達成率：mixed 0.81／0.81／0.71／0.70，mixed+E3 0.81／0.80／0.71／0.70，pd_prio_go 0.78／0.78／0.68／0.57，PD+E3 0.78／0.74／0.66／0.53。
+   - 0.25 req/s 時仍只有 0.8 左右，代表排隊由「同時到達的群」決定，不隨 rate 改善（模擬：一個 request 平均落在約 6 個近乎同時到的群裡）。
+   - joint 只有 pd_prio_go 在 ≤1 req/s 有非零達成率（0.78／0.78／0.68）。
+   - 每點只有 200～300 個 request，在 CV 4 下有效樣本約幾十個群，誤差約 ±0.08。
+9. **功耗回饋臂（C5，857910，單卡）：觸發有效。**
+   - 600 次 prefill 讓出 707 步；舊的 851778 只讓出 12 步（當時是在途判斷的 bug）。
+   - (a) 13 req/s，對同卡同 job 的 pd_prio_go(H)：TTFT p50 174→128 ms（−26%）、p90 307→211；TPOT p50 14.30→16.27 ms（+14%）；P99 TBT 28.4→46.9 ms（+65%）。
+   - 也就是落在「decode 讓出」的 TTFT 對 TBT 取捨上。時脈對照未拆。

@@ -3654,3 +3654,12 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 - **剩下的嫌疑**：跨 stream 的 tensor 生命週期（上面的 record_stream），以及 drafter prefill 和 decode stream 上前一步 verify 之間的順序。
 - 依指示：smoke 沒過，停下回報；沒有送四臂比較。
 - 四臂比較需要的「每個 rate 用不重疊 prompt 段」已經準備好：nano4 `x3/x3_pool_{a,b,c}_k{0..7}.json`，每段 1,000 個 prompt，用 jsrv25 的 `TEXTPOOL=1`。
+
+### PD＋EAGLE3 修法的最後一次 smoke（`src/pyhook33`，job 855312）——沒過，改用每步 sync 版當保守下界
+
+- 改動：
+  - 合併時讓 decode stream 先 `wait_stream(prefill stream)` 並 `wait_event(上一個 decode／verify 送出的 event)`。
+  - 對 PD prefill batch 與結果物件上能找到的所有 CUDA tensor 做 `record_stream(decode stream)`，包括 out_cache_loc、input_ids、req_pool_indices、seq_lens、positions、sampling 與 logits 相關 tensor。
+- 結果：solo 正常（TPOT 1.95 ms）；**8 req/s 仍然 illegal memory access**。
+- 結論：跨 stream 的 tensor 生命週期與 drafter prefill 前的順序都不是（唯一的）原因。剩下的嫌疑是不開每步 sync 時，SGLang spec v2 的 overlap 機制（schedule stream、`_apply_war_barrier`、future_map 的 publish／resolve event）和我們解耦迴圈的時序不相容。依指示不再修。
+- **PD＋EAGLE3 改用每步 sync 版跑四臂比較，作為保守下界**：`VP_SPEC_SYNC=1`，用 pyhook33，比 855154 多了 record_stream 與 logprob 欄位。這一版每個 decode 步多一次 synchronize，solo TPOT 是 2.34 ms，不 sync 時是 1.95～1.96 ms，所以 PD＋EAGLE3 的數字偏低。

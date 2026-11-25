@@ -1,0 +1,38 @@
+==== jsrvm: wl c rates 3.5 4 4.5 5 07:32:46
+== node 25a-hgpn008 2026-11-25T07:32:46+08:00 port 32118 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=c in=8192 out=256 arms=mixed4096_p256_v3_kQ3 rates=3.5 4 4.5 5 nreq=1000 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 41, 183.45 W, 1980 MHz, 0x0000000000000000
+== health2: 0,0x0000000000000001,36,90.65,1.390,1455,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+   60 s load clock 1455 MHz (record only)
+== decode-attention gate 07:33:52
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0005274261347949505, "max_rel_graph": 0.0005274261347949505, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0014044943964108825, "max_rel_graph": 0.0007022471982054412, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0006410256610251963, "max_rel_graph": 0.0005980861023999751, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 76,77,78,79,80,81,94,95 | client 96,97 ; triton 3.7.1
+== arm mixed4096_p256_v3_kQ3 07:33:59 37, 0x0000000000000000
+   env: X=1 PYTHONPATH=/work/<user>/vp/pyhook26 VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 SGLANG_ALLOW_OVERWRITE_LONGER_CONTEXT_LEN=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 32118 --mem-fraction-static 0.80 --context-length 9216 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size 4096 --enable-mixed-chunk  --page-size 256  --attention-backend fa3 --speculative-algorithm EAGLE3 --speculative-draft-model-path /work/<user>/models/eagle3-qwen3-30b-a3b-2507-specforge-nex --speculative-num-steps 3 --speculative-eagle-topk 1 --speculative-num-draft-tokens 4  (taskset -c 76,77,78,79,80,81,94,95)
+   healthy=1 after ~153 s
+   mixed4096_p256_v3_kQ3.warm rc=0 07:37:01 Output token throughput (tok/s)=1239.38 Median TTFT (ms)=5532.36 Median TPOT (ms)=27.73 P99 ITL (ms)=93.30 
+   kernel:       1 [vp_dec_attn] calls v3 1 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] installed mode v3
+   mixed4096_p256_v3_kQ3.solo rc=0 07:38:09 Output token throughput (tok/s)=337.81 Median TTFT (ms)=150.78 Median TPOT (ms)=2.26 P99 ITL (ms)=5.60 
+   mixed4096_p256_v3_kQ3.r3.5 rc=0 07:43:29 Output token throughput (tok/s)=889.79 Median TTFT (ms)=244.77 Median TPOT (ms)=9.27 P99 ITL (ms)=83.98 
+   mixed4096_p256_v3_kQ3.r4 rc=0 07:48:01 Output token throughput (tok/s)=1068.69 Median TTFT (ms)=302.02 Median TPOT (ms)=15.70 P99 ITL (ms)=89.54 
+   mixed4096_p256_v3_kQ3.r4.5 rc=0 07:52:11 Output token throughput (tok/s)=1180.28 Median TTFT (ms)=470.46 Median TPOT (ms)=29.12 P99 ITL (ms)=105.72 
+   mixed4096_p256_v3_kQ3.r5 rc=0 07:56:07 Output token throughput (tok/s)=1262.03 Median TTFT (ms)=1131.46 Median TPOT (ms)=68.70 P99 ITL (ms)=108.85 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"3e4c247c12854959
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   log: [vp_dec_attn] installed mode v3 v6 max SM 64 v6 cfg 1402 flags 1 (BLOCK_N 128, warps 4, stages 2, min bs 32)
+   log:   0%|          | 0/51 [00:00<?, ?it/s]Capturing batches (bs=256 avail_mem=25.97 GB):   0%|          | 0/51 [00:00<?, ?it/s][vp_dec_attn] calls v3 1 v6 0 fa3 fallbacks 0
+   log: Capturing batches (bs=256 avail_mem=25.97 GB):   2%|▏         | 1/51 [00:02<02:02,  2.45s/it]Capturing batches (bs=248 avail_mem=25.96 GB):   2%|▏         | 1/51 [00:02<02:02,  2.45s/it]Capturing batches (bs=248 avail_mem=25.96 GB):   4%|▍        
+   log: [vp_dec_attn] fallback to FA3: bs<32
+   log: [vp_dec_attn] fallback to FA3: bs<32
+== compare 07:56:17
+   r4    mixed4096_p256_v3_kQ3    done=1000 tpot_p50=15.70ms ttft_p50=302.0ms out_tok/s=1069
+   r5    mixed4096_p256_v3_kQ3    done=1000 tpot_p50=68.70ms ttft_p50=1131.5ms out_tok/s=1262
+   solo  mixed4096_p256_v3_kQ3    done=64 tpot_p50=2.26ms ttft_p50=150.8ms out_tok/s=338
+   warm  mixed4096_p256_v3_kQ3    done=64 tpot_p50=27.73ms ttft_p50=5532.4ms out_tok/s=1239
+26M	/work/<user>/vp/a0v2ec1_854010_g1
+== done 2026-11-25T07:56:17+08:00
+==== jsrvm done 07:56:17

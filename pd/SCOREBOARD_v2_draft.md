@@ -31,3 +31,7 @@
   - (ii) 用更大的本地文本池。
 - **文本單一**：都是技術散文加摘要指令，接受率可能高於聊天類負載。
 - **門檻**：同 v1，用同 job 最強 colocate 臂（不開 spec）的 solo 值。spec 臂的 solo TPOT 會更低，但門檻不跟著變，以免改善被吃掉。
+
+## 追加限制（2026-11-25 晚）
+- **ngram 語料在 server 生命週期內累積，跨 rate 點會洩漏**：同一個 server 依序跑多個 rate，而每個 rate 從同一份 prompt 檔抽樣時，後面的 rate 會遇到前面跑過的 prompt，ngram 幾乎可以照抄先前的 greedy 輸出。實測 PD＋ngram 在 (b) 26 req/s 的接受長度從 2.85 變成 3.6～4.2，達標率從 49% 變成 94%。
+- **規則**：spec 臂（尤其是有跨 request 狀態的 ngram）每個 rate 點必須用不重疊的 prompt 子集，或每個 rate 重啟 server。不開 spec 的臂和 EAGLE3 不受影響，但為了公平也一起照做。

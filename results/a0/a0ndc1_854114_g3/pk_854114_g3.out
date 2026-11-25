@@ -1,0 +1,28 @@
+==== jsrvm: wl c rates 4.5 08:26:22
+== node 25a-hgpn008 2026-11-25T08:26:22+08:00 port 32497 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=c in=8192 out=256 arms=chunk4096_p256_v3_kN12 rates=4.5 nreq=1000 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 41, 130.86 W, 1980 MHz, 0x0000000000000000
+== health2: 0,0x0000000000000001,36,97.11,1.408,1455,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+   60 s load clock 1455 MHz (record only)
+== decode-attention gate 08:27:28
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0005952381179668009, "max_rel_graph": 0.0005952381179668009, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0005605381447821856, "max_rel_graph": 0.0005605381447821856, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0009765625, "max_rel_graph": 0.00048828125, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 67,68,69,70,71,72,73,74 | client 75,76 ; triton 3.7.1
+== arm chunk4096_p256_v3_kN12 08:27:34 37, 0x0000000000000000
+   env: X=1 PYTHONPATH=/work/<user>/vp/pyhook26 VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 32497 --mem-fraction-static 0.80 --context-length 9216 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size 4096  --page-size 256  --speculative-algorithm NGRAM --speculative-num-draft-tokens 12 --speculative-ngram-max-bfs-breadth 1  (taskset -c 67,68,69,70,71,72,73,74)
+   healthy=1 after ~147 s
+   chunk4096_p256_v3_kN12.warm rc=0 08:30:33 Output token throughput (tok/s)=1121.01 Median TTFT (ms)=4373.76 Median TPOT (ms)=29.72 P99 ITL (ms)=68.51 
+   kernel:       1 [vp_dec_attn] installed mode v3
+   chunk4096_p256_v3_kN12.solo rc=0 08:31:38 Output token throughput (tok/s)=364.94 Median TTFT (ms)=149.23 Median TPOT (ms)=2.05 P99 ITL (ms)=7.24 
+   chunk4096_p256_v3_kN12.r4.5 rc=0 08:35:55 Output token throughput (tok/s)=1138.03 Median TTFT (ms)=243.95 Median TPOT (ms)=17.92 P99 ITL (ms)=287.26 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"61d20f4dd2f744b2
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   log: [vp_dec_attn] installed mode v3 v6 max SM 64 v6 cfg 1402 flags 1 (BLOCK_N 128, warps 4, stages 2, min bs 32)
+== compare 08:36:04
+   solo  chunk4096_p256_v3_kN12   done=64 tpot_p50=2.05ms ttft_p50=149.2ms out_tok/s=365
+   warm  chunk4096_p256_v3_kN12   done=64 tpot_p50=29.72ms ttft_p50=4373.8ms out_tok/s=1121
+7.1M	/work/<user>/vp/a0ndc1_854114_g3
+== done 2026-11-25T08:36:04+08:00
+==== jsrvm done 08:36:04

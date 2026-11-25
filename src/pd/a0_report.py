@@ -43,6 +43,8 @@ def cand(arm):
     """candidates for 'strongest baseline': SGLang-native configurations (chunked, mixed-chunk); not the FA3-patched
     arm (artifact repaired by us) and not pd_prio (our patch)."""
     pre = ("chunk", "mixed") if os.environ.get("A0_CAND", "chunk+mixed") == "chunk+mixed" else ("chunk",)
+    if os.environ.get("A0_NOKNOB") and "_k" in arm:   # SCOREBOARD v2: knob / spec arms are never threshold candidates
+        return False
     return "@" not in arm and arm.startswith(pre)
 
 

@@ -3604,3 +3604,33 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 - 下一步可以照原生的順序：先合併、下一輪再處理 prefill 結果，也就是把 prefill 結果放進 overlap 的 result queue。另外在每個 decode 步之後 synchronize，抓出第一個出錯的步驟與 kernel。
 
 依指示：核准的兩次已用完，停下回報，沒有送四臂比較。
+
+### PD＋EAGLE3 再試兩次（`src/pyhook31`，job 855111、855154，各 2 GPU：g0 不限、g1 每次最多併入 2 個新 request；合計約 30 SU）
+
+**改動**
+- 照原生的 overlap 順序：先合併（新 request 此時 output 長度為 0），prefill 結果放進 overlap 的 result queue，在下一次 decode 送出之後才處理。pop 迴圈改成處理到只剩最新的 decode 結果為止。
+- `VP_SPEC_SYNC=1`：每個 decode 步送出後強制 synchronize，失敗時印出步數、batch 大小、自上個成功步以來併入的新 request 數。
+- `VP_PD_MAXNEW=2`：限制每個 PD prefill batch 最多 2 個 request，把「順序」和「併入數量」兩個因素分開。
+
+**855111（第 1 次）**
+- 兩臂在 warm 一開始就出現 `AttributeError`（`_resolve_spec_v2_tokens`）。
+- 原因：放進 queue 的是 batch 物件本身。running batch 為空時它直接變成 running batch，被 `prepare_for_decode` 改成 DECODE，之後就被當成 decode 結果處理。
+- 修法：放進 queue 的改成 `b.copy()`，保留 EXTEND 狀態的快照，原生也是在送出時 `batch.copy()`。
+
+**855154（第 2 次）：8 req/s 通過，KV slot 越界消失【已證】**
+
+| | g0 不限併入數 | g1 每次最多 2 個 | 參照：colocate＋EAGLE3（854910） |
+|--|--|--|--|
+| solo TPOT p50（每步 sync） | 2.34 | 2.33 | 1.94 |
+| 8 req/s TPOT p50 | 5.38 | 5.37 | 4.86 |
+| 8 req/s TTFT p50 | 77 | 77 | 59 |
+| 8 req/s P99 TBT | **24.0** | **23.9** | 32.8 |
+| 接受長度 bs 1／bs ≥ 4 | 2.54／2.53 | 2.54／2.53 | 2.52～2.54／2.57 |
+| 與 PD 不開 spec 的輸出：solo／8 req/s 分岔點 p50 | 64/64 相同／第 46 字元 | 64/64／第 50 字元 | colocate 對 PD 不開 spec：第 45 字元 |
+
+- **根因**：合併前就先處理 prefill 結果（新 request 的 output 長度變成 1），順序和原生相反。照原生順序之後，兩臂都沒有出現越界，所以和併入數量無關。【已證，兩臂對照】
+- solo 與 8 req/s 的 TPOT 都包含每步 synchronize 的額外成本，比較時要關掉 `VP_SPEC_SYNC`。
+- **logprob 探針沒過**：探針送的是 `return_logprob=True` 的請求，處理 prefill 結果時 `_apply_prefill_logprobs` 出現 AssertionError（`batch_result_processor.py:511`）。
+  - 推論：PD＋EAGLE 的 prefill 不經過 `run_batch`，少了它在 `return_logprob` 時補上的 `extend_input_len_per_req`／`extend_logprob_start_len_per_req`（`scheduler.py` 約 4188～4204 行）。
+  - 這是 logprob 的配線，和 KV／spec 的正確性無關。修法很小，但核准的兩次已用完，沒有再送。
+- 狀態：**8 req/s 通過；logprob 探針與四臂比較待下一次核准**。不記成「暫停」，因為主要的正確性問題已經找到並修好。

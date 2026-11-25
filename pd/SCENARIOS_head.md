@@ -1,8 +1,12 @@
-# SCENARIOS：各臂在不同負載、到達過程、SLO 定義下的勝負（2026-11-25，round C 版）
+# SCENARIOS：各臂在不同負載、到達過程、SLO 定義下的勝負（2026-11-26，round D 版）
 
 由 `src/pd/scenarios_table.py` 從 `results/a0/scen_*.md` 產生。後者由 `src/pd/scen_all.py` 呼叫 `src/pd/score_multi.py` 產生，情境定義在 `src/pd/scen_defs.py`。
 
-**本頁以 round C 為主**：
+**本頁以 round D 為主（Poisson (a)～(d)），其次是 round C**：
+- round D（2026-11-26）：PD 臂改用「延後釋放」取代 fence2。
+  - pd_prio_go 用 `_kL`；pd_prio_go+EAGLE3 用 `_kL_kJ`：延後釋放＋prefill 只等 schedule stream，不 sync、不開 coarse WAR。
+  - 四臂同 job：mixed4096、mixed4096+EAGLE3、pd_prio_go、pd_prio_go+EAGLE3，網格與 round C 相同。
+  - round C (a)～(d) 的兩個 PD 欄標為 superseded，保留不刪。gamma、ngram、overlap A/B、原生 PD 各節的 PD 臂仍是 fence2 版（未重跑），各節開頭有註記。
 - 每個情境的主要臂都在同一個 job（同一個節點）。
 - rate 網格同時含低段（約 v1 交叉點的 0.05～0.6 倍）與 v1 段，所以嚴格家族能判出勝負。
 - 舊的幾輪（hgpn075、hgpn008、hgpn027、hgpn072）放在表格後半，當作先前證據。
@@ -46,6 +50,23 @@
 - **MuxWise 欄**：MuxWise 跑在另一個 job，裡面附一個同 job 的 `mixed4096 (control)`，括號是相對那個 control 的百分比。
   - 兩個 job 的 mixed4096 在 (a)(b)(d) 相差 ≤0.3%（例如 (a) 15.51／15.51、(d) 8.12／8.14），可以拿來當節點換算的依據。
   - MuxWise 不參與 winner 判定。
+
+## 結論（round D：延後釋放）
+
+- **pd_prio_go 拿回 fence2 的代價**。v1 tight，round D 對 round C（fence2）：
+  - (a) @90% 12.70 對 12.33（+3.0%）；
+  - (b) @90% 20.97 對 19.39（+8.1%），fence2 之前的舊值是 20.58；
+  - (c) @99% 2.58 對 2.25（+14.7%）；
+  - (d) @90% 5.45 對 5.14（+6.0%）（859387）。
+  - (a) 11／13 req/s 的 TTFT p50 回到 116／157 ms（fence2：127／173；fence2 之前：112／153，smoke 858934）。
+  - KV 可用量少了最多 18,432 token（pool 的 2.1%）。
+- **PD＋EAGLE3（不 sync，`_kL_kJ`）的 v1 和 fence2 版差不多，仍低於 sync 下界**：(a) 10.85（fence2 11.00）、(b) 16.92（17.06）、(c) @99% 2.06（2.06）、(d) 5.10（5.35）。
+  - smoke 859306 在 16 req/s 的 TTFT 比 fence2 版少 40 ms，但 v1 交叉點附近沒有改善。
+  - 所以 v1 低的主因不是 fence，是不 sync 時 prefill 拿到的 GPU 份額（見 MEASURE 推論）。
+- 勝負與 round C 相同：
+  - v1 由 mixed4096+EAGLE3 勝：(a) +18.6%（859347）、(b) +22.5%（859348）、(c) @99% +24.1%（859349）；(d) mixed 與 mixed+E3 打平（8.31／8.21，859387）；
+  - joint @90% 與 Sarathi P99 ≤5·T_iter 由 pd_prio_go 勝：(a)(b)(c)(d)；
+  - deadline 家族多由 pd_prio_go+EAGLE3 勝或打平，(c) 勝 7～38%。
 
 ## 結論（round C）
 

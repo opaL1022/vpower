@@ -1,0 +1,44 @@
+==== jsrvm: wl c rates 3.5 3.75 4 4.25 14:19:25
+== node 25a-hgpn075 2026-11-25T14:19:25+08:00 port 31762 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=c in=8192 out=256 arms=mixed4096_p256_v3_kQ3 rates=3.5 3.75 4 4.25 nreq=1000 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 43, 128.52 W, 1980 MHz, 0x0000000000000000
+== health2: 0,0x0000000000000001,39,104.61,1.383,1470,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+   60 s load clock 1470 MHz (record only)
+== decode-attention gate 14:20:31
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0005630630766972899, "max_rel_graph": 0.0005630630766972899, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0006127451197244227, "max_rel_graph": 0.0006127451197244227, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0013297871919348836, "max_rel_graph": 0.0010964912362396717, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 30,31,32,33,34,35,36,37 | client 38,39 ; triton 3.7.1
+== arm mixed4096_p256_v3_kQ3 14:20:38 39, 0x0000000000000000
+   env: X=1 PYTHONPATH=/work/<user>/vp/pyhook33 VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 SGLANG_ALLOW_OVERWRITE_LONGER_CONTEXT_LEN=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 31762 --mem-fraction-static 0.80 --context-length 9216 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size 4096 --enable-mixed-chunk  --page-size 256  --attention-backend fa3 --speculative-algorithm EAGLE3 --speculative-draft-model-path /work/<user>/models/eagle3-qwen3-30b-a3b-2507-specforge-nex --speculative-num-steps 3 --speculative-eagle-topk 1 --speculative-num-draft-tokens 4  (taskset -c 30,31,32,33,34,35,36,37)
+   healthy=1 after ~210 s
+   mixed4096_p256_v3_kQ3.warm uses prompt slice k0
+   mixed4096_p256_v3_kQ3.warm rc=0 14:24:38 Output token throughput (tok/s)=1281.82 Median TTFT (ms)=4940.88 Median TPOT (ms)=28.11 P99 ITL (ms)=90.56 
+   kernel:       1 [vp_dec_attn] calls v3 1 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] installed mode v3
+   mixed4096_p256_v3_kQ3.solo uses prompt slice k1
+   mixed4096_p256_v3_kQ3.solo rc=0 14:25:45 Output token throughput (tok/s)=341.17 Median TTFT (ms)=150.08 Median TPOT (ms)=2.20 P99 ITL (ms)=5.60 
+   mixed4096_p256_v3_kQ3.r3.5 uses prompt slice k2
+   mixed4096_p256_v3_kQ3.r3.5 rc=0 14:31:04 Output token throughput (tok/s)=890.14 Median TTFT (ms)=241.00 Median TPOT (ms)=9.02 P99 ITL (ms)=82.96 
+   mixed4096_p256_v3_kQ3.r3.75 uses prompt slice k3
+   mixed4096_p256_v3_kQ3.r3.75 rc=0 14:35:50 Output token throughput (tok/s)=1004.63 Median TTFT (ms)=262.64 Median TPOT (ms)=12.62 P99 ITL (ms)=85.41 
+   mixed4096_p256_v3_kQ3.r4 uses prompt slice k4
+   mixed4096_p256_v3_kQ3.r4 rc=0 14:40:26 Output token throughput (tok/s)=1050.82 Median TTFT (ms)=295.23 Median TPOT (ms)=13.60 P99 ITL (ms)=94.92 
+   mixed4096_p256_v3_kQ3.r4.25 uses prompt slice k5
+   mixed4096_p256_v3_kQ3.r4.25 rc=0 14:44:54 Output token throughput (tok/s)=1078.83 Median TTFT (ms)=294.63 Median TPOT (ms)=16.10 P99 ITL (ms)=87.60 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"ec41bcc249cf4c35
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   log: [vp_dec_attn] installed mode v3 v6 max SM 64 v6 cfg 1402 flags 1 (BLOCK_N 128, warps 4, stages 2, min bs 32)
+   log:   0%|          | 0/51 [00:00<?, ?it/s]Capturing batches (bs=256 avail_mem=25.97 GB):   0%|          | 0/51 [00:00<?, ?it/s][vp_dec_attn] calls v3 1 v6 0 fa3 fallbacks 0
+   log: Capturing batches (bs=256 avail_mem=25.97 GB):   2%|▏         | 1/51 [00:02<01:48,  2.17s/it]Capturing batches (bs=248 avail_mem=25.96 GB):   2%|▏         | 1/51 [00:02<01:48,  2.17s/it]Capturing batches (bs=240 avail_mem=25.96 GB):   2%|▏        
+   log: [vp_dec_attn] fallback to FA3: bs<32
+   log: [vp_dec_attn] fallback to FA3: bs<32
+   log: [2026-11-25 14:44:55] ERROR:    Traceback (most recent call last):
+== compare 14:45:04
+   r4    mixed4096_p256_v3_kQ3    done=1000 tpot_p50=13.60ms ttft_p50=295.2ms out_tok/s=1051
+   solo  mixed4096_p256_v3_kQ3    done=64 tpot_p50=2.20ms ttft_p50=150.1ms out_tok/s=341
+   warm  mixed4096_p256_v3_kQ3    done=64 tpot_p50=28.11ms ttft_p50=4940.9ms out_tok/s=1282
+26M	/work/<user>/vp/a0q2c1_855449_g1
+== done 2026-11-25T14:45:04+08:00
+==== jsrvm done 14:45:04

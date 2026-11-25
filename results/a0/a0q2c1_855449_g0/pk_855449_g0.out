@@ -1,0 +1,29 @@
+==== jsrvm: wl c rates 2.75 3 3.25 3.5 14:19:25
+== node 25a-hgpn075 2026-11-25T14:19:25+08:00 port 32820 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=c in=8192 out=256 arms=mixed4096_p256_v3 rates=2.75 3 3.25 3.5 nreq=1000 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 45, 169.06 W, 1980 MHz, 0x0000000000000000
+== health2: 0,0x0000000000000001,40,104.61,1.394,1470,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+   60 s load clock 1470 MHz (record only)
+== decode-attention gate 14:20:31
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0005296610179357231, "max_rel_graph": 0.0005296610179357231, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0006720430101267993, "max_rel_graph": 0.0006720430101267993, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0004595588252414018, "max_rel_graph": 0.00044964029802940786, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 20,21,22,23,24,25,26,27 | client 28,29 ; triton 3.7.1
+== arm mixed4096_p256_v3 14:20:38 40, 0x0000000000000000
+   env: X=1 PYTHONPATH=/work/<user>/vp/pyhook33 VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 32820 --mem-fraction-static 0.80 --context-length 9216 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size 4096 --enable-mixed-chunk  --page-size 256    (taskset -c 20,21,22,23,24,25,26,27)
+   healthy=1 after ~168 s
+   mixed4096_p256_v3.warm uses prompt slice k0
+   mixed4096_p256_v3.warm rc=0 14:23:58 Output token throughput (tok/s)=1160.03 Median TTFT (ms)=4707.71 Median TPOT (ms)=34.16 P99 ITL (ms)=88.41 
+   kernel:       1 [vp_dec_attn] calls v3 1000 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] calls v3 1 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] installed mode v3
+   mixed4096_p256_v3.solo uses prompt slice k1
+   mixed4096_p256_v3.solo rc=0 14:25:27 Output token throughput (tok/s)=231.60 Median TTFT (ms)=146.48 Median TPOT (ms)=3.76 P99 ITL (ms)=4.02 
+   mixed4096_p256_v3.r2.75 uses prompt slice k2
+   mixed4096_p256_v3.r2.75 rc=0 14:32:05 Output token throughput (tok/s)=699.48 Median TTFT (ms)=195.58 Median TPOT (ms)=12.96 P99 ITL (ms)=78.65 
+   mixed4096_p256_v3.r3 uses prompt slice k3
+   mixed4096_p256_v3.r3 rc=0 14:37:55 Output token throughput (tok/s)=803.42 Median TTFT (ms)=213.04 Median TPOT (ms)=16.78 P99 ITL (ms)=80.37 
+   mixed4096_p256_v3.r3.25 uses prompt slice k4
+   mixed4096_p256_v3.r3.25 rc=0 14:43:27 Output token throughput (tok/s)=853.26 Median TTFT (ms)=226.57 Median TPOT (ms)=18.18 P99 ITL (ms)=84.53 
+   mixed4096_p256_v3.r3.5 uses prompt slice k5

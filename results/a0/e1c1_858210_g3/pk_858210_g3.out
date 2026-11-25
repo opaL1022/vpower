@@ -1,0 +1,24 @@
+==== jsrvm2: wl c lrates 0.5 1 1.75 rates 1.25 2.25 3 23:19:26
+== node 25a-hgpn086 2026-11-25T23:19:26+08:00 port 31384 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=c in=8192 out=256 arms=npdmps50_p256_v3_kQ3 rates=1.25 2.25 3 nreq=300 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 43, 133.38 W, 1980 MHz, 0x0000000000000000
+== health2: 0,0x0000000000000001,39,85.36,1.402,1455,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+   60 s load clock 1455 MHz (record only)
+== decode-attention gate 23:20:33
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0005186722264625132, "max_rel_graph": 0.0005186722264625132, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0014450866729021072, "max_rel_graph": 0.0007225433364510536, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0005656108842231333, "max_rel_graph": 0.0005656108842231333, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 86,87,88,89,90,91,92,93 | client 94,95 ; triton 3.7.1
+== arm npdmps50_p256_v3_kQ3 23:20:40 39, 0x0000000000000000
+   env: X=1 PYTHONPATH=/work/<user>/vp/pyhook34 VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 SGLANG_ALLOW_OVERWRITE_LONGER_CONTEXT_LEN=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 31384 --mem-fraction-static 0.80 --context-length 9216 --max-running-requests 256 --disable-radix-cache   --page-size 256  --attention-backend fa3 --speculative-algorithm EAGLE3 --speculative-draft-model-path /work/<user>/models/eagle3-qwen3-30b-a3b-2507-specforge-nex --speculative-num-steps 3 --speculative-eagle-topk 1 --speculative-num-draft-tokens 4  (taskset -c 86,87,88,89,90,91,92,93)
+   MPS daemon (user, pipe dir private):  ; prefill 50% decode 50%
+   native PD: prefill :31385 (bootstrap 31387, mem 0.28) decode :31386 (mem 0.88) router :31384 backend nixl
+   prefill server healthy after ~18 s: 
+   decode server healthy after ~15 s: 
+   healthy=0 after ~15 s
+   log: Traceback (most recent call last):
+== compare 23:21:36
+40K	/work/<user>/vp/e1c1_858210_g3
+== done 2026-11-25T23:21:36+08:00
+==== jsrvm2 done 23:21:36

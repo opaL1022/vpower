@@ -1,0 +1,40 @@
+==== jsrvm2: wl c lrates 0.5 1 1.75 rates 1.25 2.25 3 23:19:20
+== node 25a-hgpn086 2026-11-25T23:19:20+08:00 port 31376 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=c in=8192 out=256 arms=npdmps50_p256_v3 rates=1.25 2.25 3 nreq=300 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 44, 135.55 W, 1980 MHz, 0x0000000000000000
+== health2: 0,0x0000000000000001,40,88.81,1.389,1455,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+   60 s load clock 1455 MHz (record only)
+== decode-attention gate 23:20:26
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0006377550889737904, "max_rel_graph": 0.0006377550889737904, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0007267441833391786, "max_rel_graph": 0.0007267441833391786, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0006038647261448205, "max_rel_graph": 0.0005102040595375001, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 66,67,68,69,70,71,72,73 | client 74,75 ; triton 3.7.1
+== arm npdmps50_p256_v3 23:20:32 40, 0x0000000000000000
+   env: X=1 PYTHONPATH=/work/<user>/vp/pyhook34 VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 31376 --mem-fraction-static 0.80 --context-length 9216 --max-running-requests 256 --disable-radix-cache   --page-size 256    (taskset -c 66,67,68,69,70,71,72,73)
+   MPS daemon (user, pipe dir private):  ; prefill 50% decode 50%
+   native PD: prefill :31377 (bootstrap 31379, mem 0.28) decode :31378 (mem 0.88) router :31376 backend nixl
+   prefill server healthy after ~18 s: 
+   decode server healthy after ~18 s: 
+   healthy=1 after ~15 s
+   npdmps50_p256_v3.warm uses prompt slice k0
+   npdmps50_p256_v3.warm rc=1 23:22:35 
+   npdmps50_p256_v3.solo uses prompt slice k1
+   npdmps50_p256_v3.solo rc=1 23:23:51 
+   npdmps50_p256_v3.r0.5 uses prompt slice k2
+   npdmps50_p256_v3.r0.5 rc=1 23:25:07 
+   npdmps50_p256_v3.r1 uses prompt slice k3
+   npdmps50_p256_v3.r1 rc=1 23:26:23 
+   npdmps50_p256_v3.r1.75 uses prompt slice k4
+   npdmps50_p256_v3.r1.75 rc=1 23:27:39 
+   npdmps50_p256_v3.r1.25 uses prompt slice k5
+   npdmps50_p256_v3.r1.25 rc=1 23:28:55 
+   npdmps50_p256_v3.r2.25 uses prompt slice k6
+   npdmps50_p256_v3.r2.25 rc=1 23:30:12 
+   npdmps50_p256_v3.r3 uses prompt slice k7
+   npdmps50_p256_v3.r3 rc=1 23:31:28 
+   gen: {"error":{"type":"Service Unavailable","code":"server_selection_failed","message":"No available servers: No prefill workers available. Please check if prefill servers are configured and healthy."}}
+== compare 23:31:43
+860K	/work/<user>/vp/e1c1_858208_g3
+== done 2026-11-25T23:31:43+08:00
+==== jsrvm2 done 23:31:43

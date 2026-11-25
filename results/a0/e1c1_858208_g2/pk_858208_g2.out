@@ -1,0 +1,23 @@
+==== jsrvm2: wl c lrates 0.5 1 1.75 rates 1.25 2.25 3 23:19:20
+== node 25a-hgpn086 2026-11-25T23:19:20+08:00 port 32005 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=c in=8192 out=256 arms=npd_p256_v3 rates=1.25 2.25 3 nreq=300 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 44, 138.83 W, 1980 MHz, 0x0000000000000000
+== health2: 0,0x0000000000000001,40,88.81,1.391,1455,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+   60 s load clock 1455 MHz (record only)
+== decode-attention gate 23:20:26
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0006038647261448205, "max_rel_graph": 0.001207729452289641, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0006038647261448205, "max_rel_graph": 0.0006038647261448205, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0005681818001903594, "max_rel_graph": 0.0005434782360680401, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 56,57,58,59,60,61,62,63 | client 64,65 ; triton 3.7.1
+== arm npd_p256_v3 23:20:33 40, 0x0000000000000000
+   env: X=1 PYTHONPATH=/work/<user>/vp/pyhook34 VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 32005 --mem-fraction-static 0.80 --context-length 9216 --max-running-requests 256 --disable-radix-cache   --page-size 256    (taskset -c 56,57,58,59,60,61,62,63)
+   native PD: prefill :32006 (bootstrap 32008, mem 0.28) decode :32007 (mem 0.88) router :32005 backend nixl
+   prefill server healthy after ~156 s: max_total_num_tokens=104960
+   decode server healthy after ~156 s: max_total_num_tokens=606976
+   healthy=0 after ~15 s
+   log: Traceback (most recent call last):
+== compare 23:26:07
+144K	/work/<user>/vp/e1c1_858208_g2
+== done 2026-11-25T23:26:07+08:00
+==== jsrvm2 done 23:26:07

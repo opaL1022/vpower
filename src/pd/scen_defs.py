@@ -86,12 +86,13 @@ j, jr = _job("pack_gamux.lst"), _job("pack_c1c.lst")
 if j and jr:   # C3: (c) overlap A/B; thresholds from the (c) mixed4096 solo of round C job jr (other node)
     SCEN_C["C3_c_overlap"] = dict(label=f"(c) Poisson overlap A/B (job {j}; thresholds from mixed4096 solo of job {jr})", ref=f"c1c1_{jr}_g0", arms={
         "pd_prio_g": ("pdpriog_p256_v3_kE", [f"c3c1_{j}_g2"], j), "pd_prio_go": (H, [f"c3c1_{j}_g3"], j)})
-for wl, wtag, p1, p2 in (("a", "e1a1", "pack_ea1.lst", "pack_ea2.lst"), ("c", "e1c1", "pack_ec1.lst", "pack_ec2.lst")):
-    j1, j2 = _job(p1), _job(p2)
-    if j1 and j2:   # E: native SGLang PD on one GPU vs our arms; two jobs pinned to one node
-        SCEN_C[f"E_{wl}_native"] = dict(label=f"({wl}) Poisson, native SGLang PD on one GPU (jobs {j1}+{j2}, same node)", ref=f"{wtag}_{j1}_g0", arms={
-            "mixed4096": (M, [f"{wtag}_{j1}_g0"], j1), "pd_prio_go": (H, [f"{wtag}_{j1}_g1"], j1),
-            "native_pd_timeslice": ("npd_p256_v3", [f"{wtag}_{j1}_g2"], j1), "native_pd_mps50": ("npdmps50_p256_v3", [f"{wtag}_{j1}_g3"], j1),
-            "mixed4096+EAGLE3": (ME, [f"{wtag}_{j2}_g0"], j2), "pd_prio_go+EAGLE3": (HE, [f"{wtag}_{j2}_g1"], j2),
-            "native_pd_timeslice+EAGLE3": ("npd_p256_v3_kQ3", [f"{wtag}_{j2}_g2"], j2), "native_pd_mps50+EAGLE3": ("npdmps50_p256_v3_kQ3", [f"{wtag}_{j2}_g3"], j2)})
+for wl, wtag, p1, p2, pn in (("a", "a1", "pack_ea1.lst", "pack_ea2.lst", "pack_ean.lst"), ("c", "c1", "pack_ec1.lst", "pack_ec2.lst", "pack_ecn.lst")):
+    j1, j2, jn = _job(p1), _job(p2), _job(pn)
+    if j1 and j2 and jn:   # E: native SGLang PD on one GPU vs our arms; three jobs pinned to one node (native arms rerun in jn)
+        t1, tn = f"e1{wtag}", f"e2{wtag}"
+        SCEN_C[f"E_{wl}_native"] = dict(label=f"({wl}) Poisson, native SGLang PD on one GPU (jobs {j1}+{j2}+{jn}, same node)", ref=f"{t1}_{j1}_g0", arms={
+            "mixed4096": (M, [f"{t1}_{j1}_g0"], j1), "pd_prio_go": (H, [f"{t1}_{j1}_g1"], j1),
+            "mixed4096+EAGLE3": (ME, [f"{t1}_{j2}_g0"], j2), "pd_prio_go+EAGLE3": (HE, [f"{t1}_{j2}_g1"], j2),
+            "native_pd_timeslice": ("npd_p256_v3", [f"{tn}_{jn}_g0"], jn), "native_pd_mps50": ("npdmps50_p256_v3", [f"{tn}_{jn}_g1"], jn),
+            "native_pd_timeslice+EAGLE3": ("npd_p256_v3_kQ3", [f"{tn}_{jn}_g2"], jn), "native_pd_mps50+EAGLE3": ("npdmps50_p256_v3_kQ3", [f"{tn}_{jn}_g3"], jn)})
 SCEN.update(SCEN_C)

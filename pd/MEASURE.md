@@ -3719,3 +3719,20 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 - 推論（未證）：每步 sync 時 decode 步之間有 GPU 空檔，低優先權的 prefill 可以用；不 sync 時 decode 把 GPU 佔滿，prefill 拿到的份額變少。也就是同一個 TTFT 對 TBT 取捨往 TBT 那邊移。
 - 另一個可能的成分（未分開）：spec v2 下 CPU 跑得更前面，fence2 要等的 decode 工作可能不只一步。
 - 因此 SCENARIOS 裡 PD＋E3 兩個版本都列：sync 版（hgpn075）是 v1 的較佳點；不 sync 版在 TBT 為主的家族較佳。
+
+## E：SGLang 原生 PD，同卡兩個 process（2026-11-25 深夜；`jobs/jsrv30～32.job.sh`；詳見 SCENARIOS 結論 10）
+
+- 環境：venv 內有 nixl 1.4.0、mooncake-transfer-engine 0.3.12、sglang_router 0.3.2，沒有安裝或下載任何東西。
+  - KV 傳輸用 nixl（UCX backend）；MPS 用使用者 daemon（`nvidia-cuda-mps-control -d`，pipe 目錄私有）。
+- smoke 1（857919）：
+  - 時間切片版輸出與 mixed4096 逐位元相同。
+  - 但 D 的 KV 只有 5.8 萬 token：SGLang 的 KV＝frac×啟動時可用記憶體−權重，D 後啟動，看得到 P 佔的量。
+  - MPS 版啟動就當掉：DeepGEMM `new_num_sms <= multiProcessorCount`。MPS 下裝置只回報 50% 的 SM，而我們的 DG SM 表寫死 104～128 個 SM。
+- smoke 2（858028）：
+  - 改用 0.28／0.88 後，D 的 KV 是 61.2 萬 token；MPS 臂關掉 DG 表後可以跑。
+  - MPS 版 solo 只有 9／64 相同（數值順序不同，見 SCENARIOS）。
+  - 時間切片＋EAGLE3 是 64／64 相同。
+- 第一輪比較（858105／858106／858208／858210）的原生臂全部作廢，原因有兩個：
+  - 同節點多個 router 搶預設的 Prometheus port；
+  - MPS client 的 `CUDA_VISIBLE_DEVICES` 必須是相對於 daemon 的 0，否則看不到 GPU。
+- jsrv32 修好後重跑：(a) 858211（hgpn087）、(c) 858281（hgpn086），與同節點前一輪的 mixed／pd_prio_go 臂比較。

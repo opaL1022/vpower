@@ -1,0 +1,23 @@
+==== jsrvm2: wl c lrates 0.5 1 1.75 rates 1.25 2.25 3 23:19:26
+== node 25a-hgpn086 2026-11-25T23:19:26+08:00 port 32889 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=c in=8192 out=256 arms=npd_p256_v3_kQ3 rates=1.25 2.25 3 nreq=300 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 43, 161.24 W, 1980 MHz, 0x0000000000000000
+== health2: 0,0x0000000000000001,39,85.36,1.416,1470,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+   60 s load clock 1470 MHz (record only)
+== decode-attention gate 23:20:33
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0007183908019214869, "max_rel_graph": 0.0007183908019214869, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0005605381447821856, "max_rel_graph": 0.0005605381447821856, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0006510416860692203, "max_rel_graph": 0.000589622650295496, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 76,77,78,79,80,81,82,83 | client 84,85 ; triton 3.7.1
+== arm npd_p256_v3_kQ3 23:20:40 40, 0x0000000000000000
+   env: X=1 PYTHONPATH=/work/<user>/vp/pyhook34 VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 SGLANG_ALLOW_OVERWRITE_LONGER_CONTEXT_LEN=1  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 32889 --mem-fraction-static 0.80 --context-length 9216 --max-running-requests 256 --disable-radix-cache   --page-size 256  --attention-backend fa3 --speculative-algorithm EAGLE3 --speculative-draft-model-path /work/<user>/models/eagle3-qwen3-30b-a3b-2507-specforge-nex --speculative-num-steps 3 --speculative-eagle-topk 1 --speculative-num-draft-tokens 4  (taskset -c 76,77,78,79,80,81,82,83)
+   native PD: prefill :32890 (bootstrap 32892, mem 0.28) decode :32891 (mem 0.88) router :32889 backend nixl
+   prefill server healthy after ~156 s: max_total_num_tokens=92672
+   decode server healthy after ~159 s: max_total_num_tokens=577792
+   healthy=0 after ~15 s
+   log: Traceback (most recent call last):
+== compare 23:26:16
+168K	/work/<user>/vp/e1c1_858210_g2
+== done 2026-11-25T23:26:16+08:00
+==== jsrvm2 done 23:26:16

@@ -84,3 +84,24 @@
    - 600 次 prefill 讓出 707 步；舊的 851778 只讓出 12 步（當時是在途判斷的 bug）。
    - (a) 13 req/s，對同卡同 job 的 pd_prio_go(H)：TTFT p50 174→128 ms（−26%）、p90 307→211；TPOT p50 14.30→16.27 ms（+14%）；P99 TBT 28.4→46.9 ms（+65%）。
    - 也就是落在「decode 讓出」的 TTFT 對 TBT 取捨上。時脈對照未拆。
+10. **E：SGLang 0.5.19 原生 PD，P、D 兩個 process 放在同一張卡**（`jobs/jsrv32.job.sh`）：
+    - 架構：`--disaggregation-mode prefill／decode`，KV 用 **nixl**（venv 內有 nixl 1.4.0，走 UCX）；前面接 `sglang_router --pd-disaggregation`。
+    - 兩個子臂：
+      - 不開 MPS（時間切片）；
+      - 開使用者 MPS（pipe 目錄在私有的 `/tmp/$USER/mps.*`，沒有用 sudo），P、D 各設 `CUDA_MPS_ACTIVE_THREAD_PERCENTAGE=50`。
+    - smoke（857919、858028）：
+      - 時間切片版與 mixed4096 的輸出**逐位元相同**：solo 64／64 文字相同，8 個 prompt 的 logprob 前 16 token 完全相同。KV 傳輸正常（decode log 有 transfer 佇列，沒有錯誤）。
+      - EAGLE3 版也是 64／64 相同。
+      - MPS 版 solo 只有 9／64 相同，|Δlogprob| 最大 0.11。推論：MPS 下裝置只回報一半 SM，DeepGEMM／attention 的切分不同，數值順序跟著變。時間切片版（同一條 KV 傳輸路徑）逐位元相同，所以不是 KV 傳輸錯。
+    - **記憶體代價（照實記錄）**：兩個 process 各放一份權重（29.2 GB × 2）。
+      - SGLang 的 KV pool＝frac ×（啟動時的可用記憶體）− 權重，D 後啟動，看得到 P 佔的量。
+      - 用 0.28／0.88：P 的 KV 是 10.5 萬 token，**D 的 KV 是 61 萬 token，colocate 是 89.5 萬（68%）**。
+      - 第一次用 0.38／0.42 時 D 只有 5.8 萬 token，8 req/s 就塞住（TTFT 4.6 s，857919）。
+    - 兩個 bug 已修，第一輪 (a)(c) 的原生臂因此作廢重跑：
+      - 同節點兩個 router 的 Prometheus port 衝突；
+      - MPS client 要用 `CUDA_VISIBLE_DEVICES=0`，即相對於 daemon 的裝置編號。
+    - (a) 結果（858105＋858106＋858211，同節點 hgpn087）：
+      - v1 tight @90%：時間切片 6.38、MPS 6.42，**比 mixed4096 的 15.43 低 58%**；＋EAGLE3：時間切片 8.67、MPS 6.28。
+      - joint @90%：MPS 6.42、時間切片 3.62，都勝過 mixed 的 1.15，但輸給 pd_prio_go 的 8.30（pd_prio_go 多 +29%）。
+      - Sarathi P99 ≤5·T_iter：MPS 9.00，與 pd_prio_go 的 9.50 接近（pd_prio_go 多 +5.6%）。
+      - 解讀：原生 PD 的 TBT 隔離有效（MPS 尤其明顯），但 v1 被兩件事拖累：時間切片或固定一半 SM 讓 prefill 變慢，以及 KV 傳輸。

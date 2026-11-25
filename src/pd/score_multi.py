@@ -10,7 +10,11 @@ Per arm and rate, attainment under:
            attains if >= 95% of its tokens are on time; k in 2, 3, 5
   joint  : TTFT tight per request AND p99 TBT (all tokens) <= 5*T_iter at that rate
 Goodput = largest rate with attainment >= 90% (and 99%), linear interpolation between adjacent grid points;
-'<x' / '>=x' when the threshold lies outside the grid. Prints one markdown table per SLO family."""
+'<x' / '>=x' when the threshold lies outside the grid. Prints one markdown table per SLO family.
+TBT=step (env): bench_serving splits a multi-token SSE chunk's gap evenly over its tokens (exactly equal adjacent
+  floats). In step mode such runs are merged back into one delivery: the TBT sample is the delivery gap (one per
+  step), and every token of the chunk arrives at the chunk's end (deadline family). Default TBT=token keeps the
+  bench_serving per-token split. v1 (TPOT = mean) is the same in both modes."""
 import bisect, glob, json, os, re, statistics as st, sys
 
 def pct(v, q):
@@ -34,38 +38,52 @@ else:
     _t = pct([t for _, t in pairs], .5)
     def ttft_solo(L): return _t
 
+STEP = os.environ.get("TBT", "token") == "step"
+
+def deliveries(l):
+    """[(gap, ntok)]: merge runs of exactly-equal adjacent ITL values (one SSE chunk split evenly)"""
+    out = []
+    for g in l:
+        if STEP and out and g == out[-1][2]:
+            out[-1] = (out[-1][0] + g, out[-1][1] + 1, g)
+        else:
+            out.append((g, 1, g))
+    return [(a, n) for a, n, _ in out]
+
 def load(j):
     reqs = []
     il = j.get("input_lens") or [0] * len(j["ttfts"])
     for L, t, l in zip(il, j["ttfts"], j["itls"]):
         if not t or not l:
             continue
-        reqs.append((L, t * 1e3, [x * 1e3 for x in l]))
+        reqs.append((L, t * 1e3, [x * 1e3 for x in l], deliveries([x * 1e3 for x in l])))
     return reqs
 
 def att_v1(reqs):
-    return sum(1 for L, t, l in reqs if t <= 7.5 * ttft_solo(L) and sum(l) / len(l) <= 7.5 * TPOT_SOLO) / len(reqs)
+    return sum(1 for L, t, l, _ in reqs if t <= 7.5 * ttft_solo(L) and sum(l) / len(l) <= 7.5 * TPOT_SOLO) / len(reqs)
 
 def att_deadline(reqs, k):
     ok = 0
-    for L, t, l in reqs:
-        dl0 = 7.5 * ttft_solo(L); arr = t; hit = 1 if arr <= dl0 else 0
-        for i, g in enumerate(l, start=1):
+    for L, t, l, dv in reqs:
+        dl0 = 7.5 * ttft_solo(L); arr = t; hit = 1 if arr <= dl0 else 0; i = 0
+        for g, n in dv:
             arr += g
-            hit += arr <= dl0 + i * k * T_ITER
+            for _ in range(n):
+                i += 1
+                hit += arr <= dl0 + i * k * T_ITER
         ok += hit / (len(l) + 1) >= 0.95
     return ok / len(reqs)
 
 def sarathi_ok(reqs, m, p):
-    tbt = [g for _, _, l in reqs for g in l]
-    q = st.median([t - ttft_solo(L) for L, t, _ in reqs])
+    tbt = [g for _, _, _, dv in reqs for g, _ in dv]
+    q = st.median([t - ttft_solo(L) for L, t, _, _ in reqs])
     return pct(tbt, p) <= m * T_ITER and q < 2000, pct(tbt, p) / T_ITER
 
 def joint_att(reqs):
-    tbt = [g for _, _, l in reqs for g in l]
+    tbt = [g for _, _, _, dv in reqs for g, _ in dv]
     if pct(tbt, .99) > 5 * T_ITER:
         return 0.0
-    return sum(1 for L, t, _ in reqs if t <= 7.5 * ttft_solo(L)) / len(reqs)
+    return sum(1 for L, t, _, _ in reqs if t <= 7.5 * ttft_solo(L)) / len(reqs)
 
 def crossing(points, thr):
     """points: [(rate, attainment)] sorted; largest rate with attainment >= thr, interpolated"""
@@ -85,6 +103,7 @@ for sp in sys.argv[2:]:
         if m:
             pts.append((float(m.group(1)), load(json.load(open(f)))))
     arms[lab] = sorted(pts)
+print(f"TBT mode: {'step (merged deliveries)' if STEP else 'token (bench_serving split)'}")
 print(f"ref: TPOT_solo = T_iter = {T_ITER:.2f} ms; TTFT_solo at L = {', '.join(f'{L}: {ttft_solo(L):.0f} ms' for L in (lens or [0]))}")
 fams = [("v1 tight", lambda r: att_v1(r))] + [(f"deadline k={k}", (lambda k: lambda r: att_deadline(r, k))(k)) for k in (2, 3, 5)] + [("joint (TTFT tight & p99 TBT<=5*T_iter)", joint_att)]
 for name, fn in fams:

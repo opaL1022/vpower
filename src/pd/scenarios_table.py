@@ -1,19 +1,13 @@
 """scenarios_table.py -- build pd/SCENARIOS.md body from results/a0/scen_*.md (score_multi.py outputs).
 usage: python3 scenarios_table.py > table.md   (scenario list and job ids are below)"""
 import re, sys
+import os
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from scen_defs import SCEN, NOTES
 R = "/home/<user>/Documents/vpower/results/a0/"
-ARMS = ["mixed4096", "mixed4096+EAGLE3", "pd_prio_go", "pd_prio_go+EAGLE3_sync"]
-SC = [  # (label, file, {arm: job ids})
-    ("(a) Poisson, hgpn075", "scen_a_poisson_hgpn075.md", dict.fromkeys(ARMS, "855448")),
-    ("(b) Poisson, hgpn075", "scen_b_poisson_hgpn075.md", dict.fromkeys(ARMS, "855448")),
-    ("(c) Poisson, hgpn075", "scen_c_poisson_hgpn075.md", dict.fromkeys(ARMS, "855449")),
-    ("(a) Poisson, hgpn008 (replicate, 3 arms)", "scen_a_poisson_hgpn008.md", {"mixed4096": "853997", "mixed4096+EAGLE3": "854010", "pd_prio_go": "853997+854092"}),
-    ("(b) Poisson, hgpn008 (replicate, 3 arms)", "scen_b_poisson_hgpn008.md", {"mixed4096": "853997+854092", "mixed4096+EAGLE3": "854010", "pd_prio_go": "853997+854092"}),
-    ("(c) Poisson, hgpn008 (replicate, 3 arms)", "scen_c_poisson_hgpn008.md", {"mixed4096": "853998", "mixed4096+EAGLE3": "854010", "pd_prio_go": "853998"}),
-    ("(d) Poisson, hgpn027", "scen_d_poisson.md", dict.fromkeys(ARMS, "856513")),
-    ("(a) gamma CV4, hgpn072", "scen_a_gamma.md", {"mixed4096": "856572", "mixed4096+EAGLE3": "856572", "pd_prio_go": "856576", "pd_prio_go+EAGLE3_sync": "856576"}),
-    ("(d) gamma CV4, hgpn072", "scen_d_gamma.md", {"mixed4096": "856654", "mixed4096+EAGLE3": "856654", "pd_prio_go": "856752", "pd_prio_go+EAGLE3_sync": "856752"}),
-]
+ARMS = ["mixed4096", "mixed4096+EAGLE3", "pd_prio_go", "pd_prio_go+EAGLE3", "pd_prio_go+EAGLE3_sync", "muxwise_pub", "chunk4096+ngram", "pd_prio_go+ngram"]
+SC = [(sc["label"], f"scen_{k}.md", {a: v[2] for a, v in sc["arms"].items()}, k) for k, sc in SCEN.items()]
+TOKEN_FAMS = ("sarathi", "deadline", "joint")  # families whose value depends on the TBT mode
 
 def parse(fn):
     fam, out, att = None, {}, {}
@@ -70,20 +64,29 @@ for k in (2, 3, 5):
     ROWS += [(f"deadline k={k}", 0, f"deadline TBT_slo={k}T_iter @90%"), (f"deadline k={k}", 1, f"deadline TBT_slo={k}T_iter @99%")]
 ROWS += [("joint (TTFT tight & p99 TBT<=5*T_iter)", 0, "joint @90%"), ("joint (TTFT tight & p99 TBT<=5*T_iter)", 1, "joint @99%")]
 
-for lab, fn, jobs in SC:
+for lab, fn, jobs, key in SC:
     try:
         d, att = parse(fn)
+        dt, _ = parse(fn.replace(".md", ".token.md"))
     except FileNotFoundError:
         print(f"\n### {lab}\n\n(missing: {fn})"); continue
     arms = [a for a in ARMS if a in jobs]
     print(f"\n### {lab}\n\njob ids: " + "; ".join(f"{a} {jobs[a]}" for a in arms) + "\n")
-    print("| SLO family | " + " | ".join(arms) + " | winner (margin vs runner-up) |")
-    print("|--|" + "--:|" * len(arms) + "--|")
+    print("| SLO family | " + " | ".join(arms) + " | winner (margin vs runner-up) | 判定 |")
+    print("|--|" + "--:|" * len(arms) + "--|--|")
     for fam, i, name in ROWS:
         cells = {a: d.get(fam, {}).get(a, ("—", "—"))[i] for a in arms}
+        tok = {a: dt.get(fam, {}).get(a, ("—", "—"))[i] for a in arms}
         ref = cells.get("mixed4096", "—")
-        row = [cells[a] if a == "mixed4096" else f"{cells[a]} ({vs_mixed(cells[a], ref)})" for a in arms]
-        print(f"| {name} | " + " | ".join(row) + f" | {winner(cells)} |")
+        def cell(a):
+            c = cells[a] if a == "mixed4096" else f"{cells[a]} ({vs_mixed(cells[a], ref)})"
+            if fam.startswith(TOKEN_FAMS) and tok[a] != cells[a]: c += f" [token: {tok[a]}]"
+            return c
+        w = winner(cells)
+        note = next((t for (k, pre), t in NOTES.items() if k == key and name.startswith(pre)), None)
+        if note: w = note
+        status = "判不出" if (w.startswith(("undetermined", "判不出"))) else "已判出"
+        print(f"| {name} | " + " | ".join(cell(a) for a in arms) + f" | {w} | {status} |")
     if att:
         print("\nattainment per offered rate (req/s), v1 tight / deadline k=3 / joint:\n")
         for a in arms:

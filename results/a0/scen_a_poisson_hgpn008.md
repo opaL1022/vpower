@@ -1,3 +1,4 @@
+TBT mode: step (merged deliveries)
 ref: TPOT_solo = T_iter = 3.59 ms; TTFT_solo at L = 2045: 36 ms, 2046: 36 ms, 2047: 36 ms
 
 #### v1 tight
@@ -60,7 +61,7 @@ ref: TPOT_solo = T_iter = 3.59 ms; TTFT_solo at L = 2045: 36 ms, 2046: 36 ms, 20
 | arm | p90 version | p99 version |
 |--|--:|--:|
 | mixed4096 | <16 | <16 |
-| mixed4096+EAGLE3 | 16.50 | <16 |
+| mixed4096+EAGLE3 | <16 | <16 |
 | pd_prio_go | >=15 | >=15 |
 
 #### attainment per rate (v1 tight / deadline k=3 / joint)

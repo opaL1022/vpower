@@ -23,7 +23,10 @@
   - 括號內是相對 `mixed4096` 的百分比；兩邊有一邊是界時寫成不等式或 n/a。
   - winner 欄只在勝者確定高於其他所有臂（含界）時才判，margin 是對次佳臂。差距 < 2% 記為 tie（節點內散布約 1～2%）。
 - v1 數字和 A0.md 稍有出入（≤0.5%），因為這裡的 TTFT 門檻依長度內插。
-- EAGLE3 臂的 TBT：bench_serving 對每個 request 記 255 筆 ITL、沒有 0，等於一個 spec 步的間隔被分攤到該步吐出的 token 上。所以 spec 臂的 per-token TBT 反映的是平均節奏，不是使用者看到的每步停頓。這對 Sarathi／joint 家族偏向 spec 臂。
+- **TBT 的兩種算法（2026-11-25 晚改）**：bench_serving 收到一個含多個 token 的 SSE chunk 時，把間隔平均分給這幾個 token（同一 chunk 的 ITL 是完全相同的浮點數）。spec 臂一步吐約 2.5 個 token，所以 per-token ITL 低估了使用者看到的停頓。
+  - **主算法＝步間隔**（`TBT=step`）：連續完全相同的 ITL 合併成一次送達，TBT 樣本是送達間隔（每步一個）。deadline 家族裡，同一 chunk 的 token 都在 chunk 到達時才算到。
+  - 舊算法（`TBT=token`，bench_serving 的分攤）放在格子裡的 `[token: x]`，只在兩者不同時列出。非 spec 臂兩種算法相同；v1（TPOT 平均）也不受影響。
+- 「判定」欄：winner 欄確定（含 tie）記「已判出」，否則「判不出」。
 
 ## 結論
 
@@ -41,10 +44,11 @@
 3. **(d) Poisson，嚴格家族**：
    - `pd_prio_go` 在 3～4 req/s 是唯一 joint 及格的臂（joint 達成率 0.94／0.93；colocate 在最低的 6 req/s 都是 0），deadline 3T 也 ≥0.94。
    - colocate 在 6 以下沒有資料，所以勝負仍判不了，只能說 **PD 的 TBT 隔離在長短混合負載上有可見的效果**。
-   - Sarathi P99 10T：PD ≥6，mixed <6。
+   - Sarathi P99 10T：PD ≥6，mixed <6（步間隔算法下 PD＋E3 <4；token 算法是 5.5）。
+   - joint 那一格：**判不出：colocate 沒量 <6 req/s**（待 C1 低 rate 網格補）。
 4. **gamma CV 4**：
    - (a)：v1 tight @90% `mixed4096` 勝（1.92 req/s，對 mixed+E3 +27.2%）；deadline 5T @90% 也是 mixed 勝（+4.4%）；PD 兩臂在 1 req/s 就不及 90%。
-   - (a) Sarathi P99 10T：**PD 兩臂勝**（≥4 req/s，mixed <1、mixed+E3 1.5）。PD 與 PD＋E3 之間判不了。
+   - (a) Sarathi P99 10T：**pd_prio_go 勝**（≥4 req/s，mixed <1、mixed+E3 <1）。用舊的 token 分攤算法時 PD＋E3 也是 ≥4、mixed+E3 是 1.5；改用步間隔後兩個 spec 臂在 1 req/s 就不及格。
    - (d)：**所有家族、所有臂在 1 req/s 都不及 90%**，達成率對 rate 幾乎是平的：v1 mixed 0.65／0.59／0.62／0.60，PD 0.58／0.49／0.52／0.51。
      - 推論（未證）：k＝1/16 時 65% 的間隔小於平均的 1%，一個 request 平均落在約 6 個「幾乎同時到」的群裡（模擬）。所以排隊由群的大小決定，不太隨 rate 變；短 prompt 卡在 8192 的 prefill 後面就超過 7.5×TTFT_solo。
      - 這個情境下 goodput（rate 交叉點）沒有意義，應比較固定 rate 的達成率：v1 達成率 mixed 在 1～4 req/s 都比 PD 高 6～10 個百分點，mixed+E3 和 mixed 差不多；deadline 3T 達成率 EAGLE3 兩臂較高。

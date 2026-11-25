@@ -15,4 +15,5 @@ for sp in specs:
                 os.symlink(os.path.abspath(f), dst)
     args.append(f"{lab}={d}/{stem}.r*.json")
 here = os.path.dirname(os.path.abspath(__file__))
-sys.stdout.write(subprocess.run([sys.executable, os.path.join(here, "score_multi.py"), ref] + args, capture_output=True, text=True, env=os.environ).stdout)
+r = subprocess.run([sys.executable, os.path.join(here, "score_multi.py"), ref] + args, capture_output=True, text=True, env=os.environ)
+sys.stdout.write(r.stdout); sys.stderr.write(r.stderr); sys.exit(r.returncode)

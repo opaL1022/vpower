@@ -1,3 +1,4 @@
+TBT mode: step (merged deliveries)
 ref: TPOT_solo = T_iter = 3.77 ms; TTFT_solo at L = 8185: 147 ms, 8186: 147 ms, 8187: 146 ms, 8188: 146 ms, 8189: 146 ms, 8190: 147 ms, 8191: 147 ms
 
 #### v1 tight
@@ -53,14 +54,14 @@ ref: TPOT_solo = T_iter = 3.77 ms; TTFT_solo at L = 8185: 147 ms, 8186: 147 ms, 
 | arm | p90 version | p99 version |
 |--|--:|--:|
 | mixed4096 | <3 | <3 |
-| mixed4096+EAGLE3 | 3.75 | <3.5 |
+| mixed4096+EAGLE3 | <3.5 | <3.5 |
 | pd_prio_go | <3 | <3 |
 
 #### sarathi m=10 (p90 / p99 TBT <= 10*T_iter, queueing median < 2 s): largest passing rate
 | arm | p90 version | p99 version |
 |--|--:|--:|
 | mixed4096 | 3.25 | <3 |
-| mixed4096+EAGLE3 | 3.75 | <3.5 |
+| mixed4096+EAGLE3 | <3.5 | <3.5 |
 | pd_prio_go | 3.75 | 3.25 |
 
 #### attainment per rate (v1 tight / deadline k=3 / joint)

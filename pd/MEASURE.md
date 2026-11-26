@@ -3944,3 +3944,34 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
   - 先單卡 smoke：(d) 4／6.5 req/s，確認正確性與短 request TTFT。
   - 再做同 job 比較：pd_prio_go 原版、切 chunk 版、切 chunk＋SJF、mixed4096，(d) low＋v1 網格，4 卡約 25 分鐘。
   - 合計約 10＋85＝95 SU；另外要先寫碼（PD worker 的 chunk 上限與排序）。
+
+### 實驗 A（job 863795，2 卡同 job，(a) 16 req/s 1,000 個 request，開 PFLOG）：TTFT 多出的那段是什麼
+
+- 兩臂：sync 版（`VP_SPEC_SYNC=1`，不加 fence）與不 sync 版（延後釋放＋只等 schedule stream，`_kL_kJ`）。
+- client 端 TTFT p50：sync 146 ms，不 sync 222 ms。
+- server 端拆解（ms，mean／p50）：
+
+| 段 | sync | 不 sync | 差 |
+|--|--|--|--:|
+| server TTFT（wq→merge） | 108.3／101.8 | 205.1／193.6 | +97 |
+| 排隊（等唯一的 prefill 槽） | 24.8／19.4 | 57.8／48.0 | **+33** |
+| 組 batch＋啟動 | 1.3 | 1.3 | 0 |
+| 執行（worker 開始→GPU 做完，牆鐘） | 78.8／72.5 | 137.0／130.5 | **+58** |
+| ├ 其中 prefill 的 GPU 跨度（CUDA event，每批） | 65.8 | 94.1 | +28 |
+| └ 其中 GPU 開始前／完成後的等待（牆鐘−GPU 跨度） | 約 13 | 約 43 | **+30** |
+| 合併等待（GPU 做完→合併） | 3.3 | 9.0 | +6 |
+| 每批 token 數 | 3,451 | 4,528 | +31% |
+| **prefill GPU 每 1k token** | **19.1** | **20.8** | **+9%** |
+
+**判讀。**
+- 【已證】**prefill kernel 本身只慢 9%**（19.1 對 20.8 ms／1k token）。「不 sync 時 prefill 分到的 GPU 份額大幅變少」這個推論**大致被推翻**。
+- 【已證】多出來的約 97 ms 由三段組成：
+  1. **prefill 在 GPU 上開始之前多等約 30 ms／批**：worker 記第一個 event 時，prefill stream 前面還排著「等 schedule stream」，這是 `_kJ` 的必要順序。
+     - 不 sync 時 CPU 會跑在 GPU 前面，schedule stream 上累積了好幾步 decode 的 WAR 等待，所以 prefill 要等 decode 的整段 backlog。
+     - sync 版每步都把 stream 清空，沒有 backlog。
+  2. 每個 prefill 週期因此變長，**排隊 +33 ms**，batch 變大 31%，GPU 跨度跟著 +28 ms（其中 9% 是 kernel 變慢）。這是一個會自我放大的迴圈。
+  3. 合併等待 +6 ms：decode 迴圈在 drafter prefill 與 decode 步之間比較晚才處理合併。
+- fence2 版（857477）的 TTFT 和這版差不多（213 對 220 ms），因為它同樣讓 prefill 等 decode 端的 backlog。
+- 【推論】要降低這段，不是把 prefill 份額調高，而是**讓 prefill 只等它真正依賴的那一點**。
+  - 例如把延後釋放的 `torch.cat` 與 PD 的 KV 配置放到不帶 decode WAR 等待的 stream 上，或在產生 `free_pages` 的位置記一個只依賴那一筆 `cat` 的 event。
+  - 這要再改碼、再做 smoke，這次沒做。

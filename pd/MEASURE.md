@@ -4024,3 +4024,28 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
   - 6.5 req/s 以下都還在上限 1,102 ms 內。8 req/s 時 p99 1,127 ms，開始有 3／114 個不及格。
   - aging 500 ms 讓長 prompt 不會餓死，但高負載時尾端會逼近上限。
 - 剩下的差距（v1 @90% 比 mixed 低 7%）推論來自 PD 一次只跑一個 prefill，以及問題 1 的 decode 干擾。
+
+## 修 A：prefill 只等它依賴的配置更新（`src/pyhook37`，`_kI`＝`VP_PD_FENCE=4`；smoke 864209，單卡）
+
+**做法。**
+- 延後釋放的 KV page 改在一條 side stream 上做 `torch.cat`。輸入的 page-id tensor 都已完成：釋放時的 decode event 與 schedule stream 上的 event 兩者都完成才釋放，並對 side stream 做 `record_stream`。
+- 做完記一個 event，schedule stream 與 PD prefill stream 都只等這個 event，不等整條 schedule stream。
+- `free_pages`／`release_pages` 對兩邊 `record_stream`。切 chunk 時的 `stash_chunked_request` 改在 prefill stream 上做，因為下一個 chunk 在 prefill stream 上讀它。
+
+**驗收。**
+- (a) 8／16／20 req/s 與 (c) 4.5 req/s 都沒當掉；偵測器顯示 decode 步還在跑時重用 0 次。
+- logprob：(a)(c) 各 8 個 prompt、前 16 token，與 `_kJ` 版逐位元相同。
+- **GPU 開跑前的等待**（PFLOG，(a) 16 req/s，牆鐘−GPU 跨度）：**約 43 ms → 0.1 ms**。
+- 但 GPU 跨度從 94 增加到 117 ms／批（每 1k token 20.8→21.9 ms）。prefill 提早開始，和更多 decode 重疊，kernel 跟著變慢。
+- 淨效果：server 端 TTFT 平均 205→175 ms，client TTFT p50 222→191 ms（16 req/s）。
+  - 20 req/s 反而是 497 對 403 ms（接近飽和，散布大；單次）。
+- 判定：**通過**（開跑前等待明顯下降，正確性不變），收益中等。
+
+**不符預期，停下：(c) 開「切 chunk＋短 prompt 優先」後 PD＋EAGLE3 的 TTFT 暴增。**
+- (c) 4.5 req/s：TTFT p50／p90 是 **4,040／5,916 ms**，不切 chunk 的版本（859306）是 660／1,653 ms。輸出輸送量 1,046 對 1,117 tok/s，表示 prefill 容量不夠、佇列堆積。
+- server log：切 chunk 後每個 prefill batch 只有 1 個 request、4,096 token；每個 8192 prompt 要兩輪。不切 chunk 時，一批最多可到 16,384 token。
+- 推論：
+  - chunk 預算 4,096 讓 PD prefill 的每一輪只能做 4,096 token，而每輪都有固定成本：合併、drafter prefill、event 等待、啟動。
+  - (c) 全是 8192 prompt，這些成本變兩倍，又失去多 request 合批的效率，所以 prefill 容量下降。
+  - B 在 (d) 也看到「只切 chunk」使 v1 從 5.39 掉到 4.79，方向一致。
+- 因此「切 chunk 4096＋短 prompt 優先」**不適合直接設成所有 PD 臂的預設**，至少 (c) 會變差。全面重跑先不送，等決定。

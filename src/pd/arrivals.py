@@ -20,3 +20,23 @@ def send_times(seed, rate, n):
         out.append(t)
         t += -math.log(1.0 - r.random()) / rate
     return out
+
+def send_times_random_ids(seed, rate, n, vocab_size=151643, len_draws=0):
+    """random-ids dataset: numpy draws vocab offsets first (legacy masked rejection on 32-bit words; the length
+    randint(L, L+1) of range ratio 1.0 draws nothing), then the Poisson intervals."""
+    r = random.Random()
+    r.setstate((3, tuple(_init_genrand(seed)) + (624,), None))
+    rng = vocab_size - 1
+    mask = 1
+    while mask < rng: mask = (mask << 1) | 1
+    for _ in range(len_draws):
+        r.getrandbits(32)
+    for _ in range(n):
+        while True:
+            v = r.getrandbits(32) & mask
+            if v <= rng: break
+    t, out = 0.0, []
+    for i in range(n):
+        out.append(t)
+        t += -math.log(1.0 - r.random()) / rate
+    return out

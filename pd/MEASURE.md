@@ -3827,3 +3827,120 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
   - pd_spread40_go（green context 硬切 92／40 SM，延後釋放）的長停頓仍有 43% 落在 prefill 期間（基準 25%），與 pd_prio_go 的 41% 相同；MPS 是 21%（基準 24%）。
   - 所以「prefill kernel 佔滿 SM」不足以解釋 pd_prio_go 的尖峰：SM 已經硬切的單 process 版本也有同樣的集中。
   - 推論（未證）：單 process 內共用的 CPU launch／GIL 或記憶體頻寬，在 prefill 期間拖慢 decode；兩個 process 的 MPS 版沒有這個耦合。
+
+## 未解問題 1：推論與現有證據——同 process 的 PD（pd_prio_go、pd_spread40_go），TBT 長停頓為什麼集中在 prefill 期間（0 SU；`src/pd/stall_timing.py`）
+
+**方法。**
+- (c) 1.75 req/s，job 860346（同 job 同節點），bench 輸出只有相對時間。
+- 用 seed 重建每個 request 的送出時間（`arrivals.py`，已用 duration 驗證）。由此得到 client 端的完整時間軸：request j 的首 token＝送出＋TTFT。PD 迴圈在合併 prefill 結果時吐出首 token，所以首 token 就是「prefill 完成／合併」的時刻。
+- 每段送達間隔（步間隔）依位置分三類：
+  - **合併**：該間隔包含（±5 ms）別的 request 的首 token；
+  - **執行中**：沒有包含合併，但在接下來 150 ms 內有別人的首 token，也就是落在那個 prefill 的執行期間；
+  - **無 prefill**：其他。
+- 缺的資料：server 端每個 prefill 的開始與 GPU 跨度。這次的 job 沒開 PFLOG，所以「執行中」用「合併前 150 ms」近似。
+  - (c) solo prefill 約 147 ms，並行時更長，所以會低估執行期間。
+
+**結果（`results/a0/stall_timing_c_860346.txt`）。**
+
+| 臂 | 長停頓（>5·T_iter）：合併／執行中／無 prefill | decode 時間的占比：合併／執行中／無 prefill | 步間隔 p50：執行中／合併／無 prefill（ms） | 執行中÷無 prefill |
+|--|--|--|--|--:|
+| pd_prio_go | 3.1%／**45.5%**／51.4% | 3.2%／25.7%／71.1% | **13.8**／7.4／5.5 | **×2.52** |
+| pd_spread40_go | **11.8%**／36.8%／51.4% | 3.9%／24.9%／71.2% | **10.5**／10.3／5.5 | **×1.92** |
+| 原生 PD＋MPS | 5.7%／16.2%／78.1% | 3.0%／23.3%／73.6% | 7.8／7.3／7.3 | ×1.07 |
+| mixed4096（對照） | 21.2%／75.4%／3.4% | 8.1%／19.8%／72.1% | 17.1／8.2／5.5 | ×3.08 |
+
+**逐一判斷候選原因。**
+- **(iv) 記憶體系統干擾（L2／DRAM）是主因**【已證：現象；推論：機制】。
+  - prefill 執行期間，**整個 decode 都變慢**：步間隔中位數 pd_prio_go ×2.5、pd_spread40_go ×1.9。長停頓只是這個分布的尾端越過 5·T_iter。
+  - pd_spread40_go 已經用 green context 硬切 SM（decode 40、prefill 92），仍有 ×1.9。所以 SM 被佔走不是唯一原因。
+  - 852001 的 nsys 已直接量到同一件事：硬切下 decode 和 prefill 重疊時，fp8 GEMM ×2.82、MoE ×1.84、FA3 ×2.01；prefill 那側的 MoE 只慢 7～9%。先前「HBM 干擾只有 7～9%」說的是 prefill 這側；**decode 這側是 ×1.3～2.8**，干擾不對稱。
+  - pd_prio_go 的 ×2.5 比硬切的 ×1.9 大，多出來的是 SM 共用（852001：decode kernel 與 prefill 重疊時 ×1.1～1.9）。
+- **(ii) 合併**：對 pd_prio_go **排除**，合併類的長停頓 3.1% 等於時間占比 3.2%。
+  - 對 pd_spread40_go **部分成立**：合併類占 11.8%，時間占比只有 3.9%，約 3 倍；合併處步間隔 p99 是 30.9 ms。
+  - 推論：spread 版合併時要換 stream group（`adjust_stream_groups`／`set_dec`），多一次跨 stream 等待。
+- **(iii) 合併後 bs 變大**：排除。pd_prio_go 合併處的步間隔中位數是 7.4 ms，只比無 prefill 的 5.5 ms 多一點，遠小於執行中的 13.8 ms。
+- **(i) GIL／CPU 送出**：不是主因（推論）。
+  - 852950 把 GIL 交接間隔從 5 ms 縮到 0.5 ms（`_kG500`），P99 TBT 沒有改善（26.0→27.3 ms）。
+  - 852831 的 py-spy 雖然量到 decode 迴圈 15% 在等 GIL，但那次 py-spy 會暫停 process，只能看相對大小。
+  - 若 GIL 是主因，硬切與否應該差不多。實際上硬切後 ×2.5 變 ×1.9，主要成分跟著 GPU 資源走。不能完全排除它是小成分。
+- **為什麼 MPS 沒有（推論）**：MPS 的 prefill process 只有 50% thread，prefill 本身慢很多（TTFT p50 348 對 184 ms），單位時間打出的記憶體流量少，對 decode 的干擾就小。它的 decode 也一直只有 50%，所以基準步間隔是 7.3 ms，比 5.5 ms 慢。
+  - 換句話說，MPS 是用 TTFT 換 decode 穩定，不是隔離得比較好。
+- **(v) 其他**：mixed4096 在「執行中」的停頓 p90 是 75 ms，就是 chunk prefill 與 decode 同批。這是 colocate 的根本差別，PD 型三臂都沒有這個。
+
+**還缺什麼、要不要做實驗。**
+- 主結論用現有資料就夠了。
+- 若要直接證實「decode 在 prefill 期間被記憶體頻寬拖慢」，最小實驗是：(c) 1.75 req/s，pd_spread40_go 與原生 PD＋MPS 各一臂，nsys＋PM 取樣（DRAM 頻寬、decode kernel 時間），同 job 2 卡約 15 分鐘，約 25 SU。
+  - 它回答：decode kernel 在 prefill 期間變慢的倍數，以及 MPS 版的 prefill 是不是因為慢而流量低。這次沒有做。
+
+## 未解問題 2：推論與現有證據——PD＋EAGLE3 不 sync 版的 TTFT 為什麼比 sync 版高 50% 以上（0 SU）
+
+**資料。**
+- (a) 真實文本：sync 版 855448 g3（hgpn075）；不 sync 版 859347 g3（延後釋放＋只等 schedule stream）與 857477 g3（fence2）。
+- 同節點的 mixed＋E3 當作節點對照：r19 時兩節點 TTFT 129／134 ms、step 31.8／30.3 ms，節點差異小。
+
+| (a) | TTFT p50／p90 | TPOT p50 | 每步送達間隔 p50 | 每步 token | PD prefill 每批 request 數（server log，r16 那 62 s） | drafter prefill（decode stream 上）每次 token 數 p50／GPU ms p50 |
+|--|--|--:|--:|--:|--|--|
+| sync，r16 | **138／211** | 9.45 | 19.5 ms | 2.51 | 548 批，**1.67** 個／批，3,423 token／批 | 4,094／2.7 |
+| 不 sync（延後釋放），r16 | **220／371** | 7.21 | 18.8 ms | 2.53 | 422 批，**2.21** 個／批，4,518 token／批 | 8,185～16,373／3.5～6.9 |
+| sync，r19 | 174／265 | 12.45 | 27.1 ms | 2.56 | | |
+| 不 sync，r19 | 395／862 | 9.86 | 26.8 ms | 2.52 | | |
+| solo | 51 對 48 | 2.39 對 2.02 | 6.3 對 5.3 | 2.43 對 2.44 | | |
+
+**觀察【已證】。**
+- 兩版在負載下的 **decode 步間隔與接受長度幾乎相同**（19.5 對 18.8 ms、2.51 對 2.53）。sync 版 TPOT 較高，是因為每步都要 synchronize。
+- 兩版的 prefill 輸送量相同（約 3 萬 token/s，就是到達率）。但不 sync 版的 prefill 批數少 23%、每批大 32%，batch 由較多 request 組成。
+  - PD 迴圈一次只跑一個 prefill，每次組 batch 時把當下排隊的 request 全收進來（上限 16,384 token）。batch 變大，代表 **每個 prefill 的週期變長，排隊也變長**。TTFT＝等前一批＋自己這一批，所以 TTFT 上升。
+- drafter 的 prefill 在 decode stream 上補跑，每 token 成本兩版一樣：4,094 token 2.7 ms，16,373 token 6.9 ms。這不是差異來源。
+  - 但 batch 變大以後，每次合併卡住 decode stream 的時間也變長（最多 7 ms），是會自我放大的次要因素。
+
+**推論（未證）：差異在 prefill 拿到的 GPU 份額。**
+- sync 版每一步結束都 synchronize，CPU 再花幾 ms 組下一步。這段時間 decode stream 是空的，低優先權的 prefill 可以用整張卡。
+- 不 sync 時 decode 步一個接一個送出，高優先權 stream 一直有工作，prefill 只能分到 decode 用剩的部分。所以同樣到達率下 prefill 週期變長，排隊與 batch 跟著變大。
+- 這和 solo 時 sync 的空檔（每步約多 1 ms）方向一致，但負載下的 GPU 空檔沒有量到。
+
+**還缺什麼、最小實驗（未做，等核准）。**
+- 缺的資料：每個 PD prefill 的 `form／wstart／gdone／merge` 與 GPU 跨度（PFLOG），以及 decode stream 的忙碌比例。
+- 實驗：(a) 16 req/s，sync 與不 sync 兩臂，開 `PFLOG=1`，每臂 1,000 個 request，同 job 2 卡約 12 分鐘，約 20 SU。
+  - 它回答：TTFT 多出來的那段是排隊（等前一個 prefill）還是 prefill 本身的 GPU 跨度變長。
+  - 若是後者，就證實「prefill 份額變小」；還可以直接測修法，例如 prefill 期間每 k 步讓出一步。
+  - 注意：PFLOG 會讓 worker 同步自己的 event，對時序有一點影響。
+
+## 未解問題 3：推論與現有證據——(d) 長短混合在 v1 下 PD 大輸（0 SU）
+
+**資料：(d) round D，job 859387，同 job 四臂。**
+- 門檻：512 token 的 TTFT 上限 139 ms（solo 19 ms × 7.5）；8192 token 的上限 1,102 ms（solo 147 ms × 7.5）；TPOT 上限 26.5 ms。
+
+| 臂，rate | 512：TTFT p50／p90，不及格數 | 8192：TTFT p50／p90，不及格數 | TPOT 不及格 |
+|--|--|--|--:|
+| mixed4096，r6.5 | 39／114，**30**／486 | 181／263，0／114 | 0 |
+| pd_prio_go，r6.5 | 47／**220**，**86**／486 | 209／382，0／114 | 0 |
+| mixed4096＋E3，r5 | 35／87，22／474 | 180／244，0 | 0 |
+| pd_prio_go＋E3，r5 | 50／159，58／474 | 202／336，0 | 0 |
+
+**觀察【已證】。**
+- **v1 不及格的全部是 512 token 的短 request 的 TTFT**。8192 的 request 一個都沒有不及格，TPOT 也沒有任何不及格。
+- **短 request 是排在長 prefill 後面才不及格的**：
+  - pd_prio_go 在 r6.5：不及格的短 request 有 **86% 在等待期間碰到某個 8192 request 完成**（也就是排在它的 prefill 後面）；及格的短 request 只有 12%。
+  - mixed4096：50% 對 12%。
+  - 送出時間用 seed 重建，duration 驗證差 ≤0.4 s。
+- **讀碼【已證】**：
+  - PD worker 用 SGLang 的 `get_new_batch_prefill` 組 batch（`multiplexing_mixin.update_split_prefill_batch`）。PD 臂是 `--chunked-prefill-size -1`，**8192 一次做完，不切 chunk**。
+  - 每批上限 `max_prefill_tokens` 16,384，排序 `schedule_policy=fcfs`。
+  - 我們的 PD 迴圈一次只允許一個 prefill 在途（`job is None` 才組新的）。
+  - 所以短 prompt 一到，若前面正在做 8192（約 150～250 ms），就得等它整個做完，再加上自己這批。
+  - mixed4096 每批只做 4,096 token 的 chunk，短 prompt 最多等一個 chunk。
+
+**可行修法與預期效益（推論）。**
+- **PD worker 內切 chunk**：例如每批最多 4,096 token，長 prompt 分多批做，每批之間重新排隊，讓短 prompt 插進來。
+  - 預期：短 request 的等待上限從「整個 8192」降到「一個 chunk」，接近 mixed4096 的行為。
+  - 若 86 個不及格裡的 74 個（排在長 prefill 後面的那些）大部分救回，r6.5 的 v1 達成率會從 0.86 升到約 0.95～0.98。交叉點可能從 5.45 移到 mixed 的 8.3 附近。
+  - 代價：長 prompt 的 TTFT 變長，多幾次 kernel 啟動與合併；0.5.19 的 split prefill 要支援 chunked request，要讀碼確認。
+- **短 prompt 優先**：組 batch 時依輸入長度排序（SJF），加 aging 上限避免長 prompt 餓死。
+  - 預期效益和切 chunk 相近，但對「已經在跑的 8192」無效。所以只能縮短「排在長 prompt 後面的佇列」，不能縮短「長 prompt 正在執行」的那段。
+- **雙 prefill 通道**（例如 P5 一類）：短 prompt 走另一條 stream，和長 prefill 並行。
+  - 預期：短 prompt 幾乎不排隊；代價是兩個 prefill 互相干擾，實作最複雜。
+- 建議先做切 chunk（加 SJF 很容易）。
+- 最小實驗（未做，等核准）：
+  - 先單卡 smoke：(d) 4／6.5 req/s，確認正確性與短 request TTFT。
+  - 再做同 job 比較：pd_prio_go 原版、切 chunk 版、切 chunk＋SJF、mixed4096，(d) low＋v1 網格，4 卡約 25 分鐘。
+  - 合計約 10＋85＝95 SU；另外要先寫碼（PD worker 的 chunk 上限與排序）。

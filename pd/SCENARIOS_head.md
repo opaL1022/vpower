@@ -51,6 +51,27 @@
   - 兩個 job 的 mixed4096 在 (a)(b)(d) 相差 ≤0.3%（例如 (a) 15.51／15.51、(d) 8.12／8.14），可以拿來當節點換算的依據。
   - MuxWise 不參與 winner 判定。
 
+## joint／Sarathi 的門檻效應（(c) 原生 PD＋MPS 對 pd_prio_go 的拆解，0 SU；MEASURE 同名節）
+
+- joint 與 Sarathi 是**整點**判定：該 rate 點全體 TBT 的 P99 > 5·T_iter，整點達成率就是 0。
+- (c) 1.75 req/s 時兩臂都貼著這條線：
+  - 原生 PD＋MPS 的整點 P99 TBT 是 4.9×T_iter，剛好過；pd_prio_go 是 5.4×，剛好超（858281、858208，同節點）。
+  - 所以 joint 交叉點是 1.76 對 1.07，Sarathi P99 ≤5·T_iter 是 2.00 對 1.38。
+- **逐 request 的 P99 TBT 中位數兩臂差不多**：17.2 對 18.0 ms。
+  - pd_prio_go 的 TTFT 還比較好（p90 334 對 899 ms），沒有任何 request 因 TTFT 不及格。
+- 真正的差別是長停頓的多寡：>5·T_iter 的樣本 pd_prio_go 1.68%、MPS 0.93%。
+  - pd_prio_go 的長停頓有 44% 落在別的 request 做 prefill 的時段，基準是 26%；MPS 沒有這種集中。
+- **讀這兩個家族的勝負時要注意**：數值差距大不代表分布差距大。接近門檻的格子，差一點點就會整點翻轉。
+- **重跑確認（job 860346，同 job 同節點，(c) 低網格）**：
+  - 這次 1.75 req/s 時三個 PD 型臂都剛好超過門檻：原生 PD＋MPS 5.0×（18.8 ms，正好落在線上）、pd_prio_go（延後釋放）5.3×、pd_spread40_go（延後釋放）5.3×。
+  - joint @90% 變成**打平**：pd_spread40_go 1.07、pd_prio_go 1.07、MPS 1.05；mixed4096 只有 0.55。
+  - 所以上一輪 MPS 的 1.76 是門檻翻轉，不是穩定的勝出。
+  - Sarathi P99 ≤3·T_iter：MPS 勝（1.38 對 mixed 0.75，pd_prio_go <0.5）；≤5·T_iter 四臂中三個 PD 型臂打平（1.38）。
+  - 原生 PD 的 v1 仍只有 1.81，其他三臂 ≥2.75。
+- **長停頓與 prefill 的關係**（1.75 req/s，落在別人 prefill 期間的比例／基準）：pd_prio_go 41%／26%、pd_spread40_go 43%／25%、MPS 21%／24%。
+  - 我們自己用 green context 硬切 SM 的 pd_spread40_go，長停頓仍集中在 prefill 時段。所以「優先權擋不住 prefill kernel 佔滿 SM」**不是唯一原因**。
+  - 推論（未證）：同一個 process 內還共用 CPU launch／GIL 與記憶體頻寬；MPS 版是兩個 process，這些都分開。要用 nsys／py-spy 對照才能確認。
+
 ## 結論（round D：延後釋放）
 
 - **pd_prio_go 拿回 fence2 的代價**。v1 tight，round D 對 round C（fence2）：

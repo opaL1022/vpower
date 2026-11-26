@@ -1,0 +1,25 @@
+T_iter 3.76 ms, TTFT_solo 146 ms; TTFT limit 1097 ms, TBT limit 5*T_iter = 18.8 ms
+
+== mps50 (150 requests, 1.75 req/s)
+  joint attainment 0.00; rate-level P99 TBT 18.8 ms (5.0 x T_iter) -> FAIL the 5*T_iter cap
+  requests failing: TTFT only 4, per-request P99 TBT only 56, both 7  (of 150)
+  TTFT p50 348 p90 901 max 2787 ms; per-request P99 TBT p50 17.7 p90 23.0 max 29.3 ms
+  TBT gaps > 5*T_iter that overlap another request's prefill window: 80/383 (21%); share of all decode time that overlaps a prefill window: 24%
+
+== pd_prio_go (150 requests, 1.75 req/s)
+  joint attainment 0.00; rate-level P99 TBT 20.1 ms (5.3 x T_iter) -> FAIL the 5*T_iter cap
+  requests failing: TTFT only 0, per-request P99 TBT only 53, both 0  (of 150)
+  TTFT p50 184 p90 330 max 657 ms; per-request P99 TBT p50 16.1 p90 21.5 max 22.9 ms
+  TBT gaps > 5*T_iter that overlap another request's prefill window: 230/556 (41%); share of all decode time that overlaps a prefill window: 26%
+
+== spread40 (150 requests, 1.75 req/s)
+  joint attainment 0.00; rate-level P99 TBT 19.8 ms (5.3 x T_iter) -> FAIL the 5*T_iter cap
+  requests failing: TTFT only 0, per-request P99 TBT only 48, both 0  (of 150)
+  TTFT p50 207 p90 400 max 820 ms; per-request P99 TBT p50 16.7 p90 22.1 max 26.1 ms
+  TBT gaps > 5*T_iter that overlap another request's prefill window: 265/617 (43%); share of all decode time that overlaps a prefill window: 25%
+
+== mixed (150 requests, 1.75 req/s)
+  joint attainment 0.00; rate-level P99 TBT 74.2 ms (19.7 x T_iter) -> FAIL the 5*T_iter cap
+  requests failing: TTFT only 0, per-request P99 TBT only 132, both 0  (of 150)
+  TTFT p50 161 p90 255 max 385 ms; per-request P99 TBT p50 73.3 p90 75.4 max 79.5 ms
+  TBT gaps > 5*T_iter that overlap another request's prefill window: 1189/1282 (93%); share of all decode time that overlaps a prefill window: 26%

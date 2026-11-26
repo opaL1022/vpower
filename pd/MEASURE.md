@@ -3821,3 +3821,9 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
   - prefill 期間是用「第一個 token 之前的 147 ms（solo prefill 時間）」近似的；並行時 prefill 會更久，所以低估。
   - MPS 下 decode 只有一半 SM，基礎 TBT 本來就較高（每 request P99 TBT 中位數 18.0 對 17.2），只是尖峰較少。
   - 兩臂在 Sarathi P99 ≤5·T_iter 也是同樣的門檻效應（2.00 對 1.38）。
+- **重跑（860346，同 job 同節點）**：
+  - 1.75 req/s 的整點 P99 TBT：MPS 18.8 ms＝5.0×（剛好不過）、pd_prio_go 5.3×、pd_spread40_go 5.3×、mixed 19.7×。
+  - joint @90%：1.05／1.07／1.07／0.55，PD 型三臂打平。上一輪 MPS 的 1.76 是門檻翻轉。
+  - pd_spread40_go（green context 硬切 92／40 SM，延後釋放）的長停頓仍有 43% 落在 prefill 期間（基準 25%），與 pd_prio_go 的 41% 相同；MPS 是 21%（基準 24%）。
+  - 所以「prefill kernel 佔滿 SM」不足以解釋 pd_prio_go 的尖峰：SM 已經硬切的單 process 版本也有同樣的集中。
+  - 推論（未證）：單 process 內共用的 CPU launch／GIL 或記憶體頻寬，在 prefill 期間拖慢 decode；兩個 process 的 MPS 版沒有這個耦合。

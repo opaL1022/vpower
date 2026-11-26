@@ -203,3 +203,12 @@ queue empty 02:02:48
 02:23:09 866805 pack=pack_a2.lst gpus=2 :: pyhook39 smoke (chunk by default, whole batches when waiting prefill tokens >= 32768): (c) PD+E3 4/4.5, (d) pd_prio_go 6.5, PFLOG
 02:30:54 866824 pack=pack_a3.lst gpus=1 :: pyhook39 (c) PD+E3 rerun after serialising mid-chunk drafter prefill vs the next chunk's worker (866805 g0 crashed in warm: forward_batch None in the prefill graph)
 02:54:00 866873 pack=pack_a4.lst gpus=2 :: pyhook40 smoke (chunk only if a short prompt arrived in the last 2 s and queue < 32768 tokens): g0 (c) PD+E3 no-chunk then new at 4/4.5; g1 (d) new at 6.5; PFLOG
+03:23:44 866937 pack=pack_fpa.lst gpus=4  group=- :: FINAL (a) Poisson low+v1: mixed, mixed+E3, pd_prio_go, pd_prio_go+E3 (PD: pyhook40 T=5 s, deferred free, fence4, pipelined middle chunks)
+03:23:50 866938 pack=pack_fpb.lst gpus=4  group=- :: FINAL (b) Poisson low+v1: same 4 arms
+03:23:56 866939 pack=pack_fpc.lst gpus=4  group=- :: FINAL (c) Poisson low+v1 (v1 grid raised): same 4 arms
+03:24:38 cancelled 866937/866938/866939 within ~1 min of start: PD arms were missing the reuse detector (_kC); resubmitting
+03:25:31 866940 pack=pack_fpa.lst gpus=4  group=- :: FINAL (a) Poisson low+v1: mixed, mixed+E3, pd_prio_go, pd_prio_go+E3 (PD: pyhook40 T=5 s, deferred free, fence4, pipelined middle chunks, reuse detector)
+03:25:37 866941 pack=pack_fpb.lst gpus=4  group=- :: FINAL (b) Poisson low+v1: same 4 arms
+03:25:43 866942 pack=pack_fpc.lst gpus=4  group=- :: FINAL (c) Poisson low+v1 (v1 grid raised): same 4 arms
+03:47:04 866970 pack=pack_fpd.lst gpus=4  group=- :: FINAL (d) Poisson low+v1: same 4 arms
+03:47:09 c_submit: queue empty

@@ -4221,3 +4221,18 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 - 判定：(c) 過；(d) 接近 B，比原版好很多，與 mixed4096 相同。
 
 **SU**：866873 約 33 SU。
+
+## FINAL 輪（866940／866941／866942／866970，pyhook40 T＝5 s）：結果與兩個不符預期處
+
+- 總表與各家族勝者見 `pd/SCENARIOS.md` 的 FINAL 節，以及 `results/a0/final_summary.md`。
+- 正確性：PD 臂 solo 64／64 與同 job 的 colocate 臂相同；偵測器 0 重用。
+- **不符預期 1：(d) 的短 prompt 救回比 smoke 少。**
+  - 6.5 req/s pd_prio_go 不及格 58／486（smoke 866873 是 31，B 是 26），v1 @90% 6.88（B 7.69）。
+  - 【推論】中間 chunk 不等合併時，下一塊在上一塊的 CPU 送出完就立刻組批（沒開 PFLOG，worker 不等 GPU）。長 prompt 的兩塊因此連續排上 prefill stream，之後才到的短 prompt 插不進去，抵銷了短 prompt 優先。
+  - smoke 開了 PFLOG，worker 要等 GPU 完成才算 done，等於沒有管線化，所以沒有出現。
+  - 可驗證的修法：佇列有短 prompt 時不管線化，或乾脆關掉「中間 chunk 不等合併」。在 pyhook40 下，(c) 本來就不切，管線化在 (c) 沒有用。
+- **不符預期 2：(a)(b) 幾乎每批都判成切 chunk 模式。**
+  - (a) 99.8%、(b) 100%，因為 2,045 與 512 token 都算「短」。沒有 request 真的被切，但每批上限從 16,384 降到 4,096。
+  - (a) pd_prio_go 12.08，round D 是 12.70（−4.9%；mixed 兩輪 15.49／15.48）；(b) 沒有差別。
+  - 【推論】「長短混合」的判斷應同時要求最近有長 prompt（例如 >4,096），只有短 prompt 時不該進切 chunk 模式。
+- 依指示：這兩點停下回報，沒有修，也沒有重跑。

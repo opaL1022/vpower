@@ -1,0 +1,53 @@
+==== jsrvm2: wl c lrates 0.5 1 1.75 rates 3 3.5 4 4.5 03:26:49
+== node 25a-hgpn047 2026-11-27T03:26:49+08:00 port 31109 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=c in=8192 out=256 arms=pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX3_kC rates=3 3.5 4 4.5 nreq=400 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 43, 130.12 W, 1980 MHz, 0x0000000000000000
+== health2: 0,0x0000000000000001,40,93.74,1.393,1478,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+   60 s load clock 1478 MHz (record only)
+== decode-attention gate 03:27:56
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0005924170836806297, "max_rel_graph": 0.0005924170836806297, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0006038647261448205, "max_rel_graph": 0.0006038647261448205, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0005580357392318547, "max_rel_graph": 0.0011111111380159855, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 76,77,78,79,80,81,82,83 | client 84,85 ; triton 3.7.1
+== arm pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX3_kC 03:28:03 40, 0x0000000000000000
+   env: PYTHONPATH=/work/<user>/vp/pyhook40 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=/work/<user>/vp/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_PGRAPH=1 VP_PDMUX_OVERLAP=1 VP_PDMUX_LOG=/work/<user>/vp/fpc1_866942_g2/pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX3_kC.ctl.csv VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 VP_PD_REUSECHK=1 VP_PD_ADAPT=3 VP_PD_PIPE=1 VP_PD_SJF=1 VP_PD_CHUNK=4096 VP_PD_FENCE=4 VP_PD_DEFER=1 VP_PD_ADAPT_LOG=/work/<user>/vp/fpc1_866942_g2/pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX3_kC.adapt.csv  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 31109 --mem-fraction-static 0.80 --context-length 9216 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size -1 --enable-pdmux --pdmux-config-path /work/<user>/vp/fpc1_866942_g2/pdmux.yaml --cuda-graph-bs-prefill 128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3328 3584 3840 4096 4608 5120 5632 6144 6656 7168 7680 8192 8704 9216 9728 10240 10752 11264 11776 12288 12800 13312 13824 14336 14848 15360 15872 16384  --page-size 256    (taskset -c 76,77,78,79,80,81,82,83)
+   healthy=1 after ~291 s
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX3_kC.warm uses prompt slice k0
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX3_kC.warm rc=0 03:33:26 Output token throughput (tok/s)=1076.10 Median TTFT (ms)=6041.63 Median TPOT (ms)=25.93 P99 ITL (ms)=42.18 
+   kernel:       1 [vp_dec_attn] calls v3 1000 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] calls v3 1 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] installed mode v3
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX3_kC.solo uses prompt slice k1
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX3_kC.solo rc=0 03:34:57 Output token throughput (tok/s)=230.89 Median TTFT (ms)=140.69 Median TPOT (ms)=3.79 P99 ITL (ms)=4.07 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX3_kC.r0.5 uses prompt slice k2
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX3_kC.r0.5 rc=0 03:39:35 Output token throughput (tok/s)=148.89 Median TTFT (ms)=143.98 Median TPOT (ms)=4.41 P99 ITL (ms)=12.29 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX3_kC.r1 uses prompt slice k3
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX3_kC.r1 rc=0 03:42:36 Output token throughput (tok/s)=240.09 Median TTFT (ms)=166.36 Median TPOT (ms)=5.00 P99 ITL (ms)=15.14 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX3_kC.r1.75 uses prompt slice k4
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX3_kC.r1.75 rc=0 03:44:19 Output token throughput (tok/s)=463.93 Median TTFT (ms)=184.23 Median TPOT (ms)=6.79 P99 ITL (ms)=18.64 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX3_kC.r3 uses prompt slice k5
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX3_kC.r3 rc=0 03:46:56 Output token throughput (tok/s)=767.38 Median TTFT (ms)=320.92 Median TPOT (ms)=12.74 P99 ITL (ms)=30.20 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX3_kC.r3.5 uses prompt slice k6
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX3_kC.r3.5 rc=0 03:49:11 Output token throughput (tok/s)=927.02 Median TTFT (ms)=411.11 Median TPOT (ms)=19.51 P99 ITL (ms)=41.44 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX3_kC.r4 uses prompt slice k7
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX3_kC.r4 rc=0 03:51:19 Output token throughput (tok/s)=987.67 Median TTFT (ms)=527.60 Median TPOT (ms)=20.62 P99 ITL (ms)=43.03 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX3_kC.r4.5 uses prompt slice k8
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX3_kC.r4.5 rc=0 03:53:15 Output token throughput (tok/s)=1110.68 Median TTFT (ms)=733.63 Median TPOT (ms)=27.09 P99 ITL (ms)=48.53 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"0bde017384d44b5a
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   log: [vp_pdmux] pdmux 'not compatible with overlap schedule' assertion removed
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled loop WITH decode-side overlap
+   log: [vp_pdmux] Scheduler.enable_overlap is thread-aware (prefill worker threads see False)
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled loop WITH decode-side overlap
+== compare 03:53:24
+   r1    pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX3_kC done=150 tpot_p50=5.00ms ttft_p50=166.4ms out_tok/s=240
+   r3    pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX3_kC done=400 tpot_p50=12.74ms ttft_p50=320.9ms out_tok/s=767
+   r4    pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX3_kC done=400 tpot_p50=20.62ms ttft_p50=527.6ms out_tok/s=988
+   solo  pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX3_kC done=64 tpot_p50=3.79ms ttft_p50=140.7ms out_tok/s=231
+   warm  pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX3_kC done=64 tpot_p50=25.93ms ttft_p50=6041.6ms out_tok/s=1076
+15M	/work/<user>/vp/fpc1_866942_g2
+== done 2026-11-27T03:53:24+08:00
+==== jsrvm2 done 03:53:24

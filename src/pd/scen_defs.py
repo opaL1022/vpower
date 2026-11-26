@@ -108,6 +108,12 @@ if j:   # (c) joint re-check: one job, same node
     SCEN_C["J_c_joint"] = dict(label=f"(c) Poisson, joint re-check (job {j}, low grid)", ref=f"j1c1_{j}_g0", arms={
         "mixed4096": (M, [f"j1c1_{j}_g0"], j), "native_pd_mps50": ("npdmps50_p256_v3", [f"j1c1_{j}_g1"], j),
         "pd_prio_go": (HL, [f"j1c1_{j}_g2"], j), "pd_spread40_go": ("pdspread40go_p256_auto_kE_kL", [f"j1c1_{j}_g3"], j)})
+j = _job("pack_ckd.lst")
+if j:   # experiment B: chunked PD prefill (+ short-first) on (d)
+    SCEN_C["B_d_chunk"] = dict(label=f"(d) Poisson, PD prefill chunking (job {j}, low+v1 grid)", ref=f"ckdm1_{j}_g0", arms={
+        "mixed4096": (M, [f"ckdm1_{j}_g0"], j), "pd_prio_go": (HL, [f"ckdm1_{j}_g1"], j),
+        "pd_prio_go+chunk4096": ("pdpriogo_p256_v3_kE_kL_kV4096", [f"ckdm1_{j}_g2"], j),
+        "pd_prio_go+chunk4096+SJF": ("pdpriogo_p256_v3_kE_kL_kV4096_kO", [f"ckdm1_{j}_g3"], j)})
 SUPERSEDED = {f"C_{w}_poisson": f"> [!superseded] pd_prio_go 與 pd_prio_go+EAGLE3 兩欄被 round D (延後釋放，{w} 見上) 取代：這裡是 fence2 版（prefill 多等一個 decode 步）。mixed4096／mixed4096+EAGLE3／MuxWise 欄仍有效。"
               for w in "abcd"}
 for _k in ("C_a_gamma", "C_d_gamma", "C2_a_ngram", "C2_b_ngram", "C2_c_ngram", "C3_c_overlap", "E_a_native", "E_c_native"):

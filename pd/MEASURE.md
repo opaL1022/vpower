@@ -3975,3 +3975,20 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 - 【推論】要降低這段，不是把 prefill 份額調高，而是**讓 prefill 只等它真正依賴的那一點**。
   - 例如把延後釋放的 `torch.cat` 與 PD 的 KV 配置放到不帶 decode WAR 等待的 stream 上，或在產生 `free_pages` 的位置記一個只依賴那一筆 `cat` 的 event。
   - 這要再改碼、再做 smoke，這次沒做。
+
+### 實驗 B：PD worker 內切 chunk＋短 prompt 優先（`src/pyhook36`；`_kV4096` 切 chunk、`_kO` 短 prompt 優先）
+
+**實作。**
+- `VP_PD_CHUNK=4096`：PD 迴圈開始時設 `scheduler.chunked_prefill_size=4096`。SGLang 的 `get_new_batch_prefill` 會把超過的 request 切成 chunk（`chunked_req`），下一次組 batch 時接續。
+  - 合併時照原生 `get_next_batch_to_run` 的做法：`stash_chunked_request`（把已算好的 KV 記成 prefix），再 `filter_batch` 把還沒做完的 request 濾掉，不併進 decode。
+  - result 處理在濾掉之前，所以 `inflight_middle_chunks` 的計數照原生走。
+- `VP_PD_SJF=1`（短 prompt 優先，帶 aging）：
+  - 組 batch 前，把等待佇列裡等超過 `VP_PD_SJF_AGE_MS`（500 ms）的 request 依 FCFS 放最前面，其餘依輸入長度由短到長排。
+  - 若有長 request 的 chunk 還沒做完，而佇列裡有短 prompt（≤2048 token）：先把那個長 request「停放」，用一個 chunk 的 token 預算、不切 chunk，組一批只有短 prompt 的 batch，組完再接回去。
+  - 長 request 累計停放超過 500 ms 就不再停放。
+
+**smoke（job 863819，單卡）。**
+- (c) 8192 token 的 prompt（每個切成 2 個 chunk）：logprob 探針 8 個 prompt、前 16 token，**與 mixed4096（同樣 4096 的 chunk）逐位元相同**（|Δlogprob|＝0）；solo 64／64 文字相同。**chunk 接續正確**。
+- (c) 1 req/s：150 個 request 跑完（TTFT p50 187 ms，TPOT 5.21 ms）；solo TTFT 152 ms。
+- (d) 4 req/s 開短 prompt 優先：300 個跑完，TTFT p50 39 ms。log：200 次 prefill 中有 39 批含 chunk、停放 10 次。
+- 偵測器：decode 步還在跑時，row 重用 0 次。

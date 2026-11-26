@@ -9,8 +9,8 @@ try:
 except ImportError:
     SUPERSEDED = {}
 R = "/home/<user>/Documents/vpower/results/a0/"
-ARMS = ["mixed4096", "chunk4096", "pd_prio_g", "mixed4096+EAGLE3", "pd_prio_go", "pd_prio_go+EAGLE3", "pd_prio_go+EAGLE3_sync", "chunk4096+ngram", "pd_prio_go+ngram", "pd_spread40_go", "native_pd_timeslice", "native_pd_mps50", "native_pd_timeslice+EAGLE3", "native_pd_mps50+EAGLE3", "mixed4096 (control)", "muxwise_pub"]
-SC = [(sc["label"], f"scen_{k}.md", {a: v[2] for a, v in sc["arms"].items()}, k) for k, sc in sorted(SCEN.items(), key=lambda kv: (0 if kv[0].startswith(("D", "J")) else 1 if kv[0].startswith(("C", "E")) else 2)) if not k.endswith("_mux")]
+ARMS = ["mixed4096", "chunk4096", "pd_prio_g", "mixed4096+EAGLE3", "pd_prio_go", "pd_prio_go+EAGLE3", "pd_prio_go+EAGLE3_sync", "chunk4096+ngram", "pd_prio_go+ngram", "pd_spread40_go", "pd_prio_go+chunk4096", "pd_prio_go+chunk4096+SJF", "native_pd_timeslice", "native_pd_mps50", "native_pd_timeslice+EAGLE3", "native_pd_mps50+EAGLE3", "mixed4096 (control)", "muxwise_pub"]
+SC = [(sc["label"], f"scen_{k}.md", {a: v[2] for a, v in sc["arms"].items()}, k) for k, sc in sorted(SCEN.items(), key=lambda kv: (0 if kv[0].startswith(("D", "J", "B")) else 1 if kv[0].startswith(("C", "E")) else 2)) if not k.endswith("_mux")]
 MUX = {k[:-4]: k for k in SCEN if k.endswith("_mux")}   # MuxWise scenario (own same-job mixed control) per main scenario
 TOKEN_FAMS = ("sarathi", "deadline", "joint")  # families whose value depends on the TBT mode
 

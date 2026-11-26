@@ -1,0 +1,57 @@
+/home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/bench_serving.py:13: FutureWarning: `sglang.bench_serving` is deprecated and will be removed in a future release; use `sglang.benchmark.serving` instead (e.g. `python -m sglang.benchmark.serving`).
+  warnings.warn(
+Traceback (most recent call last):
+  File "<frozen runpy>", line 198, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "/home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/bench_serving.py", line 22, in <module>
+    cli_main()
+  File "/home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/benchmark/serving.py", line 2756, in cli_main
+    run_benchmark(args)
+  File "/home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/benchmark/serving.py", line 2133, in run_benchmark
+    return asyncio.run(
+           ^^^^^^^^^^^^
+  File "/work/<user>/qwen6740/cache/uv-python/cpython-3.11.15-linux-x86_64-gnu/lib/python3.11/asyncio/runners.py", line 190, in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+  File "/work/<user>/qwen6740/cache/uv-python/cpython-3.11.15-linux-x86_64-gnu/lib/python3.11/asyncio/runners.py", line 118, in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/work/<user>/qwen6740/cache/uv-python/cpython-3.11.15-linux-x86_64-gnu/lib/python3.11/asyncio/base_events.py", line 654, in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+  File "/home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/benchmark/serving.py", line 1454, in benchmark
+    raise ValueError(
+ValueError: Warmup failed - Please make sure benchmark arguments are correctly specified. Error: Traceback (most recent call last):
+  File "/home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/aiohttp/client_proto.py", line 143, in connection_lost
+    uncompleted = self._parser.feed_eof()
+                  ^^^^^^^^^^^^^^^^^^^^^^^
+  File "aiohttp/_http_parser.pyx", line 590, in aiohttp._http_parser.HttpParser.feed_eof
+aiohttp.http_exceptions.TransferEncodingError: 400, message:
+  Not enough data to satisfy transfer length header.
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/benchmark/serving.py", line 709, in async_request_sglang_generate
+    async for chunk_bytes in response.content:
+  File "/home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/aiohttp/streams.py", line 46, in __anext__
+    rv = await self.read_func()
+         ^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/aiohttp/streams.py", line 370, in readline
+    return await self.readuntil(max_size=max_line_length)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/aiohttp/streams.py", line 407, in readuntil
+    await self._wait("readuntil")
+  File "/home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/aiohttp/streams.py", line 365, in _wait
+    await waiter
+aiohttp.client_exceptions.ClientPayloadError: Response payload is not completed: <TransferEncodingError: 400, message='Not enough data to satisfy transfer length header.'>
+
+benchmark_args=Namespace(backend='sglang', base_url=None, host='127.0.0.1', port=32461, ready_check_timeout_sec=60, dataset_name='sharegpt', dataset_path='/work/<user>/vp/x3/x3_pool_c_k0.json', dataset_offset=0, agentic_max_turns=None, speed_bench_category=None, speed_bench_output_len=512, model=None, served_model_name=None, tokenizer='/work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8', num_prompts=64, sharegpt_output_len=256, sharegpt_context_len=9216, random_input_len=1024, random_output_len=1024, random_range_ratio=0.0, image_count=1, image_resolution='1080p', random_image_count=False, image_format='jpeg', image_content='random', request_rate=inf, use_trace_timestamps=False, max_concurrency=None, output_file='/work/<user>/vp/a2c1_866805_g0/pdpriogo_p256_v3_kE_kQ3_kL_kI_kV4096_kO_kX2_kC.warm.json', output_details=True, print_requests=False, disable_tqdm=True, disable_stream=False, return_logprob=False, top_logprobs_num=0, token_ids_logprob=None, logprob_start_len=-1, return_routed_experts=False, cache_report=False, seed=3, disable_ignore_eos=False, temperature=0.0, top_p=1.0, extra_request_body=None, apply_chat_template=False, profile=False, plot_throughput=False, profile_activities=['CPU', 'GPU'], profile_start_step=None, profile_steps=None, profile_num_steps=None, profile_by_stage=False, profile_stages=None, profile_output_dir=None, profile_prefix=None, lora_name=None, lora_request_distribution='uniform', lora_zipf_alpha=1.5, prompt_suffix='', pd_separated=False, profile_prefill_url=None, profile_decode_url=None, flush_cache=False, flush_cache_timeout=60.0, warmup_requests=1, tokenize_prompt=False, gsp_num_groups=64, gsp_prompts_per_group=16, gsp_system_prompt_len=2048, gsp_question_len=128, gsp_output_len=256, gsp_range_ratio=1.0, gsp_fast_prepare=False, gsp_send_routing_key=False, gsp_num_turns=1, gsp_ordered=False, gsp_group_distribution='uniform', gsp_zipf_alpha=None, mooncake_slowdown_factor=1.0, mooncake_num_rounds=1, mooncake_workload='conversation', fake_prefill=False, tag=None, header=None)
+Waiting up to 60s for http://127.0.0.1:32461/v1/models to become ready...
+Server ready in 0.0s.
+Namespace(backend='sglang', base_url=None, host='127.0.0.1', port=32461, ready_check_timeout_sec=60, dataset_name='sharegpt', dataset_path='/work/<user>/vp/x3/x3_pool_c_k0.json', dataset_offset=0, agentic_max_turns=None, speed_bench_category=None, speed_bench_output_len=512, model='/work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8', served_model_name=None, tokenizer='/work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8', num_prompts=64, sharegpt_output_len=256, sharegpt_context_len=9216, random_input_len=1024, random_output_len=1024, random_range_ratio=0.0, image_count=1, image_resolution='1080p', random_image_count=False, image_format='jpeg', image_content='random', request_rate=inf, use_trace_timestamps=False, max_concurrency=None, output_file='/work/<user>/vp/a2c1_866805_g0/pdpriogo_p256_v3_kE_kQ3_kL_kI_kV4096_kO_kX2_kC.warm.json', output_details=True, print_requests=False, disable_tqdm=True, disable_stream=False, return_logprob=False, top_logprobs_num=0, token_ids_logprob=None, logprob_start_len=-1, return_routed_experts=False, cache_report=False, seed=3, disable_ignore_eos=False, temperature=0.0, top_p=1.0, extra_request_body=None, apply_chat_template=False, profile=False, plot_throughput=False, profile_activities=['CPU', 'GPU'], profile_start_step=None, profile_steps=None, profile_num_steps=None, profile_by_stage=False, profile_stages=None, profile_output_dir=None, profile_prefix=None, lora_name=None, lora_request_distribution='uniform', lora_zipf_alpha=1.5, prompt_suffix='', pd_separated=False, profile_prefill_url=None, profile_decode_url=None, flush_cache=False, flush_cache_timeout=60.0, warmup_requests=1, tokenize_prompt=False, gsp_num_groups=64, gsp_prompts_per_group=16, gsp_system_prompt_len=2048, gsp_question_len=128, gsp_output_len=256, gsp_range_ratio=1.0, gsp_fast_prepare=False, gsp_send_routing_key=False, gsp_num_turns=1, gsp_ordered=False, gsp_group_distribution='uniform', gsp_zipf_alpha=None, mooncake_slowdown_factor=1.0, mooncake_num_rounds=1, mooncake_workload='conversation', fake_prefill=False, tag=None, header=None)
+
+#Input tokens: 524097
+#Output tokens: 16384
+Starting warmup with 1 sequences...
+output.error='Traceback (most recent call last):\n  File "/home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/aiohttp/client_proto.py", line 143, in connection_lost\n    uncompleted = self._parser.feed_eof()\n                  ^^^^^^^^^^^^^^^^^^^^^^^\n  File "aiohttp/_http_parser.pyx", line 590, in aiohttp._http_parser.HttpParser.feed_eof\naiohttp.http_exceptions.TransferEncodingError: 400, message:\n  Not enough data to satisfy transfer length header.\n\nThe above exception was the direct cause of the following exception:\n\nTraceback (most recent call last):\n  File "/home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/benchmark/serving.py", line 709, in async_request_sglang_generate\n    async for chunk_bytes in response.content:\n  File "/home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/aiohttp/streams.py", line 46, in __anext__\n    rv = await self.read_func()\n         ^^^^^^^^^^^^^^^^^^^^^^\n  File "/home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/aiohttp/streams.py", line 370, in readline\n    return await self.readuntil(max_size=max_line_length)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File "/home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/aiohttp/streams.py", line 407, in readuntil\n    await self._wait("readuntil")\n  File "/home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/aiohttp/streams.py", line 365, in _wait\n    await waiter\naiohttp.client_exceptions.ClientPayloadError: Response payload is not completed: <TransferEncodingError: 400, message=\'Not enough data to satisfy transfer length header.\'>\n'

@@ -1,0 +1,39 @@
+==== jsrvm2: wl c lrates  rates 4 4.5 02:24:11
+== node 25a-hgpn008 2026-11-27T02:24:11+08:00 port 32461 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=c in=8192 out=256 arms=pdpriogo_p256_v3_kE_kQ3_kL_kI_kV4096_kO_kX2_kC rates=4 4.5 nreq=300 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 48, 256.52 W, 1980 MHz, 0x0000000000000000
+== health2: 0,0x0000000000000001,42,86.72,1.407,1455,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+   60 s load clock 1455 MHz (record only)
+== decode-attention gate 02:25:16
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0005924170836806297, "max_rel_graph": 0.0005924170836806297, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0005458515370264649, "max_rel_graph": 0.0005458515370264649, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0005458515370264649, "max_rel_graph": 0.001028806553222239, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 0,1,2,3,6,7,8,9 | client 12,13 ; triton 3.7.1
+== arm pdpriogo_p256_v3_kE_kQ3_kL_kI_kV4096_kO_kX2_kC 02:25:23 42, 0x0000000000000000
+   env: PYTHONPATH=/work/<user>/vp/pyhook39 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=/work/<user>/vp/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_PGRAPH=1 VP_PDMUX_OVERLAP=1 VP_PDMUX_LOG=/work/<user>/vp/a2c1_866805_g0/pdpriogo_p256_v3_kE_kQ3_kL_kI_kV4096_kO_kX2_kC.ctl.csv VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 VP_PD_REUSECHK=1 VP_PD_ADAPT=2 VP_PD_PIPE=1 VP_PD_SJF=1 VP_PD_CHUNK=4096 VP_PD_FENCE=4 VP_PD_DEFER=1 SGLANG_ALLOW_OVERWRITE_LONGER_CONTEXT_LEN=1 VP_PFLOG=/work/<user>/vp/a2c1_866805_g0/pdpriogo_p256_v3_kE_kQ3_kL_kI_kV4096_kO_kX2_kC.pf.csv  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 32461 --mem-fraction-static 0.80 --context-length 9216 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size -1 --enable-pdmux --pdmux-config-path /work/<user>/vp/a2c1_866805_g0/pdmux.yaml --cuda-graph-bs-prefill 128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3328 3584 3840 4096 4608 5120 5632 6144 6656 7168 7680 8192 8704 9216 9728 10240 10752 11264 11776 12288 12800 13312 13824 14336 14848 15360 15872 16384  --page-size 256  --attention-backend fa3 --speculative-algorithm EAGLE3 --speculative-draft-model-path /work/<user>/models/eagle3-qwen3-30b-a3b-2507-specforge-nex --speculative-num-steps 3 --speculative-eagle-topk 1 --speculative-num-draft-tokens 4  (taskset -c 0,1,2,3,6,7,8,9)
+   healthy=1 after ~219 s
+   pdpriogo_p256_v3_kE_kQ3_kL_kI_kV4096_kO_kX2_kC.warm uses prompt slice k0
+/work/<user>/vp/jsrv38.job.sh: line 133: 1284514 Killed                  env $envp timeout ${SRV_TO:-1700} taskset -c $SRV $NSL $PY -m sglang.launch_server $BASE $extra > $OUT/$arm.server.log 2>&1
+   pdpriogo_p256_v3_kE_kQ3_kL_kI_kV4096_kO_kX2_kC.warm rc=1 02:29:23 
+   kernel:       1 [vp_dec_attn] calls v3 1 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] installed mode v3
+   pdpriogo_p256_v3_kE_kQ3_kL_kI_kV4096_kO_kX2_kC.solo uses prompt slice k1
+   pdpriogo_p256_v3_kE_kQ3_kL_kI_kV4096_kO_kX2_kC.solo rc=1 02:30:40 
+   pdpriogo_p256_v3_kE_kQ3_kL_kI_kV4096_kO_kX2_kC.r4 uses prompt slice k2
+   pdpriogo_p256_v3_kE_kQ3_kL_kI_kV4096_kO_kX2_kC.r4 rc=1 02:31:57 
+   pdpriogo_p256_v3_kE_kQ3_kL_kI_kV4096_kO_kX2_kC.r4.5 uses prompt slice k3
+   pdpriogo_p256_v3_kE_kQ3_kL_kI_kV4096_kO_kX2_kC.r4.5 rc=1 02:33:14 
+   urllib.error.URLError: <urlopen error [Errno 111] Connection refused>
+
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   log: [vp_pdmux] pdmux 'not compatible with overlap schedule' assertion removed
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled loop WITH decode-side overlap
+   log: [vp_pdmux] Scheduler.enable_overlap is thread-aware (prefill worker threads see False)
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled loop WITH decode-side overlap
+== compare 02:33:23
+368K	/work/<user>/vp/a2c1_866805_g0
+== done 2026-11-27T02:33:23+08:00
+==== jsrvm2 done 02:33:23

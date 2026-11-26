@@ -1,0 +1,43 @@
+T_iter 3.76 ms, TTFT_solo 147 ms; TTFT limit 1100 ms, TBT limit 5*T_iter = 18.8 ms
+
+== native_pd_mps50 (150 requests, 1 req/s)
+  joint attainment 0.96; rate-level P99 TBT 10.1 ms (2.7 x T_iter) -> PASS the 5*T_iter cap
+  requests failing: TTFT only 3, per-request P99 TBT only 13, both 3  (of 150)
+  TTFT p50 313 p90 855 max 1537 ms; per-request P99 TBT p50 6.8 p90 19.0 max 20.6 ms
+  TBT samples > 5*T_iter: 146 of 37988 (0.38%); largest [40.14138504862785, 40.15112854540348, 40.73249641805887, 40.795113891363144, 48.30741882324219]
+  TBT gaps > 5*T_iter that overlap another request's prefill window: 20/146 (14%); share of all decode time that overlaps a prefill window: 12%
+
+== pd_prio_go_fence2 (150 requests, 1 req/s)
+  joint attainment 1.00; rate-level P99 TBT 15.8 ms (4.2 x T_iter) -> PASS the 5*T_iter cap
+  requests failing: TTFT only 0, per-request P99 TBT only 7, both 0  (of 150)
+  TTFT p50 166 p90 337 max 528 ms; per-request P99 TBT p50 12.6 p90 17.4 max 22.6 ms
+  TBT samples > 5*T_iter: 99 of 38033 (0.26%); largest [43.44113077968359, 43.444517999887466, 43.44578925520182, 43.44828054308891, 43.464687652885914]
+  TBT gaps > 5*T_iter that overlap another request's prefill window: 31/99 (31%); share of all decode time that overlaps a prefill window: 14%
+
+== native_pd_mps50 (150 requests, 1.75 req/s)
+  joint attainment 0.93; rate-level P99 TBT 18.4 ms (4.9 x T_iter) -> PASS the 5*T_iter cap
+  requests failing: TTFT only 4, per-request P99 TBT only 50, both 7  (of 150)
+  TTFT p50 350 p90 899 max 2767 ms; per-request P99 TBT p50 18.0 p90 21.8 max 26.3 ms
+  TBT samples > 5*T_iter: 351 of 37791 (0.93%); largest [45.61312962323427, 45.6562926992774, 51.30935646593571, 51.311164163053036, 51.31720378994942]
+  TBT gaps > 5*T_iter that overlap another request's prefill window: 76/351 (22%); share of all decode time that overlaps a prefill window: 24%
+
+== pd_prio_go_fence2 (150 requests, 1.75 req/s)
+  joint attainment 0.00; rate-level P99 TBT 20.5 ms (5.4 x T_iter) -> FAIL the 5*T_iter cap
+  requests failing: TTFT only 0, per-request P99 TBT only 46, both 0  (of 150)
+  TTFT p50 185 p90 334 max 670 ms; per-request P99 TBT p50 17.2 p90 21.8 max 28.5 ms
+  TBT samples > 5*T_iter: 636 of 37827 (1.68%); largest [34.853510558605194, 35.42840015143156, 35.45277938246727, 35.45652609318495, 42.044940404593945]
+  TBT gaps > 5*T_iter that overlap another request's prefill window: 279/636 (44%); share of all decode time that overlaps a prefill window: 26%
+
+== pd_prio_go_deferred_other_node (150 requests, 1 req/s)
+  joint attainment 1.00; rate-level P99 TBT 15.7 ms (4.2 x T_iter) -> PASS the 5*T_iter cap
+  requests failing: TTFT only 0, per-request P99 TBT only 6, both 0  (of 150)
+  TTFT p50 166 p90 335 max 515 ms; per-request P99 TBT p50 12.5 p90 18.1 max 22.8 ms
+  TBT samples > 5*T_iter: 109 of 38017 (0.29%); largest [32.301407773047686, 32.31813572347164, 32.536494079977274, 36.74671007320285, 36.772807128727436]
+  TBT gaps > 5*T_iter that overlap another request's prefill window: 33/109 (30%); share of all decode time that overlaps a prefill window: 14%
+
+== pd_prio_go_deferred_other_node (150 requests, 1.75 req/s)
+  joint attainment 0.00; rate-level P99 TBT 20.4 ms (5.4 x T_iter) -> FAIL the 5*T_iter cap
+  requests failing: TTFT only 0, per-request P99 TBT only 52, both 0  (of 150)
+  TTFT p50 185 p90 324 max 650 ms; per-request P99 TBT p50 17.4 p90 22.0 max 25.2 ms
+  TBT samples > 5*T_iter: 563 of 37821 (1.49%); largest [35.01991694793105, 35.1266460493207, 38.119347766041756, 38.14129810780287, 38.145778235048056]
+  TBT gaps > 5*T_iter that overlap another request's prefill window: 215/563 (38%); share of all decode time that overlaps a prefill window: 26%

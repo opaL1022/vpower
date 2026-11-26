@@ -3792,3 +3792,32 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
   - 延後釋放處理了 row／slot 重用；剩下的競態是 prefill stream 讀 schedule stream 產生的 allocator tensor。只等 schedule stream 就夠，不必等整個 decode 步。
   - 第一輪 PD＋E3 只延後釋放仍出現 `store_kvcache` 越界，與這個解釋一致；但沒有做「只等 schedule stream、不延後釋放」的對照，不能排除兩者都需要。
 - 依核准：round D 重跑 (a)(b)(c)(d)。同 job 四臂：mixed4096、mixed4096＋E3、pd_prio_go（`_kL`）、pd_prio_go＋E3（`_kL_kJ`，不 sync）。job 859347／859348／859349＋(d)。
+
+## 為什麼 (c) joint 原生 PD＋MPS（1.76）勝過 pd_prio_go（1.07）（0 SU；`src/pd/joint_breakdown.py`，送出時間由 `src/pd/arrivals.py` 依 bench 的 seed 重建）
+
+- 資料：(c) 原生 PD＋MPS 50/50（858281 g1）、同節點的 pd_prio_go fence2 版（858208 g1，hgpn086），以及另一節點的延後釋放版（859349 g2）。
+  - 門檻用同節點 mixed4096 solo：T_iter 3.76 ms、TTFT_solo 147 ms。TTFT 上限 1,100 ms，TBT 上限 5·T_iter＝18.8 ms。
+- 送出時間重建的驗證：重建後最後一個 request 的結束時間與 bench 的 duration 差 ≤1 s（159.2／159.9 s、82.7／82.8 s）。
+
+| 臂、rate | joint 達成率 | 整點 P99 TBT | 不及格 request：只有 TTFT／只有每 request P99 TBT／兩者 | TTFT p50／p90 | 每 request P99 TBT p50／p90 | TBT > 5·T_iter 的樣本 | 其中落在別人 prefill 期間的比例（基準：decode 時間中落在 prefill 期間的比例） |
+|--|--:|--:|--|--|--|--:|--|
+| 原生 PD＋MPS，1.0 | 0.96 | 10.1 ms（2.7×） | 3／13／3 | 313／855 | 6.8／19.0 | 0.38% | 14%（12%） |
+| pd_prio_go fence2，1.0 | 1.00 | 15.8 ms（4.2×） | 0／7／0 | 166／337 | 12.6／17.4 | 0.26% | 31%（14%） |
+| 原生 PD＋MPS，1.75 | 0.93 | **18.4 ms（4.9×，剛好過）** | 4／50／7 | 350／899 | 18.0／21.8 | 0.93% | 22%（24%） |
+| pd_prio_go fence2，1.75 | **0.00** | **20.5 ms（5.4×，超過）** | 0／46／0 | 185／334 | 17.2／21.8 | 1.68% | **44%（26%）** |
+| pd_prio_go 延後釋放，1.75（他節點） | 0.00 | 20.4 ms（5.4×） | 0／52／0 | 185／324 | 17.4／22.0 | 1.49% | 38%（26%） |
+
+**判讀。**
+- 【已證】joint 的差別來自**整點 P99 TBT 的門檻效應**，不是 TTFT。
+  - 1.75 req/s 時兩臂都貼著 5·T_iter：MPS 4.9× 剛好過、pd_prio_go 5.4× 剛好超。
+  - pd_prio_go 的 TTFT 其實好很多（p90 334 對 899 ms），沒有任何 request 的 TTFT 超標。
+  - 因為 joint 是「整點 P99 TBT ≤5·T_iter」才算分，pd_prio_go 整點歸零，交叉點內插成 1.07；MPS 在 2.25 req/s 才失敗，所以是 1.76。
+- 【已證】pd_prio_go 的長停頓（>5·T_iter）比 MPS 多（1.68% 對 0.93%），而且集中在別的 request 做 prefill 的時段：44% 落在 prefill 期間，基準是 26%，約 1.7 倍。
+  - MPS 的長停頓沒有這種集中（22% 對 24%）。
+  - 所以「prefill 進行時 decode 偶爾被卡住」這部分**成立**，硬切 SM 確實擋住了它。
+- 【未證】「卡住的原因是 FA3 persistent grid＝132 佔滿所有 SM」這一段，這份資料驗不到，要 nsys 看 kernel 的 grid 與時間軸。
+  - 停頓的大小（pd_prio_go 最大 35～43 ms，約 9～11×T_iter）比單一 kernel 長得多，比較像多個 prefill kernel 連續佔滿 SM，或整個 prefill layer 期間 decode 只拿到很少 SM。
+- 【限制】
+  - prefill 期間是用「第一個 token 之前的 147 ms（solo prefill 時間）」近似的；並行時 prefill 會更久，所以低估。
+  - MPS 下 decode 只有一半 SM，基礎 TBT 本來就較高（每 request P99 TBT 中位數 18.0 對 17.2），只是尖峰較少。
+  - 兩臂在 Sarathi P99 ≤5·T_iter 也是同樣的門檻效應（2.00 對 1.38）。

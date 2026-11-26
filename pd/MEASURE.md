@@ -3966,7 +3966,7 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 **判讀。**
 - 【已證】**prefill kernel 本身只慢 9%**（19.1 對 20.8 ms／1k token）。「不 sync 時 prefill 分到的 GPU 份額大幅變少」這個推論**大致被推翻**。
 - 【已證】多出來的約 97 ms 由三段組成：
-  1. **prefill 在 GPU 上開始之前多等約 30 ms／批**：worker 記第一個 event 時，prefill stream 前面還排著「等 schedule stream」，這是 `_kJ` 的必要順序。
+  1. **prefill 在 GPU 上開始之前多等約 30 ms／批**（已證：牆鐘−GPU 跨度）。原因是推論：worker 記第一個 event 時，prefill stream 前面還排著「等 schedule stream」，這是 `_kJ` 的必要順序。
      - 不 sync 時 CPU 會跑在 GPU 前面，schedule stream 上累積了好幾步 decode 的 WAR 等待，所以 prefill 要等 decode 的整段 backlog。
      - sync 版每步都把 stream 清空，沒有 backlog。
   2. 每個 prefill 週期因此變長，**排隊 +33 ms**，batch 變大 31%，GPU 跨度跟著 +28 ms（其中 9% 是 kernel 變慢）。這是一個會自我放大的迴圈。

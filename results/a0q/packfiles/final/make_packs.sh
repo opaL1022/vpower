@@ -1,8 +1,8 @@
 #!/bin/bash
 # make_packs.sh <fence knob for PD arms: I or J> -- round F (final rerun) pack files. PD default = _kE_kL_kV4096_kO + fence.
 F=${1:-I}; cd "$(dirname "$0")"
-C='HOOK=pyhook37 JSRV=jsrv36.job.sh TEXT=1 TEXTPOOL=1 VP_DG_SMS_TABLE=1 MAXRUN=256 MOECFG=/work/$USER/vp/moecfg_tuned NSOLO=64 KEEPTEXT=0 HWAIT=1500 SRV_TO=1720 BTO=900'
-P="pdpriogo_p256_v3_kE_kL_kV4096_kO_k$F"; PE="pdpriogo_p256_v3_kE_kQ3_kL_kV4096_kO_k$F"
+C='HOOK=pyhook38 JSRV=jsrv37.job.sh TEXT=1 TEXTPOOL=1 VP_DG_SMS_TABLE=1 MAXRUN=256 MOECFG=/work/$USER/vp/moecfg_tuned NSOLO=64 KEEPTEXT=0 HWAIT=1500 SRV_TO=1720 BTO=900'
+P="pdpriogo_p256_v3_kE_kL_k${F}_kV4096_kO_kX"; PE="pdpriogo_p256_v3_kE_kQ3_kL_k${F}_kV4096_kO_kX"
 M=mixed4096_p256_v3; ME=mixed4096_p256_v3_kQ3
 line() { echo "10|TAG=$1 $C $2 ARMS=\"$3\"|jsrvm2.job.sh"; }
 # Poisson (a)(b)(c)(d), four arms
@@ -27,7 +27,7 @@ G="BURST=0.0625"
 { for a in $M $ME $P $PE; do line fg "$G "'WLS="a" LRATES="0.5 1" LNREQ=200 RATES_a="2 3 4" NREQ=350' $a; done; } > pack_fga.lst
 { for a in $M $ME $P $PE; do line fg "$G "'WLS="m" LRATES="0.25 0.5" LNREQ=150 RATES_m="1 2" NREQ=250' $a; done; } > pack_fgd.lst
 # ngram (a)(b) and (c)
-CK=chunk4096_p256_v3; CKN=chunk4096_p256_v3_kN8; PN="pdpriogo_p256_v3_kE_kN8_kL_kV4096_kO_k$F"
+CK=chunk4096_p256_v3; CKN=chunk4096_p256_v3_kN8; PN="pdpriogo_p256_v3_kE_kN8_kL_k${F}_kV4096_kO_kX"
 { line fn 'WLS="a b" RATES_a="14 15 16 17 18" RATES_b="22 24 26 28 30" NREQ=1000' $CK
   line fn 'WLS="a b" RATES_a="12 14 16 18 20" RATES_b="20 24 28 32 36" NREQ=1000' $CKN
   line fn 'WLS="a b" RATES_a="11 12 13 14 15" RATES_b="18 20 22 24 26" NREQ=1000' $P

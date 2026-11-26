@@ -4049,3 +4049,68 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
   - (c) 全是 8192 prompt，這些成本變兩倍，又失去多 request 合批的效率，所以 prefill 容量下降。
   - B 在 (d) 也看到「只切 chunk」使 v1 從 5.39 掉到 4.79，方向一致。
 - 因此「切 chunk 4096＋短 prompt 優先」**不適合直接設成所有 PD 臂的預設**，至少 (c) 會變差。全面重跑先不送，等決定。
+
+## (c) 切 chunk 後 TTFT 暴增：推論與現有證據（0 SU）
+
+**資料。**
+- 864209 第 2 步：(c)，PD＋EAGLE3，`_kL_kI_kV4096_kO`。這一步沒開 PFLOG，只有 server log。
+- 對照 859306：(c)，PD＋EAGLE3，`_kL_kJ`，不切 chunk。
+- 兩者都是 4.5 req/s、300 個 request，取 r4.5 那段 69 s 的 server log（`Prefill batch`、`Decode batch`、drafter prefill 統計）。
+- (a) 的 PFLOG（864209 第 1 步，`_kL_kI`，不切 chunk）拿來看每輪固定成本的組成。
+
+**1. prefill 容量少了多少。**
+
+| (c) 4.5 req/s | prefill 輪數 | 每輪 token | 每輪 request | prefill token/s | 需求 4.5×8,192 | 開始組批時佇列長度 p50／max |
+|--|--:|--:|--:|--:|--:|--|
+| 不切 chunk（859306） | 184（2.7／s） | 13,089 | 1.60 | **35,074（需求的 95%）** | 36,864 | 2／9 |
+| 切 chunk 4096（864209） | 551（8.0／s） | 4,096 | 1.00 | **32,867（需求的 89%）** | 36,864 | 17／29 |
+
+- 【已證】兩個版本的 prefill 輸送量**都低於需求**。不切 chunk 也只有 95%，所以那時 TTFT 已經在爬升（p50 660 ms、p90 1.65 s）。
+- 切 chunk 後再少約 6%，缺口從每秒 1.8k token 變成 4.0k token。69 秒累積約 27 萬 token，約 33 個 request 的積壓，所以 TTFT 到好幾秒。
+- 【推論】**4.5 req/s 已經貼在 (c) 的 prefill 容量上**。容量少幾個百分點，排隊就會非線性暴增。「0.66 → 4 秒」的倍數主要來自這個排隊效應，不是 chunk 本身慢了 6 倍。
+- **每輪時間模型**（假設兩版每 token 的 GPU 成本相同，prefill 一直有工作）：每輪 T＝f＋c·n。
+  - 不切 chunk：375 ms／13,089 token；切 chunk：125 ms／4,096 token。
+  - 解得 **c≈27.8 µs／token、f≈11 ms／輪**。
+  - 切 chunk 後每秒 8 輪，固定成本占 9%；不切時每秒 2.7 輪，只占 3%。容量差約 6%，與實測一致。
+
+**2. 固定成本哪一段最大。**
+- 【已證，(a) PFLOG，同一個 hook】每輪的固定部分：
+  - 組批＋啟動 1.3 ms；GPU 開跑前等待 0.1 ms；
+  - **GPU 做完到合併的等待 9.1 ms**，最大。
+  - 合計約 10.5 ms，和上面解出的 f≈11 ms 相符。
+- 【已證】drafter 在 decode stream 上的 prefill **與 token 數成正比，不隨 chunk 數倍增**：4,096 token 2.35 ms，16,375 token 7.65 ms。
+  - 每個 8192 prompt 切兩輪，總共約 4.7 ms；不切時約 3.8 ms，只多約 20%。
+  - 它是合併等待的一部分，但不是主因。
+
+**3. 第二個 chunk 有沒有額外空窗。**
+- 【已證，讀碼】我們的 PD 迴圈一次只允許一個 prefill 在途：`job is None` 才組新的 batch。`job` 要等上一個 batch 的 GPU 完成、decode 迴圈在下一輪注意到、做完合併，才會清空。
+  - 合併包含 drafter prefill、relay、`stash_chunked_request`、`filter_batch`。
+- 所以**第二個 chunk 一定要等第一個 chunk 合併完才會組批、送出**。兩輪之間的空窗就是上面的「做完到合併 9 ms＋組批啟動 1.3 ms」。這段時間 prefill stream 是空的。
+  - 【推論】decode 迴圈每輪只檢查一次 prefill 是否完成，所以空窗最長可到一個 decode 步。
+- chunk 越多，這段空窗越多：每個 8192 prompt 從 1 次變 2 次；多 request 合批時原本每批只付一次，現在每個 request 都要付。
+
+**4. 為什麼每批只有 1 個 request、4,096 token。**
+- 【已證，讀碼＋log】這是 **chunk 預算本身**造成的，和短 prompt 優先或 aging 無關。
+  - SGLang 的 `PrefillAdder` 用 `chunked_prefill_size=4096` 當每批的 token 上限（`rem_chunk_tokens`）。
+  - (c) 的每個 prompt 都是 8192：第一輪被截成 4096 就把預算用完；下一輪先接續這個 request 的剩下 4096（`add_chunked_req`），預算又用完。
+  - 所以每批固定只有 1 個 request。
+  - 短 prompt 優先在 (c) 沒有作用：log 的停放次數 parks＝0，佇列裡沒有 ≤2048 的 prompt。
+- 不切 chunk 時，每批上限是 `max_prefill_tokens`＝16,384，平均 1.6 個 request 合批（每批 13,089 token）。**切 chunk 讓 PD 每批的 token 上限從 16,384 降到 4,096**，這是固定成本被放大的直接原因。
+
+**5. 能不能把「新等待方式」和「切 chunk」分開。**
+- 現有資料**不能完全分開**。(c) 的兩次分別是「J＋不切」與「I＋切」，同時換了兩樣，也不在同一個節點。
+- 間接證據【推論】：
+  - (a) 只換等待方式（J→I，不切 chunk），server 端 TTFT 從 205 降到 175 ms，GPU 開跑前等待從 43 降到 0.1 ms。等待方式本身是改善。
+  - 每 1k token 的 GPU 時間多 5%（20.8→21.9 ms）。如果 (c) 也一樣，會讓 c 變大，但這對兩種切法是同一個方向的影響。
+  - 所以 (c) 容量少的 6%，主要來源推論是切 chunk 的每輪固定成本。
+- **最小對照實驗（未做，等核准）**：(c)，同 job 同節點，全部用 `_kL_kI`，開 PFLOG，4／4.5 req/s 各 300 個 request：
+  - 臂 1：不切 chunk；臂 2：切 chunk 4096。
+  - 臂 3（可選）：chunk 上限 8192，並讓每批上限維持 16,384。在 (c) 等於不切，但長短混合時可以切掉超過 8192 的部分。這是要驗證「選項 2」不會傷 (c)。
+  - 2 臂約 2 卡×15 分鐘，約 25 SU；3 臂約 38 SU。
+  - 它回答：(c) 容量差多少是切 chunk、多少是等待方式；PFLOG 直接給每輪的合併等待與空窗。
+
+**對預設的含意（推論）。**
+- 切 chunk 會把 PD 每批的上限從 16,384 降到 chunk 大小，還增加每輪 10～11 ms 的固定成本。在接近容量的單一長度負載（(c)）會傷容量。
+- 比較安全的做法有兩個：
+  - chunk 只用來「讓位給短 prompt」：只有佇列裡真的有短 prompt 在等時才切，否則照 16,384 的預算合批（選項 3）；
+  - 或先把每輪的固定成本降下來：decode 迴圈更早注意到 prefill 完成，或允許下一個 chunk 不必等上一個合併完就先送出。

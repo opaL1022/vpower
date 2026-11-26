@@ -3992,3 +3992,35 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 - (c) 1 req/s：150 個 request 跑完（TTFT p50 187 ms，TPOT 5.21 ms）；solo TTFT 152 ms。
 - (d) 4 req/s 開短 prompt 優先：300 個跑完，TTFT p50 39 ms。log：200 次 prefill 中有 39 批含 chunk、停放 10 次。
 - 偵測器：decode 步還在跑時，row 重用 0 次。
+
+**4 卡同 job（863923，(d) low＋v1 網格）。**
+
+| SLO | mixed4096 | pd_prio_go | ＋chunk4096 | ＋chunk4096＋短 prompt 優先 |
+|--|--:|--:|--:|--:|
+| v1 @90% | **8.30** | 5.39 | 4.79 | 7.69（比 pd_prio_go +43%，比 mixed −7.3%） |
+| v1 @99% | 3.12 | 1.00 | <1 | **4.00**（比 mixed +28%） |
+| joint @90% | 2.09 | 4.02 | 4.04 | 4.09（三個 PD 臂打平） |
+| joint @99% | 2.00 | 1.00 | <1 | **4.00** |
+| Sarathi P99 ≤3·T_iter | **2.50** | <1 | 1.50 | 1.50 |
+| Sarathi P99 ≤5·T_iter | 2.50 | 4.25 | 4.50 | 4.50 |
+
+依輸入長度拆 TTFT（ms，p50／p90／p99；不及格數；`results/a0/ckd_by_length_863923.txt`）：
+
+| 6.5 req/s | 512 token | 8192 token |
+|--|--|--|
+| mixed4096 | 38／111／280，31／486 | 177／257／391，0 |
+| pd_prio_go | 47／214／549，86／486 | 210／394／573，0 |
+| ＋chunk4096 | 48／254／576，101／486 | 247／436／639，0 |
+| ＋chunk4096＋短 prompt 優先 | **48／117／187，26／486** | **271／509／892**，0 |
+
+**判讀。**
+- 【已證】**只切 chunk 反而變差**：v1 從 5.39 掉到 4.79，短 prompt 的 p90 從 214 升到 254 ms。
+  - 原因（讀碼＋數據）：SGLang 組 batch 時會先接續還沒做完的長 request，再看佇列。所以短 prompt 還是要等長 request 的所有 chunk 做完，只是多了每個 chunk 的合併與啟動成本。
+- 【已證】**切 chunk＋短 prompt 優先有效**：
+  - v1 @90% 7.69，比原版 +43%，和 mixed4096 只差 7%；v1 @99% 是 4.00，**勝過 mixed 的 3.12**。
+  - 6.5 req/s 時短 prompt 不及格從 86 降到 26 個，比 mixed 的 31 還少；短 prompt 的 p99 從 549 ms 降到 187 ms。
+  - joint 與 Sarathi P99 ≤5·T_iter 維持 PD 的優勢（4.09、4.50），沒有被拉下來。
+- 【已證】**長 prompt 的 TTFT 代價**：6.5 req/s 時 8192 token 的 p50／p90／p99 從 210／394／573 變成 271／509／892 ms（+29%／+29%／+56%）。
+  - 6.5 req/s 以下都還在上限 1,102 ms 內。8 req/s 時 p99 1,127 ms，開始有 3／114 個不及格。
+  - aging 500 ms 讓長 prompt 不會餓死，但高負載時尾端會逼近上限。
+- 剩下的差距（v1 @90% 比 mixed 低 7%）推論來自 PD 一次只跑一個 prefill，以及問題 1 的 decode 干擾。

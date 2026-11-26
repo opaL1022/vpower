@@ -72,6 +72,15 @@
   - 我們自己用 green context 硬切 SM 的 pd_spread40_go，長停頓仍集中在 prefill 時段。所以「優先權擋不住 prefill kernel 佔滿 SM」**不是唯一原因**。
   - 推論（未證）：同一個 process 內還共用 CPU launch／GIL 與記憶體頻寬；MPS 版是兩個 process，這些都分開。要用 nsys／py-spy 對照才能確認。
 
+## 實驗 B：PD prefill 切 chunk＋短 prompt 優先（(d)，job 863923，同 job 四臂）
+
+- 只切 chunk（4096）會變差：v1 @90% 4.79，原版 pd_prio_go 是 5.39。長 request 的 chunk 優先接續，短 prompt 還是排在它後面。
+- **切 chunk＋短 prompt 優先（aging 500 ms）**：
+  - v1 @90% 7.69（比原版 +43%，比 mixed4096 −7.3%）；v1 @99% 4.00（**比 mixed 的 3.12 +28%**）。
+  - joint @90% 4.09 與 Sarathi P99 ≤5·T_iter 4.50 保持 PD 的優勢。
+- 代價：8192 token prompt 的 TTFT 變長。6.5 req/s 時 p50／p90／p99 是 271／509／892 ms，原版是 210／394／573。8 req/s 時開始有 3／114 個超過 1.1 s 的上限。
+- 是否改成預設、是否全面重跑，等另行交代。
+
 ## 結論（round D：延後釋放）
 
 - **pd_prio_go 拿回 fence2 的代價**。v1 tight，round D 對 round C（fence2）：

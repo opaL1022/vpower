@@ -72,6 +72,15 @@
   - 我們自己用 green context 硬切 SM 的 pd_spread40_go，長停頓仍集中在 prefill 時段。所以「優先權擋不住 prefill kernel 佔滿 SM」**不是唯一原因**。
   - 推論（未證）：同一個 process 內還共用 CPU launch／GIL 與記憶體頻寬；MPS 版是兩個 process，這些都分開。要用 nsys／py-spy 對照才能確認。
 
+## 實驗 B：PD prefill 切 chunk＋短 prompt 優先（(d)，job 863923，同 job 四臂）
+
+- 只切 chunk（4096）會變差：v1 @90% 4.79，原版 pd_prio_go 是 5.39。長 request 的 chunk 優先接續，短 prompt 還是排在它後面。
+- **切 chunk＋短 prompt 優先（aging 500 ms）**：
+  - v1 @90% 7.69（比原版 +43%，比 mixed4096 −7.3%）；v1 @99% 4.00（**比 mixed 的 3.12 +28%**）。
+  - joint @90% 4.09 與 Sarathi P99 ≤5·T_iter 4.50 保持 PD 的優勢。
+- 代價：8192 token prompt 的 TTFT 變長。6.5 req/s 時 p50／p90／p99 是 271／509／892 ms，原版是 210／394／573。8 req/s 時開始有 3／114 個超過 1.1 s 的上限。
+- 是否改成預設、是否全面重跑，等另行交代。
+
 ## 結論（round D：延後釋放）
 
 - **pd_prio_go 拿回 fence2 的代價**。v1 tight，round D 對 round C（fence2）：
@@ -315,6 +324,38 @@ attainment per offered rate (req/s), v1 tight / deadline k=3 / joint:
 - pd_prio_go (860346): r0.5: 1.00 / 1.00 / 1.00; r1: 1.00 / 1.00 / 1.00; r1.75: 1.00 / 1.00 / 0.00; r2.25: 1.00 / 0.90 / 0.00; r2.75: 0.99 / 0.73 / 0.00
 - pd_spread40_go (860346): r0.5: 1.00 / 1.00 / 1.00; r1: 1.00 / 1.00 / 1.00; r1.75: 1.00 / 0.99 / 0.00; r2.25: 1.00 / 0.85 / 0.00; r2.75: 0.98 / 0.66 / 0.00
 - native_pd_mps50 (860346): r0.5: 1.00 / 1.00 / 1.00; r1: 0.96 / 0.96 / 0.96; r1.75: 0.93 / 0.93 / 0.00; r2.25: 0.69 / 0.67 / 0.00; r2.75: 0.31 / 0.30 / 0.00
+
+### (d) Poisson, PD prefill chunking (job 863923, low+v1 grid)
+
+job ids: mixed4096 863923; pd_prio_go 863923; pd_prio_go+chunk4096 863923; pd_prio_go+chunk4096+SJF 863923
+
+| SLO family | mixed4096 | pd_prio_go | pd_prio_go+chunk4096 | pd_prio_go+chunk4096+SJF | winner among the same-job arms (margin vs runner-up) | 判定 | jobs |
+|--|--:|--:|--:|--:|--|--|--|
+| v1 tight @90% | 8.30 | 5.39 (-35.1%) | 4.79 (-42.3%) | 7.69 (-7.3%) | **mixed4096** by +7.9% over pd_prio_go+chunk4096+SJF | 已判出 | 863923 |
+| v1 tight @99% | 3.12 | 1.00 (-67.9%) | <1 (<-67.9%) | 4.00 (+28.2%) | **pd_prio_go+chunk4096+SJF** by +28.2% over mixed4096 | 已判出 | 863923 |
+| Sarathi P99 TBT<=2T_iter | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 863923 |
+| Sarathi P90 TBT<=2T_iter (extra) | 2.50 | 2.50 (+0.0%) | 2.50 (+0.0%) | 2.50 (+0.0%) | tie (<2%): pd_prio_go+chunk4096+SJF +0.0% over mixed4096 | 已判出 | 863923 |
+| Sarathi P99 TBT<=3T_iter | 2.50 | <1 (<-60.0%) | 1.50 (-40.0%) | 1.50 (-40.0%) | **mixed4096** by +66.7% over pd_prio_go+chunk4096 | 已判出 | 863923 |
+| Sarathi P90 TBT<=3T_iter (extra) | 5.75 | 4.25 (-26.1%) | 4.50 (-21.7%) | 4.50 (-21.7%) | **mixed4096** by +27.8% over pd_prio_go+chunk4096 | 已判出 | 863923 |
+| Sarathi P99 TBT<=5T_iter | 2.50 | 4.25 (+70.0%) | 4.50 (+80.0%) | 4.50 (+80.0%) | tie (<2%): pd_prio_go+chunk4096+SJF +0.0% over pd_prio_go+chunk4096 | 已判出 | 863923 |
+| Sarathi P90 TBT<=5T_iter (extra) | 7.25 | 6.00 (-17.2%) | 5.75 (-20.7%) | 5.75 (-20.7%) | **mixed4096** by +20.8% over pd_prio_go | 已判出 | 863923 |
+| Sarathi P99 TBT<=10T_iter | 3.50 | >=7.5 (>=+114.3%) | >=9.5 (>=+171.4%) | >=9.5 (>=+171.4%) | undetermined (bounds overlap / grid too high) | 判不出 | 863923 |
+| Sarathi P90 TBT<=10T_iter (extra) | >=9.5 | >=7.5 (n/a) | >=9.5 (n/a) | >=9.5 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 863923 |
+| deadline TBT_slo=2T_iter @90% | 2.49 | 2.58 (+3.6%) | 2.55 (+2.4%) | 2.62 (+5.2%) | tie (<2%): pd_prio_go+chunk4096+SJF +1.6% over pd_prio_go | 已判出 | 863923 |
+| deadline TBT_slo=2T_iter @99% | 1.20 | 1.25 (+4.2%) | 1.15 (-4.2%) | 1.25 (+4.2%) | tie (<2%): pd_prio_go+chunk4096+SJF +0.0% over pd_prio_go | 已判出 | 863923 |
+| deadline TBT_slo=3T_iter @90% | 4.42 | 4.52 (+2.3%) | 4.29 (-2.9%) | 4.63 (+4.8%) | **pd_prio_go+chunk4096+SJF** by +2.4% over pd_prio_go | 已判出 | 863923 |
+| deadline TBT_slo=3T_iter @99% | 3.00 | 1.75 (-41.7%) | 1.75 (-41.7%) | 3.11 (+3.7%) | **pd_prio_go+chunk4096+SJF** by +3.7% over mixed4096 | 已判出 | 863923 |
+| deadline TBT_slo=5T_iter @90% | 5.93 | 6.01 (+1.3%) | 5.62 (-5.2%) | 6.34 (+6.9%) | **pd_prio_go+chunk4096+SJF** by +5.5% over pd_prio_go | 已判出 | 863923 |
+| deadline TBT_slo=5T_iter @99% | 4.22 | 3.67 (-13.0%) | 3.33 (-21.1%) | 5.11 (+21.1%) | **pd_prio_go+chunk4096+SJF** by +21.1% over mixed4096 | 已判出 | 863923 |
+| joint @90% | 2.09 | 4.02 (+92.3%) | 4.04 (+93.3%) | 4.09 (+95.7%) | tie (<2%): pd_prio_go+chunk4096+SJF +1.2% over pd_prio_go+chunk4096 | 已判出 | 863923 |
+| joint @99% | 2.00 | 1.00 (-50.0%) | <1 (<-50.0%) | 4.00 (+100.0%) | **pd_prio_go+chunk4096+SJF** by +100.0% over mixed4096 | 已判出 | 863923 |
+
+attainment per offered rate (req/s), v1 tight / deadline k=3 / joint:
+
+- mixed4096 (863923): r1: 0.99 / 1.00 / 0.99; r2: 0.99 / 0.99 / 0.99; r3: 0.99 / 0.99 / 0.00; r4: 0.97 / 0.95 / 0.00; r5: 0.97 / 0.82 / 0.00; r6.5: 0.95 / 0.39 / 0.00; r8: 0.91 / 0.04 / 0.00; r9.5: 0.87 / 0.01 / 0.00
+- pd_prio_go (863923): r1: 0.99 / 1.00 / 0.99; r2: 0.97 / 0.99 / 0.97; r3: 0.96 / 0.98 / 0.96; r4: 0.94 / 0.94 / 0.94; r4.5: 0.93 / 0.90 / 0.00; r5.5: 0.90 / 0.81 / 0.00; r6.5: 0.86 / 0.43 / 0.00; r7.5: 0.81 / 0.14 / 0.00
+- pd_prio_go+chunk4096 (863923): r1: 0.99 / 1.00 / 0.99; r2: 0.96 / 0.99 / 0.96; r3: 0.95 / 0.96 / 0.95; r4: 0.94 / 0.93 / 0.94; r5: 0.89 / 0.83 / 0.00; r6.5: 0.83 / 0.46 / 0.00; r8: 0.73 / 0.03 / 0.00; r9.5: 0.62 / 0.01 / 0.00
+- pd_prio_go+chunk4096+SJF (863923): r1: 1.00 / 1.00 / 1.00; r2: 1.00 / 1.00 / 1.00; r3: 1.00 / 0.99 / 1.00; r4: 0.99 / 0.96 / 0.99; r5: 0.99 / 0.86 / 0.00; r6.5: 0.96 / 0.48 / 0.00; r8: 0.88 / 0.04 / 0.00; r9.5: 0.83 / 0.01 / 0.00
 
 ### (a) Poisson, round C (job 857477, low+v1 grid)
 

@@ -10,10 +10,13 @@ tab = subprocess.run([sys.executable, os.path.join(here, "scenarios_table.py")],
 print("| 負載 | 臂 | v1 @90% req/s | good tok/s | vs mixed4096 | v1 @99% req/s | vs mixed4096 |")
 print("|--|--|--:|--:|--:|--:|--:|")
 winners = {}
+def _key(wl):
+    k2 = f"F2_{wl}_poisson"
+    return k2 if (k2 in SCEN and os.path.exists(f"{R}scen_{k2}.md")) else f"F_{wl}_poisson"
 for wl in "abcd":
-    key = f"F_{wl}_poisson"
+    key = _key(wl)
     if key not in SCEN: continue
-    sec = tab.split(f"### ({wl}) Poisson, FINAL")[1].split("\n### ")[0]
+    sec = tab.split(SCEN[key]["label"])[1].split("\n### ")[0]
     rows = {}
     head = None
     for ln in sec.splitlines():
@@ -23,7 +26,7 @@ for wl in "abcd":
             rows[c[0]] = dict(zip(head, c))
     if head is None:
         print(f"| ({wl}) | (not scored yet) | | | | | |"); continue
-    arms = head[1:5]
+    arms = head[1:-3]
     for a in arms:
         v90 = rows["v1 tight @90%"][a].split(" ")[0]; v99 = rows["v1 tight @99%"][a].split(" ")[0]
         p90 = re.search(r"\(([^)]*)\)", rows["v1 tight @90%"][a]); p99 = re.search(r"\(([^)]*)\)", rows["v1 tight @99%"][a])
@@ -44,7 +47,7 @@ for f in fams:
     print(f"| {f} | " + " | ".join(cells) + " |")
 print("\nPD 臂切 chunk 的比例（adapt.csv：每個形成的 prefill batch 記一筆）：\n")
 for wl in "abcd":
-    key = f"F_{wl}_poisson"
+    key = _key(wl)
     if key not in SCEN: continue
     for lab, (stem, dirs, j) in SCEN[key]["arms"].items():
         if "pd_prio" not in lab: continue

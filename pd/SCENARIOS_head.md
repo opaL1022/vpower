@@ -1,4 +1,4 @@
-# SCENARIOS：各臂在不同負載、到達過程、SLO 定義下的勝負（2026-11-27，FINAL 版）
+# SCENARIOS：各臂在不同負載、到達過程、SLO 定義下的勝負（2026-11-27，FINAL v2 版）
 
 由 `src/pd/scenarios_table.py` 從 `results/a0/scen_*.md` 產生。後者由 `src/pd/scen_all.py` 呼叫 `src/pd/score_multi.py` 產生，情境定義在 `src/pd/scen_defs.py`。
 
@@ -13,6 +13,66 @@
 
 
 > **joint 與 Sarathi 的門檻效應（讀表必看）**：這兩個家族是「整點」判定，該 rate 點全體 TBT 的 P99 一超過 m·T_iter，整點達成率就是 0。所以兩臂在門檻附近只差一點點，交叉點就可能差很多。例如 (c) 原生 PD＋MPS 與 pd_prio_go 的 1.76 對 1.07，重跑後變成 1.05 對 1.07；兩臂逐 request 的 P99 TBT 中位數只差約 1 ms。數值差距大，不代表分布差距大。
+
+## FINAL v2（2026-11-27，pyhook41；(a) job 869840、(d) job 869841；(b)(c) 沿用 FINAL 的 866941／866942，PD 臂在 (b)(c) 從未切 chunk，pyhook41 的兩項修正不影響它們）
+
+- **PD 臂的最終預設**：pyhook41。
+  - 最近 5 秒內同時出現過 ≤2048 與 >4096 token 的 prompt，且等待中的 prefill token < 32,768 時，才切 4,096 的 chunk 並開短 prompt 優先。
+  - 中間 chunk 只有在 GPU 已做完、且沒有短 prompt 在等時才提早送。
+  - 另外加上延後釋放與新等待方式。
+- **兩格無效（已從表中移除，標在各節開頭）**：(a) 的 mixed4096＋EAGLE3、(d) 的 pd_prio_go。
+  - 原因：兩個 job 落在同一節點，隨機選到同一個 port 31383。(a) 的 mixed4096＋EAGLE3 server 沒綁上，它的 bench 流量打到 (d) 的 pd_prio_go server。
+  - 已改成依 job 與 GPU 選 port，並檢查是否空著（`jobs/jsrv40.job.sh`）。這兩格還沒重跑。
+  - (a) 的 mixed4096＋EAGLE3 可以參考 FINAL 866940 的 18.36（+18.5%）；colocate 臂不受 PD 改動影響，但那是不同 job。
+- 正確性：
+  - (a) logprob 與延後釋放版逐位元相同（smoke 869706）；PD 臂 solo 輸出與 colocate 臂相同。
+  - 偵測器 0 重用。
+  - (a) 的 PD 臂切 chunk 模式 0%；(d) 的 PD＋E3 95%（865／4000 批含 chunk）。
+- **最終總表**（`results/a0/final_summary.md`）：
+
+| 負載 | 臂 | v1 @90% req/s | good tok/s | vs mixed4096 | v1 @99% req/s | vs mixed4096 |
+|--|--|--:|--:|--:|--:|--:|
+| (a) | mixed4096 | 15.47 | 3960 | 基準 | 15.05 | 基準 |
+| (a) | pd_prio_go | 12.87 | 3295 | -16.8% | 10.73 | -28.7% |
+| (a) | pd_prio_go+EAGLE3 | 13.83 | 3540 | -10.6% | 8.58 | -43.0% |
+| (b) | mixed4096 | 24.43 | 12508 | 基準 | 24.03 | 基準 |
+| (b) | mixed4096+EAGLE3 | 29.98 | 15350 | +22.7% | 28.12 | +17.0% |
+| (b) | pd_prio_go | 20.87 | 10685 | -14.6% | 16.86 | -29.8% |
+| (b) | pd_prio_go+EAGLE3 | 19.95 | 10214 | -18.3% | 15.67 | -34.8% |
+| (c) | mixed4096 | 3.34 | 855 | 基準 | 1.91 | 基準 |
+| (c) | mixed4096+EAGLE3 | 4.07 | 1042 | +21.9% | 2.57 | +34.6% |
+| (c) | pd_prio_go | 3.57 | 914 | +6.9% | 2.75 | +44.0% |
+| (c) | pd_prio_go+EAGLE3 | 4.04 | 1034 | +21.0% | 2.75 | +44.0% |
+| (d) | mixed4096 | 8.31 | 2127 | 基準 | 1.00 | 基準 |
+| (d) | mixed4096+EAGLE3 | 7.94 | 2033 | -4.5% | 1.00 | +0.0% |
+| (d) | pd_prio_go+EAGLE3 | 7.72 | 1976 | -7.1% | 3.60 | +260.0% |
+
+- **各家族勝者**（同 job 有效臂）：
+
+| SLO| (a) | (b) | (c) | (d) |
+|--|--|--|--|--|
+| v1 tight @90% | mixed4096 by +11.9% over pd_prio_go+EAGLE3 | mixed4096+EAGLE3 by +22.7% over mixed4096 | tie (<2%): mixed4096+EAGLE3 +0.7% over pd_prio_go+EAGLE3 | mixed4096 by +4.7% over mixed4096+EAGLE3 |
+| v1 tight @99% | mixed4096 by +40.3% over pd_prio_go | mixed4096+EAGLE3 by +17.0% over mixed4096 | tie (<2%): pd_prio_go+EAGLE3 +0.0% over pd_prio_go | pd_prio_go+EAGLE3 by +260.0% over mixed4096 |
+| Sarathi P99 TBT<=3T_iter | pd_prio_go by +114.3% over mixed4096 | pd_prio_go by >+75.0% over mixed4096 | mixed4096 by >+50.0% over mixed4096+EAGLE3 | mixed4096 by >+150.0% over mixed4096+EAGLE3 |
+| Sarathi P99 TBT<=5T_iter | pd_prio_go by +46.2% over pd_prio_go+EAGLE3 | pd_prio_go by +39.1% over mixed4096 | pd_prio_go by +84.0% over mixed4096 | tie (<2%): mixed4096+EAGLE3 +0.0% over mixed4096 |
+| Sarathi P99 TBT<=10T_iter | 判不出 | 判不出 | pd_prio_go by +24.0% over pd_prio_go+EAGLE3 | pd_prio_go+EAGLE3 by +150.0% over mixed4096 |
+| deadline TBT_slo=2T_iter @90% | pd_prio_go+EAGLE3 by +173.1% over pd_prio_go | mixed4096+EAGLE3 by +11.4% over pd_prio_go+EAGLE3 | pd_prio_go+EAGLE3 by +6.0% over mixed4096+EAGLE3 | pd_prio_go+EAGLE3 by +9.7% over mixed4096+EAGLE3 |
+| deadline TBT_slo=3T_iter @90% | pd_prio_go+EAGLE3 by +24.3% over pd_prio_go | pd_prio_go+EAGLE3 by +4.9% over mixed4096+EAGLE3 | pd_prio_go+EAGLE3 by +14.4% over mixed4096+EAGLE3 | pd_prio_go+EAGLE3 by +29.0% over mixed4096+EAGLE3 |
+| deadline TBT_slo=5T_iter @90% | pd_prio_go+EAGLE3 by +15.0% over pd_prio_go | tie (<2%): pd_prio_go+EAGLE3 +0.5% over mixed4096+EAGLE3 | pd_prio_go+EAGLE3 by +18.0% over pd_prio_go | pd_prio_go+EAGLE3 by +22.9% over mixed4096+EAGLE3 |
+| joint @90% | pd_prio_go by +56.6% over pd_prio_go+EAGLE3 | pd_prio_go by +51.6% over mixed4096 | pd_prio_go by +94.5% over mixed4096 | tie (<2%): mixed4096 +0.5% over mixed4096+EAGLE3 |
+| joint @99% | pd_prio_go by +59.6% over pd_prio_go+EAGLE3 | pd_prio_go by +55.1% over mixed4096 | pd_prio_go by +98.0% over mixed4096 | tie (<2%): pd_prio_go+EAGLE3 +1.0% over mixed4096 |
+
+- **切 chunk 的比例**：
+
+- (a) pd_prio_go (job 869840): chunk-mode decisions 0/4332 (0.0%); server log: 0 of 4200 prefill launches contained a chunk, 0 pipelined middle chunks, reuse while the step was running = 0
+- (a) pd_prio_go+EAGLE3 (job 869840): chunk-mode decisions 0/2968 (0.0%); server log: 0 of 2800 prefill launches contained a chunk, 0 pipelined middle chunks, reuse while the step was running = 0
+- (b) pd_prio_go (job 866941): chunk-mode decisions 4016/4016 (100.0%); server log: 0 of 4000 prefill launches contained a chunk, 0 pipelined middle chunks, reuse while the step was running = 0
+- (b) pd_prio_go+EAGLE3 (job 866941): chunk-mode decisions 4145/4145 (100.0%); server log: 0 of 4000 prefill launches contained a chunk, 0 pipelined middle chunks, reuse while the step was running = 0
+- (c) pd_prio_go (job 866942): chunk-mode decisions 2/1696 (0.1%); server log: 0 of 1600 prefill launches contained a chunk, 0 pipelined middle chunks, reuse while the step was running = 0
+- (c) pd_prio_go+EAGLE3 (job 866942): chunk-mode decisions 3/1625 (0.2%); server log: 0 of 1600 prefill launches contained a chunk, 0 pipelined middle chunks, reuse while the step was running = 0
+- (d) pd_prio_go+EAGLE3 (job 869841): chunk-mode decisions 3920/4109 (95.4%); server log: 865 of 4000 prefill launches contained a chunk, 486 pipelined middle chunks, reuse while the step was running = 0
+
+> [!superseded] 本節的 (a)(d) 列被上面的 FINAL v2 取代；(b)(c) 列仍是最終值。
 
 ## FINAL（2026-11-27，job 866940／866941／866942／866970；每個負載一個 4 卡 job，四臂同 job 同節點，每個 rate 用不重疊的 prompt 段）
 

@@ -4256,3 +4256,14 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
   - (a) logprob 與延後釋放版（858934）逐位元相同；(c) logprob 與不切版（866873）逐位元相同，solo 64／64 相同。
   - 三段偵測器都是 0 重用。
 - 依核准：重跑 (a)(d) 四臂同 job（869840／869841）。
+
+## FINAL v2（869840 (a)、869841 (d)，pyhook41）
+
+- 結果見 SCENARIOS 的 FINAL v2 節。
+  - (a)：pd_prio_go 12.87（FINAL 是 12.08，round D 12.70）；PD＋E3 13.83（FINAL 11.31）。切 chunk 模式 0%。
+  - (d)：PD＋E3 7.72（FINAL 6.50），v1 @99% 3.60，mixed 是 1.00。
+- **意外**：兩個 job 被排到同一節點，伺服器 port 是 `31000+RANDOM%2000`，剛好都選到 31383。
+  - (a) g1 的 mixed4096＋EAGLE3 綁 port 失敗（server log `Errno 98`）；它的 bench 一直打到 (d) g2 的 pd_prio_go server（server_info 是 pdmux 設定，可證）。
+  - 兩格作廢。全庫搜過 `Errno 98`，只有這一次。
+- 修正：`jsrv40.job.sh` 的 port＝20000＋(job id mod 2000)×20＋GPU slot×5，並確認 PORT..PORT+4 都空著才用。
+- 待補：(a) mixed4096＋EAGLE3 與 (d) pd_prio_go 兩格，最好在同 job 同節點重跑。

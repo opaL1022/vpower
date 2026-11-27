@@ -126,16 +126,23 @@ HG, HGE = "pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC", "pdpriogo_p256_v3_kE_kQ3
 for wl, tag, pack in (("a", "fqa1", "pack_fqa.lst"), ("d", "fqm1", "pack_fqd.lst")):
     j = _job(pack)
     if j:
-        SCEN_C[f"F2_{wl}_poisson"] = dict(label=f"({wl}) Poisson, FINAL v2 (pyhook41; job {j}, low+v1 grid)", ref=f"{tag}_{j}_g0", arms={
-            LC["m"]: (M, [f"{tag}_{j}_g0"], j), LC["me"]: (ME, [f"{tag}_{j}_g1"], j),
-            LC["p"]: (HG, [f"{tag}_{j}_g2"], j), LC["pe"]: (HGE, [f"{tag}_{j}_g3"], j)})
+        _arms = {LC["m"]: (M, [f"{tag}_{j}_g0"], j), LC["me"]: (ME, [f"{tag}_{j}_g1"], j),
+                 LC["p"]: (HG, [f"{tag}_{j}_g2"], j), LC["pe"]: (HGE, [f"{tag}_{j}_g3"], j)}
+        # port collision between jobs 869840 (a) g1 and 869841 (d) g2 (both on one node, same random port 31383): the
+        # (a) mixed4096+EAGLE3 server never bound, its bench traffic went to the (d) pd_prio_go server -> both invalid
+        if wl == "a": _arms.pop(LC["me"])
+        if wl == "d": _arms.pop(LC["p"])
+        SCEN_C[f"F2_{wl}_poisson"] = dict(label=f"({wl}) Poisson, FINAL v2 (pyhook41; job {j}, low+v1 grid)", ref=f"{tag}_{j}_g0", arms=_arms)
 SUPERSEDED = {f"C_{w}_poisson": f"> [!superseded] pd_prio_go 與 pd_prio_go+EAGLE3 兩欄被 round D (延後釋放，{w} 見上) 取代：這裡是 fence2 版（prefill 多等一個 decode 步）。mixed4096／mixed4096+EAGLE3／MuxWise 欄仍有效。"
               for w in "abcd"}
 for _w in "abcd":
     SUPERSEDED[f"D_{_w}_poisson"] = f"> [!superseded] 本節 pd_prio_go 與 pd_prio_go+EAGLE3 兩欄被 FINAL ({_w}) 取代（PD 預設改為 pyhook40）；mixed4096／mixed4096+EAGLE3 欄仍有效。"
-for _w in "ad":
+for _w, _bad in (("a", "mixed4096+EAGLE3"), ("d", "pd_prio_go")):
     if f"F2_{_w}_poisson" in SCEN_C:
-        SUPERSEDED[f"F_{_w}_poisson"] = f"> [!superseded] 本節被 FINAL v2 ({_w})（pyhook41）取代：pyhook40 在 ({_w}) 有兩個問題（只有短 prompt 也判成切 chunk 模式；中間 chunk 提早送出擋住短 prompt）。保留作稽核。"
+        SUPERSEDED[f"F2_{_w}_poisson"] = (f"> [!warning] 本節的 {_bad} 臂無效、已移除：兩個 job 落在同一節點，隨機選到同一個 port 31383，"
+                                        "(a) 的 mixed4096+EAGLE3 server 沒綁上，它的 bench 流量打到 (d) 的 pd_prio_go server。其餘三臂有效。")
+    if f"F2_{_w}_poisson" in SCEN_C:
+        SUPERSEDED[f"F_{_w}_poisson"] = f"> [!superseded] 本節（除 FINAL v2 無效的那一臂外）被 FINAL v2 ({_w})（pyhook41）取代：pyhook40 在 ({_w}) 有兩個問題（只有短 prompt 也判成切 chunk 模式；中間 chunk 提早送出擋住短 prompt）。保留作稽核。"
 for _k in ("C_a_gamma", "C_d_gamma", "C2_a_ngram", "C2_b_ngram", "C2_c_ngram", "C3_c_overlap", "E_a_native", "E_c_native"):
     SUPERSEDED[_k] = "> [!note] 本節的 pd_prio_go 系列臂是 fence2 版（round D 只重跑了 Poisson (a)～(d)），TTFT 偏高約一個 decode 步。"
 SCEN.update(SCEN_C)

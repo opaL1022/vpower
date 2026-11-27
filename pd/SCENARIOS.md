@@ -14,7 +14,12 @@
 
 > **joint 與 Sarathi 的門檻效應（讀表必看）**：這兩個家族是「整點」判定，該 rate 點全體 TBT 的 P99 一超過 m·T_iter，整點達成率就是 0。所以兩臂在門檻附近只差一點點，交叉點就可能差很多。例如 (c) 原生 PD＋MPS 與 pd_prio_go 的 1.76 對 1.07，重跑後變成 1.05 對 1.07；兩臂逐 request 的 P99 TBT 中位數只差約 1 ms。數值差距大，不代表分布差距大。
 
-## FINAL v2（2026-11-27，pyhook41；(a) job 869840、(d) job 869841；(b)(c) 沿用 FINAL 的 866941／866942，PD 臂在 (b)(c) 從未切 chunk，pyhook41 的兩項修正不影響它們）
+## FINAL v2（2026-11-27，pyhook41；(a) job 869840、(d) job 869841；(b)(c) 沿用 FINAL 的 866941／866942）
+
+- 為什麼 (b)(c) 沿用 pyhook40 的結果：
+  - (c) 在 pyhook40 下沒有切 chunk。
+  - (b) 在 pyhook40 下判成切 chunk 模式（每批上限 4,096），但沒有任何 request 被切；pd_prio_go 與 round D 只差 0.5%。
+  - pyhook41 會把 (b) 改回每批 16,384，預期差異很小，**未重跑**。
 
 - **PD 臂的最終預設**：pyhook41。
   - 最近 5 秒內同時出現過 ≤2048 與 >4096 token 的 prompt，且等待中的 prefill token < 32,768 時，才切 4,096 的 chunk 並開短 prompt 優先。

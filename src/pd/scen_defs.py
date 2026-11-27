@@ -122,10 +122,20 @@ for wl, tag, pack in (("a", "fpa1", "pack_fpa.lst"), ("b", "fpb1", "pack_fpb.lst
         SCEN_C[f"F_{wl}_poisson"] = dict(label=f"({wl}) Poisson, FINAL (job {j}, low+v1 grid)", ref=f"{tag}_{j}_g0", arms={
             LC["m"]: (M, [f"{tag}_{j}_g0"], j), LC["me"]: (ME, [f"{tag}_{j}_g1"], j),
             LC["p"]: (HF, [f"{tag}_{j}_g2"], j), LC["pe"]: (HFE, [f"{tag}_{j}_g3"], j)})
+HG, HGE = "pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC", "pdpriogo_p256_v3_kE_kQ3_kL_kI_kV4096_kO_kX4_kC"
+for wl, tag, pack in (("a", "fqa1", "pack_fqa.lst"), ("d", "fqm1", "pack_fqd.lst")):
+    j = _job(pack)
+    if j:
+        SCEN_C[f"F2_{wl}_poisson"] = dict(label=f"({wl}) Poisson, FINAL v2 (pyhook41; job {j}, low+v1 grid)", ref=f"{tag}_{j}_g0", arms={
+            LC["m"]: (M, [f"{tag}_{j}_g0"], j), LC["me"]: (ME, [f"{tag}_{j}_g1"], j),
+            LC["p"]: (HG, [f"{tag}_{j}_g2"], j), LC["pe"]: (HGE, [f"{tag}_{j}_g3"], j)})
 SUPERSEDED = {f"C_{w}_poisson": f"> [!superseded] pd_prio_go 與 pd_prio_go+EAGLE3 兩欄被 round D (延後釋放，{w} 見上) 取代：這裡是 fence2 版（prefill 多等一個 decode 步）。mixed4096／mixed4096+EAGLE3／MuxWise 欄仍有效。"
               for w in "abcd"}
 for _w in "abcd":
     SUPERSEDED[f"D_{_w}_poisson"] = f"> [!superseded] 本節 pd_prio_go 與 pd_prio_go+EAGLE3 兩欄被 FINAL ({_w}) 取代（PD 預設改為 pyhook40）；mixed4096／mixed4096+EAGLE3 欄仍有效。"
+for _w in "ad":
+    if f"F2_{_w}_poisson" in SCEN_C:
+        SUPERSEDED[f"F_{_w}_poisson"] = f"> [!superseded] 本節被 FINAL v2 ({_w})（pyhook41）取代：pyhook40 在 ({_w}) 有兩個問題（只有短 prompt 也判成切 chunk 模式；中間 chunk 提早送出擋住短 prompt）。保留作稽核。"
 for _k in ("C_a_gamma", "C_d_gamma", "C2_a_ngram", "C2_b_ngram", "C2_c_ngram", "C3_c_overlap", "E_a_native", "E_c_native"):
     SUPERSEDED[_k] = "> [!note] 本節的 pd_prio_go 系列臂是 fence2 版（round D 只重跑了 Poisson (a)～(d)），TTFT 偏高約一個 decode 步。"
 SCEN.update(SCEN_C)

@@ -11,6 +11,7 @@ are also started with --cache-ram 0 (no host-side prompt cache).  Output length 
 
 Workloads (--wl):
   fixed:IN:OUT       every request IN input tokens, OUT output tokens, e.g. fixed:2048:256 (a), fixed:512:512 (b)
+  mix:S:L:P:OUT      (d) long/short mix: input L tokens with probability P, else S; OUT output tokens, e.g. mix:512:4096:0.2:256
   sharegpt           log-normal fit to the ShareGPT length statistics reported in Nexus (arXiv 2507.06608, Table 1:
                      input mean/P50/P95/P99 496/432/970/1367, output 97/37/383/474):
                        input  ~ LogNormal(mu=ln 432, sigma=0.525), clipped to [16, 2048]
@@ -43,6 +44,7 @@ ap.add_argument("--out", required=True)
 ap.add_argument("--tag", default="")
 ap.add_argument("--timeout", type=float, default=1800)
 ap.add_argument("--ban", default="", help="badtok_<model>.json: token ids banned via logit_bias (see badtok.py)")
+ap.add_argument("--save_tokens", action="store_true", help="also store the streamed token ids per request (correctness checks)")
 a = ap.parse_args()
 
 
@@ -55,6 +57,10 @@ def lengths(i):
         li = int(round(math.exp(r.gauss(math.log(432), 0.525))))
         lo = int(round(math.exp(r.gauss(math.log(37), 1.388))))
         return min(max(li, 16), 2048), min(max(lo, 4), 1024)
+    if a.wl.startswith("mix:"):
+        # mix:SHORT:LONG:P_LONG:OUT -- each request is LONG input tokens with probability P_LONG, else SHORT; OUT output
+        _, ls, ll, pl, lo = a.wl.split(":")
+        return (int(ll) if r.random() < float(pl) else int(ls)), int(lo)
     raise SystemExit("unknown --wl")
 
 
@@ -94,7 +100,7 @@ def one(idx, arrival):
         req["logit_bias"] = BAN
     body = json.dumps(req).encode()
     rec = {"i": idx, "L_in": li, "L_out_req": lo, "arrival": arrival}
-    chunks, final, err = [], None, None
+    chunks, final, err, toks = [], None, None, []
     # raw-socket HTTP/1.1 client with a tolerant chunked-transfer parser: llama-server (cpp-httplib) sometimes
     # writes a zero-length chunk ("0\r\n\r\n") in the middle of an SSE stream, which a strict client (http.client)
     # takes as end-of-body -> it closes -> the server cancels the task.  We ignore mid-stream zero chunks and read
@@ -159,6 +165,8 @@ def one(idx, arrival):
                 nt = len(d.get("tokens") or [])
                 if nt:
                     chunks.append([round(t, 6), nt])
+                    if a.save_tokens:
+                        toks.extend(d["tokens"])
                 if d.get("stop"):
                     final = {k: d.get(k) for k in ("tokens_predicted", "tokens_evaluated", "stop_type", "timings")}
                     done = True
@@ -173,6 +181,8 @@ def one(idx, arrival):
     rec["chunks"] = chunks
     rec["final"] = final
     rec["err"] = err
+    if a.save_tokens:
+        rec["toks"] = toks
     write(rec)
 
 

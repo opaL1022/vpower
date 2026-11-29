@@ -1,4 +1,4 @@
-# SCENARIOS：各臂在不同負載、到達過程、SLO 定義下的勝負（2026-11-27，FINAL v2 版）
+# SCENARIOS：各臂在不同負載、到達過程、SLO 定義下的勝負（2026-11-29，FINAL v3 最終版）
 
 由 `src/pd/scenarios_table.py` 從 `results/a0/scen_*.md` 產生。後者由 `src/pd/scen_all.py` 呼叫 `src/pd/score_multi.py` 產生，情境定義在 `src/pd/scen_defs.py`。
 
@@ -13,6 +13,63 @@
 
 
 > **joint 與 Sarathi 的門檻效應（讀表必看）**：這兩個家族是「整點」判定，該 rate 點全體 TBT 的 P99 一超過 m·T_iter，整點達成率就是 0。所以兩臂在門檻附近只差一點點，交叉點就可能差很多。例如 (c) 原生 PD＋MPS 與 pd_prio_go 的 1.76 對 1.07，重跑後變成 1.05 對 1.07；兩臂逐 request 的 P99 TBT 中位數只差約 1 ms。數值差距大，不代表分布差距大。
+
+## FINAL v3（2026-11-29，最終版；pyhook41；(a) job 883011、(d) job 883051；(b)(c) 沿用 FINAL 的 866941／866942）
+
+- 為什麼重跑：FINAL v2 有兩格因跨 job port 碰撞無效。這次 (a)(d) 各一個 4 卡 job，四臂同 job 同節點，設定與 FINAL v2 相同。
+  - (a) 用 `jobs/jsrv40.job.sh`（port 由 job ID＋GPU 序號決定，用前檢查是否空著）。
+  - (d) 第一次送 883017 時，g0 的 base port 被佔、往上跳到 g1 的 base，g1 綁不上（Errno 98），它的 bench 打到 g0 的 server，6.5 分鐘後取消。改用 `jobs/jsrv41.job.sh` 重跑：base 在 ephemeral 範圍以下、用 mkdir 鎖保留 port、bench 前確認自己的 server 活著且沒有 Errno 98。
+  - 驗證：8 臂的 port 各不相同（(a) 40220～40235、(d) 11020～11035），server log 0 個 Errno 98。
+- **重現性**：(a) mixed4096 15.49（v2 15.47）、pd_prio_go 12.88（v2 12.87）；(d) mixed4096 8.31（v2 8.31）。跨 job、跨節點差 <0.2%。
+- **(d) v1 @99% 的 +300% 要打折看**：mixed4096 在 1～3 req/s 的 v1 達成率都約 0.99，剛好壓在 99% 門檻上，只有 1.0 過；PD 在 1～3 req/s 是 1.00、4 req/s 0.99。所以真正的差距是「PD 在 ≤4 req/s 穩穩過 99%，colocate 一直貼著門檻」，倍數本身是門檻效應。
+- **最終總表**（`results/a0/final_summary.md`）：
+
+| 負載 | 臂 | v1 @90% req/s | good tok/s | vs mixed4096 | v1 @99% req/s | vs mixed4096 |
+|--|--|--:|--:|--:|--:|--:|
+| (a) | mixed4096 | 15.49 | 3965 | 基準 | 15.05 | 基準 |
+| (a) | mixed4096+EAGLE3 | 18.47 | 4728 | +19.2% | 18.02 | +19.7% |
+| (a) | pd_prio_go | 12.88 | 3297 | -16.8% | 10.73 | -28.7% |
+| (a) | pd_prio_go+EAGLE3 | 14.17 | 3628 | -8.5% | 8.67 | -42.4% |
+| (b) | mixed4096 | 24.43 | 12508 | 基準 | 24.03 | 基準 |
+| (b) | mixed4096+EAGLE3 | 29.98 | 15350 | +22.7% | 28.12 | +17.0% |
+| (b) | pd_prio_go | 20.87 | 10685 | -14.6% | 16.86 | -29.8% |
+| (b) | pd_prio_go+EAGLE3 | 19.95 | 10214 | -18.3% | 15.67 | -34.8% |
+| (c) | mixed4096 | 3.34 | 855 | 基準 | 1.91 | 基準 |
+| (c) | mixed4096+EAGLE3 | 4.07 | 1042 | +21.9% | 2.57 | +34.6% |
+| (c) | pd_prio_go | 3.57 | 914 | +6.9% | 2.75 | +44.0% |
+| (c) | pd_prio_go+EAGLE3 | 4.04 | 1034 | +21.0% | 2.75 | +44.0% |
+| (d) | mixed4096 | 8.31 | 2127 | 基準 | 1.00 | 基準 |
+| (d) | mixed4096+EAGLE3 | 8.24 | 2109 | -0.8% | 1.00 | +0.0% |
+| (d) | pd_prio_go | 7.85 | 2010 | -5.5% | 4.17 | +317.0% |
+| (d) | pd_prio_go+EAGLE3 | 7.69 | 1969 | -7.5% | 4.00 | +300.0% |
+
+- **各家族勝者**（同 job 四臂）：
+
+| SLO | (a) | (b) | (c) | (d) |
+|--|--|--|--|--|
+| v1 tight @90% | mixed4096+EAGLE3 by +19.2% over mixed4096 | mixed4096+EAGLE3 by +22.7% over mixed4096 | tie (<2%): mixed4096+EAGLE3 +0.7% over pd_prio_go+EAGLE3 | tie (<2%): mixed4096 +0.8% over mixed4096+EAGLE3 |
+| v1 tight @99% | mixed4096+EAGLE3 by +19.7% over mixed4096 | mixed4096+EAGLE3 by +17.0% over mixed4096 | tie (<2%): pd_prio_go+EAGLE3 +0.0% over pd_prio_go | pd_prio_go by +4.2% over pd_prio_go+EAGLE3 |
+| Sarathi P99 TBT<=3T_iter | pd_prio_go by +114.3% over mixed4096 | pd_prio_go by >+75.0% over mixed4096 | mixed4096 by >+50.0% over mixed4096+EAGLE3 | tie (<2%): pd_prio_go +0.0% over mixed4096 |
+| Sarathi P99 TBT<=5T_iter | pd_prio_go by +46.2% over pd_prio_go+EAGLE3 | pd_prio_go by +39.1% over mixed4096 | pd_prio_go by +84.0% over mixed4096 | pd_prio_go by +40.0% over mixed4096 |
+| Sarathi P99 TBT<=10T_iter | 判不出 | 判不出 | pd_prio_go by +24.0% over pd_prio_go+EAGLE3 | pd_prio_go by +20.7% over pd_prio_go+EAGLE3 |
+| deadline TBT_slo=2T_iter @90% | pd_prio_go+EAGLE3 by +2.8% over mixed4096+EAGLE3 | mixed4096+EAGLE3 by +11.4% over pd_prio_go+EAGLE3 | pd_prio_go+EAGLE3 by +6.0% over mixed4096+EAGLE3 | pd_prio_go+EAGLE3 by +10.3% over mixed4096+EAGLE3 |
+| deadline TBT_slo=3T_iter @90% | pd_prio_go+EAGLE3 by +16.5% over mixed4096+EAGLE3 | pd_prio_go+EAGLE3 by +4.9% over mixed4096+EAGLE3 | pd_prio_go+EAGLE3 by +14.4% over mixed4096+EAGLE3 | pd_prio_go+EAGLE3 by +26.2% over mixed4096+EAGLE3 |
+| deadline TBT_slo=5T_iter @90% | pd_prio_go+EAGLE3 by +17.8% over pd_prio_go | tie (<2%): pd_prio_go+EAGLE3 +0.5% over mixed4096+EAGLE3 | pd_prio_go+EAGLE3 by +18.0% over pd_prio_go | pd_prio_go+EAGLE3 by +23.4% over mixed4096+EAGLE3 |
+| joint @90% | pd_prio_go by +56.6% over pd_prio_go+EAGLE3 | pd_prio_go by +51.6% over mixed4096 | pd_prio_go by +94.5% over mixed4096 | pd_prio_go by +48.3% over mixed4096 |
+| joint @99% | pd_prio_go by +59.6% over pd_prio_go+EAGLE3 | pd_prio_go by +55.1% over mixed4096 | pd_prio_go by +98.0% over mixed4096 | pd_prio_go by +198.0% over pd_prio_go+EAGLE3 |
+
+- **切 chunk 的比例**：
+
+- (a) pd_prio_go (job 883011): chunk-mode decisions 0/4331 (0.0%); server log: 0 of 4200 prefill launches contained a chunk, 0 pipelined middle chunks, reuse while the step was running = 0
+- (a) pd_prio_go+EAGLE3 (job 883011): chunk-mode decisions 0/3065 (0.0%); server log: 0 of 3000 prefill launches contained a chunk, 0 pipelined middle chunks, reuse while the step was running = 0
+- (b) pd_prio_go (job 866941): chunk-mode decisions 4016/4016 (100.0%); server log: 0 of 4000 prefill launches contained a chunk, 0 pipelined middle chunks, reuse while the step was running = 0
+- (b) pd_prio_go+EAGLE3 (job 866941): chunk-mode decisions 4145/4145 (100.0%); server log: 0 of 4000 prefill launches contained a chunk, 0 pipelined middle chunks, reuse while the step was running = 0
+- (c) pd_prio_go (job 866942): chunk-mode decisions 2/1696 (0.1%); server log: 0 of 1600 prefill launches contained a chunk, 0 pipelined middle chunks, reuse while the step was running = 0
+- (c) pd_prio_go+EAGLE3 (job 866942): chunk-mode decisions 3/1625 (0.2%); server log: 0 of 1600 prefill launches contained a chunk, 0 pipelined middle chunks, reuse while the step was running = 0
+- (d) pd_prio_go (job 883051): chunk-mode decisions 3872/4074 (95.0%); server log: 886 of 4000 prefill launches contained a chunk, 471 pipelined middle chunks, reuse while the step was running = 0
+- (d) pd_prio_go+EAGLE3 (job 883051): chunk-mode decisions 3927/4114 (95.5%); server log: 868 of 4000 prefill launches contained a chunk, 485 pipelined middle chunks, reuse while the step was running = 0
+
+> [!superseded] 下一節 FINAL v2 的 (a)(d) 列被本節取代；(b)(c) 列（沿用 FINAL）仍是最終值。
 
 ## FINAL v2（2026-11-27，pyhook41；(a) job 869840、(d) job 869841；(b)(c) 沿用 FINAL 的 866941／866942）
 
@@ -296,9 +353,75 @@
 
 ## 表格
 
+### (a) Poisson, FINAL v3 (pyhook41, jsrv40 ports; job 883011, low+v1 grid)
+
+job ids: mixed4096 883011; mixed4096+EAGLE3 883011; pd_prio_go 883011; pd_prio_go+EAGLE3 883011
+
+| SLO family | mixed4096 | mixed4096+EAGLE3 | pd_prio_go | pd_prio_go+EAGLE3 | winner among the same-job arms (margin vs runner-up) | 判定 | jobs |
+|--|--:|--:|--:|--:|--|--|--|
+| v1 tight @90% | 15.49 | 18.47 (+19.2%) | 12.88 (-16.8%) | 14.17 (-8.5%) | **mixed4096+EAGLE3** by +19.2% over mixed4096 | 已判出 | 883011 |
+| v1 tight @99% | 15.05 | 18.02 (+19.7%) | 10.73 (-28.7%) | 8.67 (-42.4%) | **mixed4096+EAGLE3** by +19.7% over mixed4096 | 已判出 | 883011 |
+| Sarathi P99 TBT<=2T_iter | <1 | <1 (n/a) [token: 1.75] | <1 (n/a) | <1 (n/a) [token: 1.75] | undetermined (bounds overlap / grid too high) | 判不出 | 883011 |
+| Sarathi P90 TBT<=2T_iter (extra) | 3.75 | 1.75 (-53.3%) [token: 3.75] | 3.75 (+0.0%) | 1.75 (-53.3%) [token: 6.50] | tie (<2%): pd_prio_go +0.0% over mixed4096 | 已判出 | 883011 |
+| Sarathi P99 TBT<=3T_iter | 1.75 | <1 (<-42.9%) [token: 3.75] | 3.75 (+114.3%) | 1.75 (+0.0%) [token: 3.75] | **pd_prio_go** by +114.3% over mixed4096 | 已判出 | 883011 |
+| Sarathi P90 TBT<=3T_iter (extra) | 6.50 | 6.50 (+0.0%) [token: 12.50] | 3.75 (-42.3%) | 3.75 (-42.3%) [token: 11.00] | tie (<2%): mixed4096+EAGLE3 +0.0% over mixed4096 | 已判出 | 883011 |
+| Sarathi P99 TBT<=5T_iter | 1.75 | 1.75 (+0.0%) [token: 3.75] | 9.50 (+442.9%) | 6.50 (+271.4%) [token: 11.00] | **pd_prio_go** by +46.2% over pd_prio_go+EAGLE3 | 已判出 | 883011 |
+| Sarathi P90 TBT<=5T_iter (extra) | 11.00 | 6.50 (-40.9%) [token: 12.50] | 11.50 (+4.5%) | 11.00 (+0.0%) [token: 17.00] | **pd_prio_go** by +4.5% over mixed4096 | 已判出 | 883011 |
+| Sarathi P99 TBT<=10T_iter | 11.00 | 12.50 (+13.6%) | >=15 (>=+36.4%) | 17.00 (+54.5%) | undetermined (bounds overlap / grid too high) | 判不出 | 883011 |
+| Sarathi P90 TBT<=10T_iter (extra) | 14.50 | 12.50 (-13.8%) [token: 17.50] | >=15 (>=+3.4%) | 19.00 (+31.0%) [token: >=22] | undetermined (bounds overlap / grid too high) | 判不出 | 883011 |
+| deadline TBT_slo=2T_iter @90% | 3.01 | 8.67 (+188.0%) | 3.26 (+8.3%) | 8.91 (+196.0%) [token: 8.94] | **pd_prio_go+EAGLE3** by +2.8% over mixed4096+EAGLE3 | 已判出 | 883011 |
+| deadline TBT_slo=2T_iter @99% | 2.55 | 6.00 (+135.3%) | 2.58 (+1.2%) | 6.50 (+154.9%) | **pd_prio_go+EAGLE3** by +8.3% over mixed4096+EAGLE3 | 已判出 | 883011 |
+| deadline TBT_slo=3T_iter @90% | 7.14 | 9.11 (+27.6%) [token: 9.12] | 8.32 (+16.5%) | 10.61 (+48.6%) [token: 10.68] | **pd_prio_go+EAGLE3** by +16.5% over mixed4096+EAGLE3 | 已判出 | 883011 |
+| deadline TBT_slo=3T_iter @99% | 5.21 | 8.11 (+55.7%) | 8.02 (+53.9%) | 8.26 (+58.5%) [token: 8.27] | tie (<2%): pd_prio_go+EAGLE3 +1.8% over mixed4096+EAGLE3 | 已判出 | 883011 |
+| deadline TBT_slo=5T_iter @90% | 10.21 | 11.96 (+17.1%) [token: 12.00] | 12.48 (+22.2%) | 14.70 (+44.0%) [token: 14.77] | **pd_prio_go+EAGLE3** by +17.8% over pd_prio_go | 已判出 | 883011 |
+| deadline TBT_slo=5T_iter @99% | 8.22 | 8.40 (+2.2%) | 11.10 (+35.0%) | 9.18 (+11.7%) [token: 9.22] | **pd_prio_go** by +20.9% over pd_prio_go+EAGLE3 | 已判出 | 883011 |
+| joint @90% | 1.15 | 1.15 (+0.0%) [token: 2.75] | 8.30 (+621.7%) | 5.30 (+360.9%) [token: 8.60] | **pd_prio_go** by +56.6% over pd_prio_go+EAGLE3 | 已判出 | 883011 |
+| joint @99% | 1.02 | 1.02 (+0.0%) [token: 2.52] | 8.03 (+687.3%) | 5.03 (+393.1%) [token: 8.06] | **pd_prio_go** by +59.6% over pd_prio_go+EAGLE3 | 已判出 | 883011 |
+
+attainment per offered rate (req/s), v1 tight / deadline k=3 / joint:
+
+- mixed4096 (883011): r1: 1.00 / 1.00 / 1.00; r2.5: 1.00 / 1.00 / 0.00; r5: 1.00 / 1.00 / 0.00; r8: 1.00 / 0.86 / 0.00; r14: 1.00 / 0.01 / 0.00; r15: 1.00 / 0.00 / 0.00; r16: 0.80 / 0.00 / 0.00; r17: 0.63 / 0.00 / 0.00; r18: 0.28 / 0.00 / 0.00
+- mixed4096+EAGLE3 (883011): r1: 1.00 / 1.00 / 1.00; r2.5: 1.00 / 1.00 / 0.00; r5: 1.00 / 1.00 / 0.00; r8: 1.00 / 1.00 / 0.00; r17: 1.00 / 0.19 / 0.00; r18: 0.99 / 0.05 / 0.00; r19: 0.79 / 0.03 / 0.00; r20: 0.76 / 0.01 / 0.00; r21: 0.33 / 0.01 / 0.00
+- pd_prio_go (883011): r1: 1.00 / 1.00 / 1.00; r2.5: 1.00 / 1.00 / 1.00; r5: 1.00 / 1.00 / 1.00; r8: 1.00 / 1.00 / 1.00; r11: 0.99 / 0.10 / 0.00; r12: 0.96 / 0.04 / 0.00; r13: 0.89 / 0.02 / 0.00; r14: 0.87 / 0.01 / 0.00; r15: 0.75 / 0.01 / 0.00
+- pd_prio_go+EAGLE3 (883011): r1: 1.00 / 1.00 / 1.00; r2.5: 1.00 / 1.00 / 1.00; r5: 1.00 / 1.00 / 1.00; r8: 1.00 / 1.00 / 0.00; r14: 0.91 / 0.77 / 0.00; r16: 0.78 / 0.44 / 0.00; r18: 0.49 / 0.20 / 0.00; r20: 0.27 / 0.10 / 0.00; r22: 0.04 / 0.02 / 0.00
+
+### (d) Poisson, FINAL v3 (pyhook41, jsrv41 ports; job 883051, low+v1 grid)
+
+job ids: mixed4096 883051; mixed4096+EAGLE3 883051; pd_prio_go 883051; pd_prio_go+EAGLE3 883051
+
+| SLO family | mixed4096 | mixed4096+EAGLE3 | pd_prio_go | pd_prio_go+EAGLE3 | winner among the same-job arms (margin vs runner-up) | 判定 | jobs |
+|--|--:|--:|--:|--:|--|--|--|
+| v1 tight @90% | 8.31 | 8.24 (-0.8%) | 7.85 (-5.5%) | 7.69 (-7.5%) | tie (<2%): mixed4096 +0.8% over mixed4096+EAGLE3 | 已判出 | 883051 |
+| v1 tight @99% | 1.00 | 1.00 (+0.0%) | 4.17 (+317.0%) | 4.00 (+300.0%) | **pd_prio_go** by +4.2% over pd_prio_go+EAGLE3 | 已判出 | 883051 |
+| Sarathi P99 TBT<=2T_iter | <1 | <1 (n/a) | <1 (n/a) | <1 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 883051 |
+| Sarathi P90 TBT<=2T_iter (extra) | 2.50 | <1 (<-60.0%) [token: 2.50] | 2.50 (+0.0%) | <1 (<-60.0%) [token: 2.50] | tie (<2%): pd_prio_go +0.0% over mixed4096 | 已判出 | 883051 |
+| Sarathi P99 TBT<=3T_iter | 1.50 | <1 (<-33.3%) [token: 2.50] | 1.50 (+0.0%) | <1 (<-33.3%) [token: 2.50] | tie (<2%): pd_prio_go +0.0% over mixed4096 | 已判出 | 883051 |
+| Sarathi P90 TBT<=3T_iter (extra) | 5.75 | 4.50 (-21.7%) [token: 7.25] | 4.50 (-21.7%) | 3.50 (-39.1%) [token: 7.25] | **mixed4096** by +27.8% over mixed4096+EAGLE3 | 已判出 | 883051 |
+| Sarathi P99 TBT<=5T_iter | 2.50 | 2.50 (+0.0%) [token: 4.50] | 3.50 (+40.0%) [token: 4.50] | 1.50 (-40.0%) [token: 4.50] | **pd_prio_go** by +40.0% over mixed4096 | 已判出 | 883051 |
+| Sarathi P90 TBT<=5T_iter (extra) | 5.75 [token: 7.25] | 7.25 (+26.1%) [token: >=9.5] | 5.75 (+0.0%) | 5.75 (+0.0%) [token: >=9.5] | **mixed4096+EAGLE3** by +26.1% over mixed4096 | 已判出 | 883051 |
+| Sarathi P99 TBT<=10T_iter | 3.50 | 2.50 (-28.6%) [token: 4.50] | 8.75 (+150.0%) | 7.25 (+107.1%) [token: >=9.5] | **pd_prio_go** by +20.7% over pd_prio_go+EAGLE3 | 已判出 | 883051 |
+| Sarathi P90 TBT<=10T_iter (extra) | >=9.5 | >=9.5 (n/a) | >=9.5 (n/a) | >=9.5 (n/a) | undetermined (bounds overlap / grid too high) | 判不出 | 883051 |
+| deadline TBT_slo=2T_iter @90% | 2.37 | 3.80 (+60.3%) [token: 3.81] | 2.53 (+6.8%) | 4.19 (+76.8%) | **pd_prio_go+EAGLE3** by +10.3% over mixed4096+EAGLE3 | 已判出 | 883051 |
+| deadline TBT_slo=2T_iter @99% | 1.15 | 1.14 (-0.9%) [token: 1.17] | 1.25 (+8.7%) | 1.43 (+24.3%) | **pd_prio_go+EAGLE3** by +14.4% over pd_prio_go | 已判出 | 883051 |
+| deadline TBT_slo=3T_iter @90% | 4.38 | 5.30 (+21.0%) [token: 5.33] | 4.58 (+4.6%) | 6.69 (+52.7%) [token: 6.72] | **pd_prio_go+EAGLE3** by +26.2% over mixed4096+EAGLE3 | 已判出 | 883051 |
+| deadline TBT_slo=3T_iter @99% | 2.50 | 3.00 (+20.0%) | 3.14 (+25.6%) | 3.50 (+40.0%) | **pd_prio_go+EAGLE3** by +11.5% over pd_prio_go | 已判出 | 883051 |
+| deadline TBT_slo=5T_iter @90% | 5.82 | 7.70 (+32.3%) | 6.20 (+6.5%) | >=9.5 (>=+63.2%) | **pd_prio_go+EAGLE3** by +23.4% over mixed4096+EAGLE3 | 已判出 | 883051 |
+| deadline TBT_slo=5T_iter @99% | 4.33 | 4.29 (-0.9%) [token: 4.31] | 5.02 (+15.9%) | 6.63 (+53.1%) [token: 6.69] | **pd_prio_go+EAGLE3** by +32.1% over pd_prio_go | 已判出 | 883051 |
+| joint @90% | 2.09 | 2.08 (-0.5%) [token: 4.07] | 3.10 (+48.3%) [token: 4.09] | 1.10 (-47.4%) [token: 4.09] | **pd_prio_go** by +48.3% over mixed4096 | 已判出 | 883051 |
+| joint @99% | 1.00 | 1.00 (+0.0%) | 3.01 (+201.0%) [token: 4.00] | 1.01 (+1.0%) [token: 4.00] | **pd_prio_go** by +198.0% over pd_prio_go+EAGLE3 | 已判出 | 883051 |
+
+attainment per offered rate (req/s), v1 tight / deadline k=3 / joint:
+
+- mixed4096 (883051): r1: 0.99 / 1.00 / 0.99; r2: 0.99 / 0.99 / 0.99; r3: 0.99 / 0.99 / 0.00; r4: 0.97 / 0.95 / 0.00; r5: 0.97 / 0.82 / 0.00; r6.5: 0.95 / 0.36 / 0.00; r8: 0.91 / 0.04 / 0.00; r9.5: 0.87 / 0.01 / 0.00
+- mixed4096+EAGLE3 (883051): r1: 0.99 / 1.00 / 0.99; r2: 0.98 / 1.00 / 0.98; r3: 0.99 / 0.99 / 0.00; r4: 0.97 / 0.96 / 0.00; r5: 0.96 / 0.91 / 0.00; r6.5: 0.94 / 0.87 / 0.00; r8: 0.91 / 0.71 / 0.00; r9.5: 0.86 / 0.56 / 0.00
+- pd_prio_go (883051): r1: 1.00 / 1.00 / 1.00; r2: 1.00 / 1.00 / 1.00; r3: 1.00 / 0.99 / 1.00; r4: 0.99 / 0.97 / 0.00; r5: 0.97 / 0.85 / 0.00; r6.5: 0.96 / 0.45 / 0.00; r8: 0.89 / 0.04 / 0.00; r9.5: 0.84 / 0.01 / 0.00
+- pd_prio_go+EAGLE3 (883051): r1: 1.00 / 1.00 / 1.00; r2: 1.00 / 0.99 / 0.00; r3: 1.00 / 0.99 / 0.00; r4: 0.99 / 0.99 / 0.00; r5: 0.98 / 0.95 / 0.00; r6.5: 0.96 / 0.92 / 0.00; r8: 0.88 / 0.76 / 0.00; r9.5: 0.82 / 0.64 / 0.00
+
 ### (a) Poisson, FINAL v2 (pyhook41; job 869840, low+v1 grid)
 
 > [!warning] 本節的 mixed4096+EAGLE3 臂無效、已移除：兩個 job 落在同一節點，隨機選到同一個 port 31383，(a) 的 mixed4096+EAGLE3 server 沒綁上，它的 bench 流量打到 (d) 的 pd_prio_go server。其餘三臂有效。
+
+> [!superseded] 本節被 FINAL v3 (a) 取代（同組態、同節點四臂重跑，job ID＋GPU 序號決定且先檢查／保留的 port）。保留作稽核。
 
 job ids: mixed4096 869840; pd_prio_go 869840; pd_prio_go+EAGLE3 869840
 
@@ -332,6 +455,8 @@ attainment per offered rate (req/s), v1 tight / deadline k=3 / joint:
 ### (d) Poisson, FINAL v2 (pyhook41; job 869841, low+v1 grid)
 
 > [!warning] 本節的 pd_prio_go 臂無效、已移除：兩個 job 落在同一節點，隨機選到同一個 port 31383，(a) 的 mixed4096+EAGLE3 server 沒綁上，它的 bench 流量打到 (d) 的 pd_prio_go server。其餘三臂有效。
+
+> [!superseded] 本節被 FINAL v3 (d) 取代（同組態、同節點四臂重跑，job ID＋GPU 序號決定且先檢查／保留的 port）。保留作稽核。
 
 job ids: mixed4096 869841; mixed4096+EAGLE3 869841; pd_prio_go+EAGLE3 869841
 

@@ -1,4 +1,4 @@
-# SCENARIOS：各臂在不同負載、到達過程、SLO 定義下的勝負（2026-11-27，FINAL v2 版）
+# SCENARIOS：各臂在不同負載、到達過程、SLO 定義下的勝負（2026-11-29，FINAL v3 最終版）
 
 由 `src/pd/scenarios_table.py` 從 `results/a0/scen_*.md` 產生。後者由 `src/pd/scen_all.py` 呼叫 `src/pd/score_multi.py` 產生，情境定義在 `src/pd/scen_defs.py`。
 
@@ -13,6 +13,63 @@
 
 
 > **joint 與 Sarathi 的門檻效應（讀表必看）**：這兩個家族是「整點」判定，該 rate 點全體 TBT 的 P99 一超過 m·T_iter，整點達成率就是 0。所以兩臂在門檻附近只差一點點，交叉點就可能差很多。例如 (c) 原生 PD＋MPS 與 pd_prio_go 的 1.76 對 1.07，重跑後變成 1.05 對 1.07；兩臂逐 request 的 P99 TBT 中位數只差約 1 ms。數值差距大，不代表分布差距大。
+
+## FINAL v3（2026-11-29，最終版；pyhook41；(a) job 883011、(d) job 883051；(b)(c) 沿用 FINAL 的 866941／866942）
+
+- 為什麼重跑：FINAL v2 有兩格因跨 job port 碰撞無效。這次 (a)(d) 各一個 4 卡 job，四臂同 job 同節點，設定與 FINAL v2 相同。
+  - (a) 用 `jobs/jsrv40.job.sh`（port 由 job ID＋GPU 序號決定，用前檢查是否空著）。
+  - (d) 第一次送 883017 時，g0 的 base port 被佔、往上跳到 g1 的 base，g1 綁不上（Errno 98），它的 bench 打到 g0 的 server，6.5 分鐘後取消。改用 `jobs/jsrv41.job.sh` 重跑：base 在 ephemeral 範圍以下、用 mkdir 鎖保留 port、bench 前確認自己的 server 活著且沒有 Errno 98。
+  - 驗證：8 臂的 port 各不相同（(a) 40220～40235、(d) 11020～11035），server log 0 個 Errno 98。
+- **重現性**：(a) mixed4096 15.49（v2 15.47）、pd_prio_go 12.88（v2 12.87）；(d) mixed4096 8.31（v2 8.31）。跨 job、跨節點差 <0.2%。
+- **(d) v1 @99% 的 +300% 要打折看**：mixed4096 在 1～3 req/s 的 v1 達成率都約 0.99，剛好壓在 99% 門檻上，只有 1.0 過；PD 在 1～3 req/s 是 1.00、4 req/s 0.99。所以真正的差距是「PD 在 ≤4 req/s 穩穩過 99%，colocate 一直貼著門檻」，倍數本身是門檻效應。
+- **最終總表**（`results/a0/final_summary.md`）：
+
+| 負載 | 臂 | v1 @90% req/s | good tok/s | vs mixed4096 | v1 @99% req/s | vs mixed4096 |
+|--|--|--:|--:|--:|--:|--:|
+| (a) | mixed4096 | 15.49 | 3965 | 基準 | 15.05 | 基準 |
+| (a) | mixed4096+EAGLE3 | 18.47 | 4728 | +19.2% | 18.02 | +19.7% |
+| (a) | pd_prio_go | 12.88 | 3297 | -16.8% | 10.73 | -28.7% |
+| (a) | pd_prio_go+EAGLE3 | 14.17 | 3628 | -8.5% | 8.67 | -42.4% |
+| (b) | mixed4096 | 24.43 | 12508 | 基準 | 24.03 | 基準 |
+| (b) | mixed4096+EAGLE3 | 29.98 | 15350 | +22.7% | 28.12 | +17.0% |
+| (b) | pd_prio_go | 20.87 | 10685 | -14.6% | 16.86 | -29.8% |
+| (b) | pd_prio_go+EAGLE3 | 19.95 | 10214 | -18.3% | 15.67 | -34.8% |
+| (c) | mixed4096 | 3.34 | 855 | 基準 | 1.91 | 基準 |
+| (c) | mixed4096+EAGLE3 | 4.07 | 1042 | +21.9% | 2.57 | +34.6% |
+| (c) | pd_prio_go | 3.57 | 914 | +6.9% | 2.75 | +44.0% |
+| (c) | pd_prio_go+EAGLE3 | 4.04 | 1034 | +21.0% | 2.75 | +44.0% |
+| (d) | mixed4096 | 8.31 | 2127 | 基準 | 1.00 | 基準 |
+| (d) | mixed4096+EAGLE3 | 8.24 | 2109 | -0.8% | 1.00 | +0.0% |
+| (d) | pd_prio_go | 7.85 | 2010 | -5.5% | 4.17 | +317.0% |
+| (d) | pd_prio_go+EAGLE3 | 7.69 | 1969 | -7.5% | 4.00 | +300.0% |
+
+- **各家族勝者**（同 job 四臂）：
+
+| SLO | (a) | (b) | (c) | (d) |
+|--|--|--|--|--|
+| v1 tight @90% | mixed4096+EAGLE3 by +19.2% over mixed4096 | mixed4096+EAGLE3 by +22.7% over mixed4096 | tie (<2%): mixed4096+EAGLE3 +0.7% over pd_prio_go+EAGLE3 | tie (<2%): mixed4096 +0.8% over mixed4096+EAGLE3 |
+| v1 tight @99% | mixed4096+EAGLE3 by +19.7% over mixed4096 | mixed4096+EAGLE3 by +17.0% over mixed4096 | tie (<2%): pd_prio_go+EAGLE3 +0.0% over pd_prio_go | pd_prio_go by +4.2% over pd_prio_go+EAGLE3 |
+| Sarathi P99 TBT<=3T_iter | pd_prio_go by +114.3% over mixed4096 | pd_prio_go by >+75.0% over mixed4096 | mixed4096 by >+50.0% over mixed4096+EAGLE3 | tie (<2%): pd_prio_go +0.0% over mixed4096 |
+| Sarathi P99 TBT<=5T_iter | pd_prio_go by +46.2% over pd_prio_go+EAGLE3 | pd_prio_go by +39.1% over mixed4096 | pd_prio_go by +84.0% over mixed4096 | pd_prio_go by +40.0% over mixed4096 |
+| Sarathi P99 TBT<=10T_iter | 判不出 | 判不出 | pd_prio_go by +24.0% over pd_prio_go+EAGLE3 | pd_prio_go by +20.7% over pd_prio_go+EAGLE3 |
+| deadline TBT_slo=2T_iter @90% | pd_prio_go+EAGLE3 by +2.8% over mixed4096+EAGLE3 | mixed4096+EAGLE3 by +11.4% over pd_prio_go+EAGLE3 | pd_prio_go+EAGLE3 by +6.0% over mixed4096+EAGLE3 | pd_prio_go+EAGLE3 by +10.3% over mixed4096+EAGLE3 |
+| deadline TBT_slo=3T_iter @90% | pd_prio_go+EAGLE3 by +16.5% over mixed4096+EAGLE3 | pd_prio_go+EAGLE3 by +4.9% over mixed4096+EAGLE3 | pd_prio_go+EAGLE3 by +14.4% over mixed4096+EAGLE3 | pd_prio_go+EAGLE3 by +26.2% over mixed4096+EAGLE3 |
+| deadline TBT_slo=5T_iter @90% | pd_prio_go+EAGLE3 by +17.8% over pd_prio_go | tie (<2%): pd_prio_go+EAGLE3 +0.5% over mixed4096+EAGLE3 | pd_prio_go+EAGLE3 by +18.0% over pd_prio_go | pd_prio_go+EAGLE3 by +23.4% over mixed4096+EAGLE3 |
+| joint @90% | pd_prio_go by +56.6% over pd_prio_go+EAGLE3 | pd_prio_go by +51.6% over mixed4096 | pd_prio_go by +94.5% over mixed4096 | pd_prio_go by +48.3% over mixed4096 |
+| joint @99% | pd_prio_go by +59.6% over pd_prio_go+EAGLE3 | pd_prio_go by +55.1% over mixed4096 | pd_prio_go by +98.0% over mixed4096 | pd_prio_go by +198.0% over pd_prio_go+EAGLE3 |
+
+- **切 chunk 的比例**：
+
+- (a) pd_prio_go (job 883011): chunk-mode decisions 0/4331 (0.0%); server log: 0 of 4200 prefill launches contained a chunk, 0 pipelined middle chunks, reuse while the step was running = 0
+- (a) pd_prio_go+EAGLE3 (job 883011): chunk-mode decisions 0/3065 (0.0%); server log: 0 of 3000 prefill launches contained a chunk, 0 pipelined middle chunks, reuse while the step was running = 0
+- (b) pd_prio_go (job 866941): chunk-mode decisions 4016/4016 (100.0%); server log: 0 of 4000 prefill launches contained a chunk, 0 pipelined middle chunks, reuse while the step was running = 0
+- (b) pd_prio_go+EAGLE3 (job 866941): chunk-mode decisions 4145/4145 (100.0%); server log: 0 of 4000 prefill launches contained a chunk, 0 pipelined middle chunks, reuse while the step was running = 0
+- (c) pd_prio_go (job 866942): chunk-mode decisions 2/1696 (0.1%); server log: 0 of 1600 prefill launches contained a chunk, 0 pipelined middle chunks, reuse while the step was running = 0
+- (c) pd_prio_go+EAGLE3 (job 866942): chunk-mode decisions 3/1625 (0.2%); server log: 0 of 1600 prefill launches contained a chunk, 0 pipelined middle chunks, reuse while the step was running = 0
+- (d) pd_prio_go (job 883051): chunk-mode decisions 3872/4074 (95.0%); server log: 886 of 4000 prefill launches contained a chunk, 471 pipelined middle chunks, reuse while the step was running = 0
+- (d) pd_prio_go+EAGLE3 (job 883051): chunk-mode decisions 3927/4114 (95.5%); server log: 868 of 4000 prefill launches contained a chunk, 485 pipelined middle chunks, reuse while the step was running = 0
+
+> [!superseded] 下一節 FINAL v2 的 (a)(d) 列被本節取代；(b)(c) 列（沿用 FINAL）仍是最終值。
 
 ## FINAL v2（2026-11-27，pyhook41；(a) job 869840、(d) job 869841；(b)(c) 沿用 FINAL 的 866941／866942）
 

@@ -11,8 +11,9 @@ print("| 負載 | 臂 | v1 @90% req/s | good tok/s | vs mixed4096 | v1 @99% req/
 print("|--|--|--:|--:|--:|--:|--:|")
 winners = {}
 def _key(wl):
-    k2 = f"F2_{wl}_poisson"
-    return k2 if (k2 in SCEN and os.path.exists(f"{R}scen_{k2}.md")) else f"F_{wl}_poisson"
+    for k2 in (f"F3_{wl}_poisson", f"F2_{wl}_poisson"):
+        if k2 in SCEN and os.path.exists(f"{R}scen_{k2}.md"): return k2
+    return f"F_{wl}_poisson"
 for wl in "abcd":
     key = _key(wl)
     if key not in SCEN: continue

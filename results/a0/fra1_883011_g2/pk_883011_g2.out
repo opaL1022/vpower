@@ -1,0 +1,58 @@
+==== jsrvm2: wl a lrates 1 2.5 5 8 rates 11 12 13 14 15 19:04:35
+== node 25a-hgpn029 2026-11-29T19:04:35+08:00 port 40230 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=a in=2048 out=256 arms=pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC rates=11 12 13 14 15 nreq=1000 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 42, 129.88 W, 1980 MHz, 0x0000000000000000
+== health2: 0,0x0000000000000001,39,89.93,1.386,1455,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+   60 s load clock 1455 MHz (record only)
+== decode-attention gate 19:05:41
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0005506607703864574, "max_rel_graph": 0.0005506607703864574, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0005787037080153823, "max_rel_graph": 0.0005787037080153823, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0005341880605556071, "max_rel_graph": 0.0009881423320621252, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 72,73,74,75,76,77,78,79 | client 80,81 ; triton 3.7.1
+== arm pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC 19:05:48 39, 0x0000000000000000
+   env: PYTHONPATH=/work/<user>/vp/pyhook41 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=/work/<user>/vp/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_PGRAPH=1 VP_PDMUX_OVERLAP=1 VP_PDMUX_LOG=/work/<user>/vp/fra1_883011_g2/pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.ctl.csv VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 VP_PD_REUSECHK=1 VP_PD_ADAPT=4 VP_PD_PIPE=1 VP_PD_SJF=1 VP_PD_CHUNK=4096 VP_PD_FENCE=4 VP_PD_DEFER=1 VP_PD_ADAPT_LOG=/work/<user>/vp/fra1_883011_g2/pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.adapt.csv  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 40230 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size -1 --enable-pdmux --pdmux-config-path /work/<user>/vp/fra1_883011_g2/pdmux.yaml --cuda-graph-bs-prefill 128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3328 3584 3840 4096 4608 5120 5632 6144 6656 7168 7680 8192 8704 9216 9728 10240 10752 11264 11776 12288 12800 13312 13824 14336 14848 15360 15872 16384  --page-size 256    (taskset -c 72,73,74,75,76,77,78,79)
+   healthy=1 after ~171 s
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.warm uses prompt slice k0
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.warm rc=0 19:09:02 Output token throughput (tok/s)=3140.68 Median TTFT (ms)=1369.21 Median TPOT (ms)=13.17 P99 ITL (ms)=21.92 
+   kernel:       1 [vp_dec_attn] calls v3 1000 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] calls v3 1 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] installed mode v3
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.solo uses prompt slice k1
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.solo rc=0 19:10:22 Output token throughput (tok/s)=266.63 Median TTFT (ms)=37.64 Median TPOT (ms)=3.61 P99 ITL (ms)=3.84 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.r1 uses prompt slice k2
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.r1 rc=0 19:15:22 Output token throughput (tok/s)=274.32 Median TTFT (ms)=47.39 Median TPOT (ms)=4.23 P99 ITL (ms)=7.91 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.r2.5 uses prompt slice k3
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.r2.5 rc=0 19:18:01 Output token throughput (tok/s)=556.17 Median TTFT (ms)=52.10 Median TPOT (ms)=5.14 P99 ITL (ms)=10.54 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.r5 uses prompt slice k4
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.r5 rc=0 19:19:24 Output token throughput (tok/s)=1234.79 Median TTFT (ms)=64.29 Median TPOT (ms)=7.74 P99 ITL (ms)=13.81 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.r8 uses prompt slice k5
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.r8 rc=0 19:20:25 Output token throughput (tok/s)=1890.49 Median TTFT (ms)=75.51 Median TPOT (ms)=10.09 P99 ITL (ms)=16.66 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.r11 uses prompt slice k6
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.r11 rc=0 19:22:21 Output token throughput (tok/s)=2733.75 Median TTFT (ms)=113.75 Median TPOT (ms)=12.69 P99 ITL (ms)=21.00 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.r12 uses prompt slice k7
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.r12 rc=0 19:24:06 Output token throughput (tok/s)=3119.78 Median TTFT (ms)=134.81 Median TPOT (ms)=14.09 P99 ITL (ms)=22.59 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.r13 uses prompt slice k8
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.r13 rc=0 19:25:46 Output token throughput (tok/s)=3316.83 Median TTFT (ms)=155.10 Median TPOT (ms)=14.71 P99 ITL (ms)=24.74 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.r14 uses prompt slice k9
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.r14 rc=0 19:27:23 Output token throughput (tok/s)=3441.77 Median TTFT (ms)=165.31 Median TPOT (ms)=15.80 P99 ITL (ms)=24.00 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.r15 uses prompt slice k10
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.r15 rc=0 19:28:54 Output token throughput (tok/s)=3716.44 Median TTFT (ms)=201.62 Median TPOT (ms)=17.12 P99 ITL (ms)=26.45 
+   lp_probe: 8 prompts -> /work/<user>/vp/fra1_883011_g2/pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.lp.json
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"407a6c41b5a44d96
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   log: [vp_pdmux] pdmux 'not compatible with overlap schedule' assertion removed
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled loop WITH decode-side overlap
+   log: [vp_pdmux] Scheduler.enable_overlap is thread-aware (prefill worker threads see False)
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled loop WITH decode-side overlap
+== compare 19:29:05
+   Traceback (most recent call last):
+     File "/work/<user>/vp/pd/x3_srv_cmp.py", line 13, in <module>
+       if j: print(f"{ph:5s} {a:24s} done={j.get('completed')} tpot_p50={j.get('median_tpot_ms', 0):.2f}ms ttft_p50={j.get('median_ttft_ms', 0):.1f}ms out_tok/s={j.get('output_throughput', 0):.0f}")
+                                           ^^^^^
+   AttributeError: 'list' object has no attribute 'get'
+38M	/work/<user>/vp/fra1_883011_g2
+== done 2026-11-29T19:29:05+08:00
+==== jsrvm2 done 19:29:05

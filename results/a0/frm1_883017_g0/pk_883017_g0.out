@@ -1,0 +1,21 @@
+==== jsrvm2: wl m lrates 1 2 3 4 rates 5 6.5 8 9.5 19:06:22
+== node 25a-hgpn039 2026-11-29T19:06:22+08:00 port 40345 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=m in=2048 out=256 arms=mixed4096_p256_v3 rates=5 6.5 8 9.5 nreq=600 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 41, 131.61 W, 1980 MHz, 0x0000000000000000
+== health2: 0,0x0000000000000001,37,80.33,1.400,1455,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+   60 s load clock 1455 MHz (record only)
+== decode-attention gate 19:07:28
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0007440476329065859, "max_rel_graph": 0.0007440476329065859, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0006097560981288552, "max_rel_graph": 0.0006097560981288552, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0005208333604969084, "max_rel_graph": 0.0010373444529250264, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 2,3,4,5,6,7,8,9 | client 10,11 ; triton 3.7.1
+== arm mixed4096_p256_v3 19:07:35 38, 0x0000000000000000
+   env: X=1 PYTHONPATH=/work/<user>/vp/pyhook41 VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 VP_PD_ADAPT_LOG=/work/<user>/vp/frm1_883017_g0/mixed4096_p256_v3.adapt.csv  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 40345 --mem-fraction-static 0.80 --context-length 9216 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size 4096 --enable-mixed-chunk  --page-size 256    (taskset -c 2,3,4,5,6,7,8,9)
+   healthy=1 after ~153 s
+   mixed4096_p256_v3.warm uses prompt slice k0
+   mixed4096_p256_v3.warm rc=0 19:10:36 Output token throughput (tok/s)=1630.42 Median TTFT (ms)=4084.06 Median TPOT (ms)=22.38 P99 ITL (ms)=80.79 
+   kernel:       1 [vp_dec_attn] calls v3 1000 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] calls v3 1 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] installed mode v3
+   mixed4096_p256_v3.solo uses prompt slice k1

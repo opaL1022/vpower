@@ -133,6 +133,15 @@ for wl, tag, pack in (("a", "fqa1", "pack_fqa.lst"), ("d", "fqm1", "pack_fqd.lst
         if wl == "a": _arms.pop(LC["me"])
         if wl == "d": _arms.pop(LC["p"])
         SCEN_C[f"F2_{wl}_poisson"] = dict(label=f"({wl}) Poisson, FINAL v2 (pyhook41; job {j}, low+v1 grid)", ref=f"{tag}_{j}_g0", arms=_arms)
+# ---- FINAL v3 (2026-11-29): (a)(d) rerun of FINAL v2 with jsrv40 (port = f(job id, GPU slot), checked free before use)
+# (d) first went out as 883017 (pack_frd.lst, jsrv40): g0 found its base port busy, stepped +5 onto g1's base, g1 hit
+# Errno 98 and its benches went to g0's server -> cancelled after 6.5 min; rerun with jsrv41 (reserved ports) = pack_fsd.lst
+for wl, tag, pack, js in (("a", "fra1", "pack_fra.lst", "jsrv40"), ("d", "fsm1", "pack_fsd.lst", "jsrv41")):
+    j = _job(pack)
+    if j:
+        SCEN_C[f"F3_{wl}_poisson"] = dict(label=f"({wl}) Poisson, FINAL v3 (pyhook41, {js} ports; job {j}, low+v1 grid)", ref=f"{tag}_{j}_g0", arms={
+            LC["m"]: (M, [f"{tag}_{j}_g0"], j), LC["me"]: (ME, [f"{tag}_{j}_g1"], j),
+            LC["p"]: (HG, [f"{tag}_{j}_g2"], j), LC["pe"]: (HGE, [f"{tag}_{j}_g3"], j)})
 SUPERSEDED = {f"C_{w}_poisson": f"> [!superseded] pd_prio_go 與 pd_prio_go+EAGLE3 兩欄被 round D (延後釋放，{w} 見上) 取代：這裡是 fence2 版（prefill 多等一個 decode 步）。mixed4096／mixed4096+EAGLE3／MuxWise 欄仍有效。"
               for w in "abcd"}
 for _w in "abcd":
@@ -143,6 +152,9 @@ for _w, _bad in (("a", "mixed4096+EAGLE3"), ("d", "pd_prio_go")):
                                         "(a) 的 mixed4096+EAGLE3 server 沒綁上，它的 bench 流量打到 (d) 的 pd_prio_go server。其餘三臂有效。")
     if f"F2_{_w}_poisson" in SCEN_C:
         SUPERSEDED[f"F_{_w}_poisson"] = f"> [!superseded] 本節（除 FINAL v2 無效的那一臂外）被 FINAL v2 ({_w})（pyhook41）取代：pyhook40 在 ({_w}) 有兩個問題（只有短 prompt 也判成切 chunk 模式；中間 chunk 提早送出擋住短 prompt）。保留作稽核。"
+for _w in "ad":
+    if f"F3_{_w}_poisson" in SCEN_C:
+        SUPERSEDED[f"F2_{_w}_poisson"] = SUPERSEDED.get(f"F2_{_w}_poisson", "") + f"\n\n> [!superseded] 本節被 FINAL v3 ({_w}) 取代（同組態、同節點四臂重跑，job ID＋GPU 序號決定且先檢查／保留的 port）。保留作稽核。"
 for _k in ("C_a_gamma", "C_d_gamma", "C2_a_ngram", "C2_b_ngram", "C2_c_ngram", "C3_c_overlap", "E_a_native", "E_c_native"):
     SUPERSEDED[_k] = "> [!note] 本節的 pd_prio_go 系列臂是 fence2 版（round D 只重跑了 Poisson (a)～(d)），TTFT 偏高約一個 decode 步。"
 SCEN.update(SCEN_C)

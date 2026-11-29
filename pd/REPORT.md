@@ -1,8 +1,52 @@
-# 同卡 PD 分離：收斂報告（H200，Qwen3-30B-A3B FP8，2026-11-24）
+# 同卡 PD 分離：收斂報告（H200，Qwen3-30B-A3B FP8，2026-11-24；最終結果 2026-11-29）
 
 - 依據：`pd/A0.md`（serving）、`pd/MEASURE.md`（microbench 與機制）、`pd/ENERGY_MODEL.md`（能量）、`pd/PORT_SPEC.md`（既有系統）、`pd/ARCH_PLAN.md`（決策紀錄）。本頁只做彙整，數字以原頁為準。
 - 標記：【已證】＝直接量到；【推論】＝由量到的數字推出、沒有獨立驗證。
 - 單位：goodput 指 tight SLO（7.5×solo 的 TTFT 與 per-request TPOT）下 90% 達標的最大 rate，單位 req/s。比較都在同一個 job、同一個節點內做。
+
+## 0. 最終結果（2026-11-29，FINAL v3；取代第 1 節的數字表）
+
+- 依據：`pd/SCENARIOS.md` 的「FINAL v3」節、`results/a0/final_summary.md`。
+- 設定：真實文本，每個 rate 用不重疊的 prompt 段。每個負載一個 4 卡 job，四臂同 job 同節點。PD 臂是 pyhook41（延後釋放、新等待方式、依最近 5 秒長短混合才切 4,096 chunk＋短 prompt 優先）。
+- job：(a) 883011、(b) 866941、(c) 866942、(d) 883051。(a)(d) 重跑後與上一輪差 <0.2%。
+- 成績 % 都相對同 job 的 mixed4096，正值代表較好。
+
+| 負載 | 臂 | v1 @90% req/s | good tok/s | @90% | @99% |
+|--|--|--:|--:|--:|--:|
+| (a) 2048/256 | mixed4096 | 15.49 | 3,965 | 基準 | 基準 |
+| | mixed4096+EAGLE3 | 18.47 | 4,728 | +19.2% | +19.7% |
+| | pd_prio_go | 12.88 | 3,297 | −16.8% | −28.7% |
+| | pd_prio_go+EAGLE3 | 14.17 | 3,628 | −8.5% | −42.4% |
+| (b) 512/512 | mixed4096 | 24.43 | 12,508 | 基準 | 基準 |
+| | mixed4096+EAGLE3 | 29.98 | 15,350 | +22.7% | +17.0% |
+| | pd_prio_go | 20.87 | 10,685 | −14.6% | −29.8% |
+| | pd_prio_go+EAGLE3 | 19.95 | 10,214 | −18.3% | −34.8% |
+| (c) 8192/256 | mixed4096 | 3.34 | 855 | 基準 | 基準 |
+| | mixed4096+EAGLE3 | 4.07 | 1,042 | +21.9% | +34.6% |
+| | pd_prio_go | 3.57 | 914 | +6.9% | +44.0% |
+| | pd_prio_go+EAGLE3 | 4.04 | 1,034 | +21.0% | +44.0% |
+| (d) 80% 512＋20% 8192 | mixed4096 | 8.31 | 2,127 | 基準 | 基準 |
+| | mixed4096+EAGLE3 | 8.24 | 2,109 | −0.8% | +0.0% |
+| | pd_prio_go | 7.85 | 2,010 | −5.5% | +317%（門檻效應） |
+| | pd_prio_go+EAGLE3 | 7.69 | 1,969 | −7.5% | +300%（門檻效應） |
+
+| SLO 家族 | (a) | (b) | (c) | (d) |
+|--|--|--|--|--|
+| v1 @90% | mixed+E3 +19% | mixed+E3 +23% | 平手（mixed+E3 對 PD+E3 +0.7%） | 平手（mixed 對 mixed+E3 +0.8%） |
+| v1 @99% | mixed+E3 +20% | mixed+E3 +17% | PD 兩臂，比 mixed +44% | pd_prio_go |
+| joint @90%／@99% | pd_prio_go +57%／+60% | pd_prio_go +52%／+55% | pd_prio_go +95%／+98% | pd_prio_go +48%／+198% |
+| Sarathi P99 TBT ≤5·T_iter | pd_prio_go +46% | pd_prio_go +39% | pd_prio_go +84% | pd_prio_go +40% |
+| deadline k=3 @90% | PD+E3 +17% | PD+E3 +5% | PD+E3 +14% | PD+E3 +26% |
+
+（勝者欄的 % 是勝者對第二名。）
+
+- **吞吐（v1）：** colocate 加 EAGLE3 在 (a)(b) 最強。長 prompt 的 (c) 是 PD+EAGLE3 與它打平。不加 spec 時，PD 只在 (c) 贏 colocate（+6.9%）。
+- **TBT 尾巴與 deadline 類 SLO：** 同卡 PD 在四種負載全勝。joint、Sarathi ≤5 由 pd_prio_go 拿下，deadline k=3 由 PD+EAGLE3 拿下。
+- **(d) @99% 的 +300% 要打折看：** mixed4096 在 1～3 req/s 的達成率都約 0.99，剛好壓在門檻上。實際的差距是 PD 到 4 req/s 都穩穩過 99%，colocate 一直貼著門檻。
+- joint／Sarathi 是整點判定，有門檻效應（見 SCENARIOS 開頭）：倍數大，不代表分布差距一樣大。
+- 能量與容量的結論不變：同 rate 下每 request 焦耳差 1～5%，過載容量差 3% 以內。差別仍在延遲怎麼分配。
+
+> [!superseded] 2026-11-29：第 1 節的數字表（pd_prio_go_v3，round K／851817）被第 0 節的 FINAL v3 取代。第 1 節的機制與能量說明仍有效。
 
 ## 1. 一句話結論
 

@@ -142,6 +142,36 @@ for wl, tag, pack, js in (("a", "fra1", "pack_fra.lst", "jsrv40"), ("d", "fsm1",
         SCEN_C[f"F3_{wl}_poisson"] = dict(label=f"({wl}) Poisson, FINAL v3 (pyhook41, {js} ports; job {j}, low+v1 grid)", ref=f"{tag}_{j}_g0", arms={
             LC["m"]: (M, [f"{tag}_{j}_g0"], j), LC["me"]: (ME, [f"{tag}_{j}_g1"], j),
             LC["p"]: (HG, [f"{tag}_{j}_g2"], j), LC["pe"]: (HGE, [f"{tag}_{j}_g3"], j)})
+# ---- FINAL v3 side sections (2026-11-30): gamma / ngram / overlap / native PD rerun with the final PD (pyhook41, jsrv41)
+for wl, tag, pack in (("a", "fua1", "pack_fua.lst"), ("d", "ftm1", "pack_ftd.lst")):
+    j = _job(pack)
+    if j:
+        SCEN_C[f"F3_{wl}_gamma"] = dict(label=f"({wl}) gamma CV4, FINAL v3 (pyhook41; job {j})", ref=f"{tag}_{j}_g0", arms={
+            LC["m"]: (M, [f"{tag}_{j}_g0"], j), LC["me"]: (ME, [f"{tag}_{j}_g1"], j),
+            LC["p"]: (HG, [f"{tag}_{j}_g2"], j), LC["pe"]: (HGE, [f"{tag}_{j}_g3"], j)})
+HGN = "pdpriogo_p256_v3_kE_kN8_kL_kI_kV4096_kO_kX4_kC"
+for wl, pack in (("a", "pack_fwab.lst"), ("b", "pack_fwab.lst"), ("c", "pack_fwc.lst")):
+    j = _job(pack)
+    if j:
+        t = f"fw{wl}1"
+        SCEN_C[f"F3_{wl}_ngram"] = dict(label=f"({wl}) Poisson ngram, FINAL v3 (pyhook41; job {j})", ref=f"{t}_{j}_g0", ref_stem=CK, arms={
+            "chunk4096": (CK, [f"{t}_{j}_g0"], j), "chunk4096+ngram": (CKN, [f"{t}_{j}_g1"], j),
+            "pd_prio_go": (HG, [f"{t}_{j}_g2"], j), "pd_prio_go+ngram": (HGN, [f"{t}_{j}_g3"], j)})
+j = _job("pack_fyc.lst")
+if j:   # (c) overlap A/B with a same-job mixed4096 control (thresholds from that control's solo)
+    SCEN_C["F3_c_overlap"] = dict(label=f"(c) Poisson overlap A/B, FINAL v3 (pyhook41; job {j})", ref=f"fyc1_{j}_g2", arms={
+        "mixed4096": (M, [f"fyc1_{j}_g2"], j), "pd_prio_g": ("pdpriog_p256_v3_kE", [f"fyc1_{j}_g0"], j),
+        "pd_prio_go": ("pdpriogo_p256_v3_kE_kL_kI", [f"fyc1_{j}_g1"], j)})
+for wl, pack in (("a", "pack_fza.lst"), ("c", "pack_fzc.lst")):
+    j = _job(pack)
+    if j:
+        t = f"fz{wl}1"
+        SCEN_C[f"F3_{wl}_native"] = dict(label=f"({wl}) Poisson, native SGLang PD on one GPU, FINAL v3 (pyhook41; job {j})", ref=f"{t}_{j}_g0", arms={
+            "mixed4096": (M, [f"{t}_{j}_g0"], j), "pd_prio_go": (HG, [f"{t}_{j}_g1"], j),
+            "native_pd_mps50": ("npdmps50_p256_v3", [f"{t}_{j}_g2"], j), "native_pd_timeslice": ("npd_p256_v3", [f"{t}_{j}_g3"], j)})
+        j2 = _job("pack_fz2c.lst") if wl == "c" else None
+        if j2:   # 885394 hit the time limit before MPS50's 2.25/3 req/s points; filled by a 1-GPU job on another node
+            SCEN_C["F3_c_native"]["arms"]["native_pd_mps50"] = ("npdmps50_p256_v3", [f"{t}_{j}_g2", f"fz2c1_{j2}_g0"], f"{j}+{j2}")
 SUPERSEDED = {f"C_{w}_poisson": f"> [!superseded] pd_prio_go 與 pd_prio_go+EAGLE3 兩欄被 round D (延後釋放，{w} 見上) 取代：這裡是 fence2 版（prefill 多等一個 decode 步）。mixed4096／mixed4096+EAGLE3／MuxWise 欄仍有效。"
               for w in "abcd"}
 for _w in "abcd":
@@ -157,4 +187,8 @@ for _w in "ad":
         SUPERSEDED[f"F2_{_w}_poisson"] = SUPERSEDED.get(f"F2_{_w}_poisson", "") + f"\n\n> [!superseded] 本節被 FINAL v3 ({_w}) 取代（同組態、同節點四臂重跑，job ID＋GPU 序號決定且先檢查／保留的 port）。保留作稽核。"
 for _k in ("C_a_gamma", "C_d_gamma", "C2_a_ngram", "C2_b_ngram", "C2_c_ngram", "C3_c_overlap", "E_a_native", "E_c_native"):
     SUPERSEDED[_k] = "> [!note] 本節的 pd_prio_go 系列臂是 fence2 版（round D 只重跑了 Poisson (a)～(d)），TTFT 偏高約一個 decode 步。"
+for _old, _new in (("C_a_gamma", "F3_a_gamma"), ("C_d_gamma", "F3_d_gamma"), ("C2_a_ngram", "F3_a_ngram"), ("C2_b_ngram", "F3_b_ngram"),
+                   ("C2_c_ngram", "F3_c_ngram"), ("C3_c_overlap", "F3_c_overlap"), ("E_a_native", "F3_a_native"), ("E_c_native", "F3_c_native")):
+    if _new in SCEN_C:
+        SUPERSEDED[_old] = f"> [!superseded] 本節被 {_new}（FINAL v3，最終 PD 版 pyhook41）取代；這裡的 PD 臂是 fence2 版。保留作稽核。"
 SCEN.update(SCEN_C)

@@ -1,4 +1,4 @@
-# SCENARIOS：各臂在不同負載、到達過程、SLO 定義下的勝負（2026-11-29，FINAL v3 最終版）
+# SCENARIOS：各臂在不同負載、到達過程、SLO 定義下的勝負（2026-11-30，FINAL v3 最終版，含附屬各節）
 
 由 `src/pd/scenarios_table.py` 從 `results/a0/scen_*.md` 產生。後者由 `src/pd/scen_all.py` 呼叫 `src/pd/score_multi.py` 產生，情境定義在 `src/pd/scen_defs.py`。
 
@@ -70,6 +70,47 @@
 - (d) pd_prio_go+EAGLE3 (job 883051): chunk-mode decisions 3927/4114 (95.5%); server log: 868 of 4000 prefill launches contained a chunk, 485 pipelined middle chunks, reuse while the step was running = 0
 
 > [!superseded] 下一節 FINAL v2 的 (a)(d) 列被本節取代；(b)(c) 列（沿用 FINAL）仍是最終值。
+
+## FINAL v3 附屬各節（2026-11-30；gamma、ngram、overlap、原生 PD 全部改用最終 PD 版 pyhook41＋jsrv41）
+
+- 舊的 round C／C2／C3／E 各節標為 superseded，保留作稽核。
+- job：
+  - gamma (a) 885336、gamma (d) 885315。
+  - ngram (a)(b) 885416（885349 落在 hgpn009 健康檢查不過，已重送）、ngram (c) 885351。
+  - overlap (c) 885371。
+  - 原生 PD (a) 885393、原生 PD (c) 885394。885394 撞到時間上限，只缺 MPS50 臂的 2.25 與 3 req/s，由 1 卡的 885482 在另一節點補上。
+  - hgpn009 有 HW power brake（reasons 0x88），已加入排除清單。
+- 每節都是同 job 的各臂互比（原生 PD (c) 的 MPS50 臂例外，見上）。勝者欄的 % 是勝者對第二名。
+
+| 節 | v1 @90% | joint @90% | Sarathi ≤5·T_iter | deadline k=3 |
+|--|--|--|--|--|
+| gamma (a) | mixed4096 2.56，PD 1.24（−52%） | PD 1.07，colocate <0.5 | PD 1.50，colocate <0.5 | PD 1.29，colocate <0.5 |
+| gamma (d) | 全部 <0.25（判不出） | 判不出 | PD 0.75，colocate <0.25 | 判不出 |
+| ngram (a) | chunk+ngram 15.17（對 chunk4096 +6.3%）；PD+ngram 12.04 | 判不出（沒有低段網格） | 判不出 | 判不出 |
+| ngram (b) | PD+ngram 23.61（對 chunk4096 +5.8%）；chunk+ngram <20（網格太高） | 判不出 | 判不出 | 判不出 |
+| ngram (c) | chunk+ngram 4.12（+34%）、PD+ngram 4.03（+31%），差 2% | 判不出 | 判不出 | PD+ngram 3.30 勝 |
+| overlap (c) | 平手：有 overlap 3.49、沒有 3.45（+1.2%），都比 mixed 高約 4～5% | 判不出 | 判不出 | 判不出 |
+| 原生 PD (a) | mixed 15.51；PD 12.76；原生 MPS50 8.08（−48%）、timeslice 6.32（−59%） | PD 8.30，勝原生 MPS50 8.04（+3%） | PD 9.50，勝 MPS50 9.00（+6%） | PD 8.29 勝 |
+| 原生 PD (c) | PD 3.57（對 mixed +9.8%）；原生兩臂約 1.78（−45%） | **原生 MPS50 1.76，勝 PD 1.07** | **原生 MPS50 2.00，勝 PD 1.38** | PD 2.05 勝 |
+
+- **gamma (d) 要看同 rate 的達標率**，因為四臂連 0.25 req/s 都沒到 90%（爆發到達時長 prompt 成群湧入）。v1 達標率：
+
+| rate (req/s) | 0.25 | 0.5 | 1 | 2 |
+|--|--:|--:|--:|--:|
+| mixed4096 | 0.77 | 0.75 | 0.67 | 0.59 |
+| mixed4096+EAGLE3 | 0.77 | 0.75 | 0.66 | 0.58 |
+| pd_prio_go | 0.88 | 0.88 | 0.91 | 0.68 |
+| pd_prio_go+EAGLE3 | 0.88 | 0.86 | 0.86 | 0.68 |
+
+  - fence2 版（round C）的 PD 在每個 rate 都略輸 colocate（例如 0.25 req/s：0.78 對 0.81）。最終版每個 rate 都贏 9～24 個百分點：切 chunk＋短 prompt 優先在爆發時救回了短 prompt。
+  - 低段每點只有 120 個 request，0.88 對 0.91 這種差距算雜訊。
+- **gamma (a)** 與 round C 幾乎相同：最終版在 (a) 不切 chunk，只差延後釋放。
+- **原生 PD (c) 的 joint／Sarathi：** 原生 PD＋MPS50 這次贏。但這是門檻附近的整點判定。
+  - 11-26 的 re-check（J_c_joint）是 1.05 對 1.07，平手。
+  - 改用逐 token 的 TBT 計法時，pd_prio_go 是 joint 1.88、Sarathi 2.38，反而勝過原生 PD＋MPS50 的 1.76／2.00。
+  - 所以這兩格判為「門檻效應、勝負不穩定」，不當作原生 PD 的優勢。原生 PD 的 v1 在兩種負載都低 45～59%。
+- **ngram：** 沒有低段網格，所以 TBT 家族都判不出，只當投機解碼的旁證。EAGLE3（FINAL v3 主表）在 (a)(b)(c) 都比 ngram 高。
+- **overlap：** 在 (c) 是平手（+1.2%），與 round C 的 C3（−1.4%）一致。overlap 讓 TPOT 變低、TTFT 變高，兩者在 v1 上抵消（見 REPORT 第 4 節）。
 
 ## FINAL v2（2026-11-27，pyhook41；(a) job 869840、(d) job 869841；(b)(c) 沿用 FINAL 的 866941／866942）
 

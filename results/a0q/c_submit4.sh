@@ -5,7 +5,7 @@
 # (pair) is only started when two queue slots are free, so both jobs are submitted back to back and start together.
 # Keeps at most MAXJ (3) of my jobs in the queue (running + pending). No set -e (repo rule).
 D=/home/<user>/Documents/vpower/results/a0q; Q=${1:-$D/c_queue.txt}; LOG=$D/submitted_pack.txt; P=$D/packfiles/final
-MAXJ=${MAXJ:-3}; EX="25a-hgpn006,25a-hgpn007,25a-hgpn010,25a-hgpn012,25a-hgpn[101-177]"
+MAXJ=${MAXJ:-3}; EX="25a-hgpn006,25a-hgpn007,25a-hgpn009,25a-hgpn010,25a-hgpn012,25a-hgpn[101-177]"
 mkdir -p $D/nodes2
 while [ -s $Q ]; do
   n=$(timeout 60 ssh -o BatchMode=yes nano4 'squeue -h -u $USER | wc -l' 2>/dev/null)

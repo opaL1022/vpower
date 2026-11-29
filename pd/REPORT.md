@@ -46,6 +46,17 @@
 - joint／Sarathi 是整點判定，有門檻效應（見 SCENARIOS 開頭）：倍數大，不代表分布差距一樣大。
 - 能量與容量的結論不變：同 rate 下每 request 焦耳差 1～5%，過載容量差 3% 以內。差別仍在延遲怎麼分配。
 
+- **附屬各節（11-30，全部改用最終 PD 版重跑，詳見 SCENARIOS「FINAL v3 附屬各節」）：**
+  - **gamma（爆發到達，CV4）：**
+    - (d) 翻盤了。PD 在每個 rate 的 v1 達標率都比 colocate 高 9～24 個百分點；fence2 版是略輸。
+    - (a) 跟以前一樣：v1 是 colocate 贏，PD −52%；TBT 類家族是 PD 贏。
+  - **原生 SGLang PD 單卡版：**
+    - v1 比 colocate 低 45～59%。
+    - (a) 的 joint／Sarathi 由我們的 PD 贏，+3%／+6%。
+    - (c) 的 joint／Sarathi 這次是原生 PD＋MPS50 贏（1.76 對 1.07）。但這是門檻效應：11-26 的 re-check 是平手；改用逐 token 計 TBT 時是我們贏（1.88 對 1.76）。
+  - **ngram：** 只當旁證，因為沒有低段網格，TBT 家族都判不出。EAGLE3 都比 ngram 好。
+  - **overlap：** (c) 的 v1 是平手（+1.2%）。
+
 > [!superseded] 2026-11-29：第 1 節的數字表（pd_prio_go_v3，round K／851817）被第 0 節的 FINAL v3 取代。第 1 節的機制與能量說明仍有效。
 
 ## 1. 一句話結論

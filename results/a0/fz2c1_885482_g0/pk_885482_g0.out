@@ -1,0 +1,35 @@
+==== jsrvm2: wl c lrates  rates 2.25 3 06:03:44
+== node 25a-hgpn008 2026-11-30T06:03:44+08:00 port 19640 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=c in=8192 out=256 arms=npdmps50_p256_v3 rates=2.25 3 nreq=300 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 42, 305.45 W, 1980 MHz, 0x0000000000000000
+== health2: 0,0x0000000000000001,37,82.32,1.405,1455,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+   60 s load clock 1455 MHz (record only)
+== decode-attention gate 06:04:47
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.00046296295477077365, "max_rel_graph": 0.00046296295477077365, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0005952381179668009, "max_rel_graph": 0.0005952381179668009, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0006313131307251751, "max_rel_graph": 0.0011210762895643711, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 24,25,26,27,28,80,81,82 | client 83,84 ; triton 3.7.1
+== arm npdmps50_p256_v3 06:04:54 37, 0x0000000000000000
+   env: X=1 PYTHONPATH=/work/<user>/vp/pyhook41 VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 VP_PD_ADAPT_LOG=/work/<user>/vp/fz2c1_885482_g0/npdmps50_p256_v3.adapt.csv  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 19640 --mem-fraction-static 0.80 --context-length 9216 --max-running-requests 256 --disable-radix-cache   --page-size 256    (taskset -c 24,25,26,27,28,80,81,82)
+   MPS daemon (user, pipe dir private):  ; prefill 50% decode 50%
+   native PD: prefill :19641 (bootstrap 19643, mem 0.28) decode :19642 (mem 0.88) router :19640 backend nixl
+   prefill server healthy after ~186 s: max_total_num_tokens=105728
+   decode server healthy after ~96 s: max_total_num_tokens=611840
+   healthy=1 after ~15 s
+   npdmps50_p256_v3.warm uses prompt slice k0
+   npdmps50_p256_v3.warm rc=0 06:10:29 Output token throughput (tok/s)=725.29 Median TTFT (ms)=12749.14 Median TPOT (ms)=13.13 P99 ITL (ms)=30.24 
+   npdmps50_p256_v3.solo uses prompt slice k1
+   npdmps50_p256_v3.solo rc=0 06:12:51 Output token throughput (tok/s)=133.21 Median TTFT (ms)=280.01 Median TPOT (ms)=6.43 P99 ITL (ms)=22.69 
+   npdmps50_p256_v3.r2.25 uses prompt slice k2
+   npdmps50_p256_v3.r2.25 rc=0 06:15:31 Output token throughput (tok/s)=564.44 Median TTFT (ms)=1021.46 Median TPOT (ms)=10.72 P99 ITL (ms)=26.47 
+   npdmps50_p256_v3.r3 uses prompt slice k3
+   npdmps50_p256_v3.r3 rc=0 06:17:39 Output token throughput (tok/s)=728.72 Median TTFT (ms)=4570.63 Median TPOT (ms)=11.65 P99 ITL (ms)=27.89 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"434453f26f7643fb
+== compare 06:17:56
+   r3    npdmps50_p256_v3         done=300 tpot_p50=11.65ms ttft_p50=4570.6ms out_tok/s=729
+   solo  npdmps50_p256_v3         done=64 tpot_p50=6.43ms ttft_p50=280.0ms out_tok/s=133
+   warm  npdmps50_p256_v3         done=64 tpot_p50=13.13ms ttft_p50=12749.1ms out_tok/s=725
+5.4M	/work/<user>/vp/fz2c1_885482_g0
+== done 2026-11-30T06:17:56+08:00
+==== jsrvm2 done 06:17:56

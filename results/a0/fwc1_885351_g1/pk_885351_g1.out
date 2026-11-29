@@ -1,0 +1,41 @@
+==== jsrvm2: wl c lrates  rates 2.5 3 3.5 4 4.5 05:00:12
+== node 25a-hgpn014 2026-11-30T05:00:12+08:00 port 17025 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=c in=8192 out=256 arms=chunk4096_p256_v3_kN8 rates=2.5 3 3.5 4 4.5 nreq=500 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 41, 138.46 W, 1980 MHz, 0x0000000000000000
+== health2: 0,0x0000000000000001,38,96.95,1.421,1455,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+   60 s load clock 1455 MHz (record only)
+== decode-attention gate 05:01:17
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0006793478387407959, "max_rel_graph": 0.0006793478387407959, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0006281406967900693, "max_rel_graph": 0.0006281406967900693, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0006127451197244227, "max_rel_graph": 0.0005411255406215787, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 10,11,12,13,14,15,16,17 | client 18,19 ; triton 3.7.1
+== arm chunk4096_p256_v3_kN8 05:01:25 39, 0x0000000000000000
+   env: X=1 PYTHONPATH=/work/<user>/vp/pyhook41 VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 VP_PD_ADAPT_LOG=/work/<user>/vp/fwc1_885351_g1/chunk4096_p256_v3_kN8.adapt.csv  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 17025 --mem-fraction-static 0.80 --context-length 9216 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size 4096  --page-size 256  --speculative-algorithm NGRAM --speculative-num-draft-tokens 8 --speculative-ngram-max-bfs-breadth 1  (taskset -c 10,11,12,13,14,15,16,17)
+   healthy=1 after ~159 s
+   chunk4096_p256_v3_kN8.warm uses prompt slice k0
+   chunk4096_p256_v3_kN8.warm rc=0 05:04:34 Output token throughput (tok/s)=1269.89 Median TTFT (ms)=4453.75 Median TPOT (ms)=28.41 P99 ITL (ms)=47.50 
+   kernel:       1 [vp_dec_attn] installed mode v3
+   chunk4096_p256_v3_kN8.solo uses prompt slice k1
+   chunk4096_p256_v3_kN8.solo rc=0 05:05:40 Output token throughput (tok/s)=347.09 Median TTFT (ms)=147.76 Median TPOT (ms)=2.11 P99 ITL (ms)=6.67 
+   chunk4096_p256_v3_kN8.r2.5 uses prompt slice k2
+   chunk4096_p256_v3_kN8.r2.5 rc=0 05:09:26 Output token throughput (tok/s)=638.53 Median TTFT (ms)=160.49 Median TPOT (ms)=5.08 P99 ITL (ms)=70.83 
+   chunk4096_p256_v3_kN8.r3 uses prompt slice k3
+   chunk4096_p256_v3_kN8.r3 rc=0 05:12:31 Output token throughput (tok/s)=798.74 Median TTFT (ms)=165.65 Median TPOT (ms)=7.06 P99 ITL (ms)=138.45 
+   chunk4096_p256_v3_kN8.r3.5 uses prompt slice k4
+   chunk4096_p256_v3_kN8.r3.5 rc=0 05:15:19 Output token throughput (tok/s)=897.99 Median TTFT (ms)=180.95 Median TPOT (ms)=8.78 P99 ITL (ms)=151.73 
+   chunk4096_p256_v3_kN8.r4 uses prompt slice k5
+   chunk4096_p256_v3_kN8.r4 rc=0 05:17:48 Output token throughput (tok/s)=1037.66 Median TTFT (ms)=197.64 Median TPOT (ms)=11.65 P99 ITL (ms)=155.32 
+   chunk4096_p256_v3_kN8.r4.5 uses prompt slice k6
+   chunk4096_p256_v3_kN8.r4.5 rc=0 05:20:00 Output token throughput (tok/s)=1185.75 Median TTFT (ms)=252.26 Median TPOT (ms)=21.22 P99 ITL (ms)=305.45 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"cc7777147c964bea
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   log: [vp_dec_attn] installed mode v3 v6 max SM 64 v6 cfg 1402 flags 1 (BLOCK_N 128, warps 4, stages 2, min bs 32)
+== compare 05:20:09
+   r3    chunk4096_p256_v3_kN8    done=500 tpot_p50=7.06ms ttft_p50=165.7ms out_tok/s=799
+   r4    chunk4096_p256_v3_kN8    done=500 tpot_p50=11.65ms ttft_p50=197.6ms out_tok/s=1038
+   solo  chunk4096_p256_v3_kN8    done=64 tpot_p50=2.11ms ttft_p50=147.8ms out_tok/s=347
+   warm  chunk4096_p256_v3_kN8    done=64 tpot_p50=28.41ms ttft_p50=4453.7ms out_tok/s=1270
+17M	/work/<user>/vp/fwc1_885351_g1
+== done 2026-11-30T05:20:10+08:00
+==== jsrvm2 done 05:20:10

@@ -12,9 +12,9 @@ import sys
 WL = {"a": "fixed:2048:256", "b": "fixed:512:512", "d": "mix:512:4096:0.2:256"}
 SLOT = {"a": 3072, "b": 3072, "d": 4608}          # per-slot context (PD_PARAMS.md section 2, unchanged)
 # ---- frozen in PD_PARAMS_s2.md (do not edit after the freeze commit) ----
-PU, GATE, TAIL = None, None, 16
+PU, GATE, TAIL, BUDGET = 256, 0, 16, None
 SHORT_MAX, LONG_MIN, CHUNK, PEND_MAX = 1024, 2048, 2048, 16384
-WINDOW, AGING = None, None
+WINDOW, AGING = 20.0, 2.0
 # -------------------------------------------------------------------------
 PD = {
     "pd": "",
@@ -24,9 +24,9 @@ PD = {
 
 
 def pd_common():
-    assert None not in (PU, GATE, WINDOW, AGING), "PD constants not frozen yet"
+    assert None not in (PU, GATE, BUDGET, WINDOW, AGING), "PD constants not frozen yet"
     return (f"--nd 32 --tail {TAIL} --short-max {SHORT_MAX} --long-min {LONG_MIN} --chunk {CHUNK} --pend-max {PEND_MAX} "
-            f"--window {WINDOW:g} --aging {AGING:g} --pu {PU} --gate {GATE}")
+            f"--window {WINDOW:g} --aging {AGING:g} --pu {PU} --gate {GATE} --budget {BUDGET}")
 
 
 def baseline(arm, wk):

@@ -29,6 +29,11 @@ def agg(rs):
     return A
 def ncu(arm):
     p = os.path.join(d, f"ncu_{arm}.csv")
+    if not os.path.exists(p):
+        v = [x for x in (ncu1(os.path.join(d, f"ncu_{arm}_{i}.csv")) for i in (1, 2, 3)) if x]
+        return statistics.median(v) if v else None
+    return ncu1(p)
+def ncu1(p):
     if not os.path.exists(p): return None
     h = None; rd = 0.0; n = 0
     for r in csv.reader(open(p)):
@@ -37,7 +42,7 @@ def ncu(arm):
             x = dict(zip(h, r)); rd += float(x["dram__bytes_read.sum"].replace(",", "")); n += 1
     return rd / 1e6 if n else None
 
-A = agg(rows("full_dg4.csv")); A5 = agg(rows("s_dg5.csv"))
+A = agg(rows("full_dg4.csv") or rows("full.csv")); A5 = agg(rows("s_dg5.csv"))
 med = lambda v: statistics.median(v) if v else float("nan")
 rng = lambda v: (max(v) - min(v)) if v else float("nan")
 tD, tP = med(A["D132"]["period_d_us"]), med(A["P132"]["period_d_us"])
@@ -49,7 +54,7 @@ def E(arm, a):
 BS = (ncu("S_dis") or float("nan")); BM = ncu("M132") or float("nan")
 print("| arm | decode us (range) | prefill us (range) | period us | E | DRAM read MB (ncu, 1 launch) | multicast catch | SM MHz | W | check |")
 print("|--|--:|--:|--:|--:|--:|--:|--:|--:|--|")
-order = ["D132", "P132", "M132", "Dg", "Pg", "S_dis", "S_ali"] + [f"C{k}_{m}" for k in (2, 3, 4) for m in ("ctl", "nowait", "lock", "lock2")]
+order = ["D132", "P132", "M132", "Dg", "Pg", "S_dis", "S_ali"] + [f"C{k}_{m}" for k in (2, 3, 4) for m in ("ctl", "nowait", "lock", "lock2", "lockL")]
 for arm in order:
     if arm not in A: continue
     a = A[arm]

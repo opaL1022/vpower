@@ -194,7 +194,7 @@ __global__ void __launch_bounds__(160, 1) k_clu(const __grid_constant__ CUtensor
   const unsigned rank = crank(), K = blockDim.x ? 0 : 0;  (void)K;
   unsigned csize; asm volatile("mov.u32 %0, %%cluster_nctarank;" : "=r"(csize));
   if (threadIdx.x == 0) {
-    for (int s = 0; s < S; ++s) { bar_init(L.full + 8 * s, 1); bar_init(L.empty + 8 * s, (mode == 5 && crank() == 0) ? 4 * csz0() : 4); }
+    for (int s = 0; s < S; ++s) { bar_init(L.full + 8 * s, 1); bar_init(L.empty + 8 * s, ((mode == 5 || mode == 6) && crank() == 0) ? 4 * csz0() : 4); }
     for (int r = 0; r < 128; ++r) *(volatile unsigned*)(sm + (L.req - s32(sm)) + 4 * r) = 0;
     *(volatile unsigned*)(sm + (L.issued - s32(sm))) = 0;
     for (int r = 0; r < 9; ++r) *(volatile unsigned*)(sm + (L.mail - s32(sm)) + 4 * r) = 0;   // mail[8], prog
@@ -238,7 +238,7 @@ __global__ void __launch_bounds__(160, 1) k_clu(const __grid_constant__ CUtensor
           }
           if (mask == 1) tma2d(st, &mW, kt * BK, e * NN + nt * BN, fb);
           else tma2d_mc(st, &mW, kt * BK, e * NN + nt * BN, fb, mask);
-          if (mode == 1 || mode == 2) for (unsigned r = 1; r < csize; ++r) rst(mapa(L.prog, r), want);
+          if (mode == 1 || mode == 2 || mode == 6) for (unsigned r = 1; r < csize; ++r) rst(mapa(L.prog, r), want);
         }
       } else if (mode == 5) {   // CUTLASS-style multicast pipeline: W arrives from rank 0; consumers release to rank 0's empty
         for (unsigned seq = 0; seq < T; ++seq) {
@@ -248,6 +248,17 @@ __global__ void __launch_bounds__(160, 1) k_clu(const __grid_constant__ CUtensor
           bar_expect(fb, WT + ABYTES);
           tma2d(st + WT, &mAp, kt * BK, e * arpe_p + (rank - 1) * MTP * 16, fb);
           ++n_mc;
+        }
+      } else if (mode == 6) {   // control: lock2 pacing, prefill self-loads each tile right after rank 0 issued it
+        for (unsigned seq = 0; seq < T; ++seq) {
+          int e, nt, kt; coord(seq, e, nt, kt);
+          const unsigned s = seq % S, st = L.base + s * STG, fb = L.full + 8 * s;
+          if (seq >= (unsigned)S) bar_wait(L.empty + 8 * s, ((seq / S) + 1) & 1);
+          bar_expect(fb, WT + ABYTES);
+          tma2d(st + WT, &mAp, kt * BK, e * arpe_p + (rank - 1) * MTP * 16, fb);
+          while (lld(L.prog) <= seq) { }
+          tma2d(st, &mW, kt * BK, e * NN + nt * BN, fb);
+          ++n_self;
         }
       } else if (mode == 3) {
         for (unsigned seq = 0; seq < T; ++seq) {
@@ -319,7 +330,7 @@ __global__ void __launch_bounds__(160, 1) k_clu(const __grid_constant__ CUtensor
           bar_wait(L.full + 8 * s, (seq / S) & 1);
           consume<MTP>(st, st + WT, acc, warp, lane);
           release_slot(L.empty + 8 * s, lane);
-          if (mode == 5 && lane == 0) remote_arrive(mapa(L.empty + 8 * s, 0));
+          if ((mode == 5 || mode == 6) && lane == 0) remote_arrive(mapa(L.empty + 8 * s, 0));
         }
         epilogue<MTP>(acc, outP, (size_t)e * orpe_p + (rank - 1) * MTP * 16, nt * BN, warp, lane);
       }
@@ -508,7 +519,9 @@ int main(int argc, char** argv) {
                              {"S_dis", 6, 0, 0}, {"S_ali", 5, 0, 0}};
     static char nm[3][3][16];
     static char nm2[3][2][16], nm5[3][16];
+    static char nm6[3][16];
     for (int K : {2, 3, 4}) { snprintf(nm5[K - 2], 16, "C%d_lock2", K); list.push_back({nm5[K - 2], 7, K, 5}); }
+    for (int K : {2, 3, 4}) { snprintf(nm6[K - 2], 16, "C%d_lockL", K); list.push_back({nm6[K - 2], 7, K, 6}); }
     for (int K : {2, 3, 4}) for (int mode : {0, 1, 2}) {
       snprintf(nm[K - 2][mode], 16, "C%d_%s", K, mode == 0 ? "ctl" : mode == 1 ? "nowait" : "lock");
       list.push_back({nm[K - 2][mode], 7, K, mode});
@@ -541,7 +554,8 @@ int main(int argc, char** argv) {
       double w0 = wall(); L1(0); L1(1); CK(cudaDeviceSynchronize()); const double t1e = (wall() - w0) / 2;
       double t2e = 1;
       if (two) { w0 = wall(); L2(0); L2(1); CK(cudaDeviceSynchronize()); t2e = (wall() - w0) / 2; }
-      const int N1 = std::max(4, std::min(NITMAX, (int)(SECS / t1e))), N2 = two ? std::max(4, std::min(NITMAX, (int)(SECS / t2e))) : 0;
+      int N1 = std::max(4, std::min(NITMAX, (int)(SECS / t1e))), N2 = two ? std::max(4, std::min(NITMAX, (int)(SECS / t2e))) : 0;
+      if (getenv("A4_N1")) { N1 = atoi(getenv("A4_N1")); if (two) N2 = N1; }
       CK(cudaMemset(stats, 0, 64)); CK(cudaDeviceSynchronize());
       const double wall0 = wall();
       int i1 = 0, i2 = 0;

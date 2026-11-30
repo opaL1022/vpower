@@ -4268,24 +4268,26 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 - 修正：`jsrv40.job.sh` 的 port＝20000＋(job id mod 2000)×20＋GPU slot×5，並確認 PORT..PORT+4 都空著才用。
 - 待補：(a) mixed4096＋EAGLE3 與 (d) pd_prio_go 兩格，最好在同 job 同節點重跑。
 
-## A4：跨 phase 共用權重 tile 可行性 microbench（2026-12-01；job 891167、891244、891333、891391、891568、891593；單卡、billing=4，合計約 6.0 SU）
+## A4：跨 phase 共用權重 tile 可行性 microbench（2026-12-01；job 891167、891244、891333、891391、891568、891593、891717；單卡、billing=4，合計約 7.2 SU）
 
 **問題。** ARCH_PLAN 的 A4：decode 與 prefill 在不同 CTA、不同 SM，decode 讀進來的 MoE 權重 tile 用 TMA multicast 順便送給同 cluster 裡做同一個 expert 的 prefill CTA，decode 不等 prefill（try-wait）。值不值得花幾天做完整版。
 
 ### 結論
 
-1. **上限存在，用真實 fused_moe 量。【已證】** MoE-only，decode 40 SM（M=128，真實路由，112 個 expert）與 prefill 92 SM（M=2048，128 個 expert）並行＝S，對照把兩邊的列接成一次 fused_moe＝M（權重讀一次）。效率 E 由 1.096 升到 1.276（**+16.5%**），3 次散布 <0.2%。代價是 decode 每層由 0.338 ms 變成 0.470 ms（**+39%**），因為 decode 要等整個混批次做完。
+1. **上限存在，用真實 fused_moe 量。【已證：M＞S；推論：原因是少讀權重（沒有「expert 不重疊的混批次」對照）】** MoE-only，decode 40 SM（M=128，真實路由，112 個 expert）與 prefill 92 SM（M=2048，128 個 expert）並行＝S，對照把兩邊的列接成一次 fused_moe＝M（權重讀一次）。效率 E 由 1.096 升到 1.276（**+16.5%**），3 次散布 <0.2%。代價是 decode 每層由 0.338 ms 變成 0.470 ms（**+39%**），因為 decode 要等整個混批次做完。
 2. **multicast 本身可行。【已證】** cluster 版在 decode 等 prefill 時（lock），每個 W tile 都經 multicast 送到（catch 100%），DRAM 讀量 330–334 MB，與 M 的 330 MB 相同；S 是 633 MB（−48%）。輸出與單跑版逐位元相同。
-3. **但省下的位元組只由「兩邊是否同步前進」決定，與用不用 multicast 無關。【已證：單次 launch 的 ncu】**
+3. **但省下的 DRAM 位元組只由「兩邊是否同步前進」決定，與用不用 multicast 無關。【已證：單次 launch 的 ncu＋無 multicast 對照（891717）】**
+   - 對照臂 `lockL`：與 lock2 同樣的同步節奏，但不 multicast，decode 送出每個 tile 後 prefill 自己再讀一次。讀量 331／334／330 MB（K＝2／3／4），與 multicast 的 lock2（334）和 M（330）相同。同步走時，L2 就把 prefill 的讀取全接住了。
    - decode 自由跑、prefill 自己讀（ctl）：583–612 MB，只拿到 M 省量的 7–17%。decode 跑得比 prefill 快，兩者很快就不在同一個 tile 上，L2 也接不到。
    - nowait（decode 不等，prefill 只在 decode 剛好走到它要的 tile 時接 multicast）：K＝2 時 multicast 只接到 0.7%，589 MB。
-   - K＝3、4 的 nowait，decode 被每 tile 的交握拖慢到接近 prefill 的步調（decode 447／703 µs，ctl 是 250／339 µs）。multicast 只接到 1.0%／19%，但 prefill 自己讀的 tile 剛好在 L2 裡，DRAM 讀量降到 376／330 MB（M 省量的 85%／100%）。
-   - 換句話說：同步了，L2 就幾乎把位元組省完；不同步，multicast 也接不到。multicast／DSM 相對「讓兩邊同步走、各自讀」沒有額外的位元組收益。
-4. **同步的代價比 M 還大。【已證：本 microbench 的合成 kernel】**
-   - lock 版每次迭代 580–909 µs（lock2，CUTLASS 式 pipeline：639–774 µs），M 是 324 µs，慢 1.8–2.8 倍。
-   - decode 的完成時間＝整個迭代，比 S 慢 +169%～+323%。prefill 也比 S 慢 +52%～+138%。
-   - 機制【推論】：每個 tile 都要等 cluster 內最慢的 rank 放出 slot，multicast 也要等最慢的目的端；prefill 的 tile 比 decode 慢（列多），decode 被拖到 prefill 的步調。每個 tile 多約 0.3 µs（lock2 對 ctl 的 prefill 節奏）。
-5. **判定：不建議做完整版。** A4 最好的情況就是 M 的位置：位元組一樣、decode 一樣被 prefill 綁住。而 M 用現成的 fused_moe 把 decode 與 prefill 的列接成一次呼叫就做得到（gate 1 的 M 臂），不需要新 kernel。「decode 不等」與「共用 tile」在物理上互斥：要共用就得同時消費同一個 tile，兩邊的速度就被綁在一起。
+   - K＝3、4 的 nowait，decode 被每 tile 的交握拖慢到接近 prefill 的步調（decode 447／703 µs，ctl 是 250／339 µs）。891717 的 ncu 只量一次計時 launch，印出的 catch 就是被量的那次：C3_nowait catch 0.5%～0.6%，讀量 334 MB；C4_nowait catch 21%，330 MB。
+   - 換句話說：同步了，L2 就把位元組省完；不同步，multicast 也接不到。multicast／DSM 相對「讓兩邊同步走、各自讀」沒有額外的 DRAM 收益。
+   - multicast 唯一多出的是時間：同步節奏下 lock2 比 lockL 快 6%／7%／9%（641 vs 684、688 vs 738、775 vs 853 µs）。【推論】省的是 L2→SM 的重複傳送與 TMA 發送。這仍遠不及 M（324 µs）。
+4. **C 比 M 慢，分兩部分。【已證：本 microbench 的合成 kernel】**
+   - lock 版每次迭代 580–909 µs（lock2，CUTLASS 式 pipeline：639–774 µs），M 是 324 µs，慢 1.8–2.8 倍。decode 的完成時間＝整個迭代，比 S 慢 +169%～+323%；prefill 也比 S 慢 +52%～+138%。
+   - (a) cluster 幾何：完全不同步的 ctl，prefill 就已經要 488–516 µs（M 324）。原因是能同時駐留的 cluster 只蓋到 110–120 SM，其中 1/(K+1) 是只有 16 列的 decode CTA，prefill 只剩 78–90 SM。
+   - (b) 同步本身：在 ctl 之上再加 +16%／+37%／+49%（K＝2／3／4，取 lock 與 lock2 較快者的迭代時間對 ctl）。【推論】每個 tile 都要等 cluster 內最慢的 rank 放出 slot，multicast 也要等最慢的目的端，每 tile 約多 0.3 µs。
+5. **判定：不建議做完整版。** A4 最好的情況就是 M 的位置：位元組一樣、decode 一樣被 prefill 綁住。而 M 用現成的 fused_moe 把 decode 與 prefill 的列接成一次呼叫就做得到（gate 1 的 M 臂），不需要新 kernel。【推論】「decode 不等」與「共用 tile」互斥：要共用就得同時消費同一個 tile，兩邊的速度就被綁在一起。
 
 ### 方法
 
@@ -4320,9 +4322,9 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 
 **途中修掉的 bug：跨 proxy 的 WAR。【已證】**
 - 891244／891333 的 `ctl` 臂偶爾有 prefill 輸出不對。診斷（891391）：永遠是 warp 0、最後幾個 m-tile、差值不是整個 k-tile 的貢獻。
-- 原因：consumer 用 ldmatrix（generic proxy）讀完 slot 就 arrive empty，producer 的 TMA（async proxy）隨即覆寫，最後幾個 ldmatrix 讀到新資料。只在有 register spill 的 build（k_clu<3>／<4>）出現。
+- 原因【推論】：consumer 用 ldmatrix（generic proxy）讀完 slot 就 arrive empty，producer 的 TMA（async proxy）隨即覆寫，最後幾個 ldmatrix 讀到新資料。只在有 register spill 的 build（k_clu<3>／<4>）出現，與 spill 的關聯沒有驗證。
 - 修法：arrive 前加 `fence.proxy.async.shared::cta`，ldmatrix 的 asm 加 memory clobber。891568 同 job A/B：有 fence 的 build 42 次 0 錯；沒有的 13 臂出錯。
-- 寫 TMA＋ldmatrix 的 mbarrier pipeline 時要記得這一點，CUTLASS 的 wgmma 版不需要，因為 wgmma 本身走 async proxy。
+- 寫 TMA＋ldmatrix 的 mbarrier pipeline 時要記得這一點。【推論】CUTLASS 的 wgmma 版不需要，因為 wgmma 本身走 async proxy。
 
 **交握的演進。**
 - v1：prefill 每個 tile 用 remote atomic 同步等 decode。
@@ -4373,6 +4375,21 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 - catch＝prefill tile 中經 multicast 收到的比例（其餘自己讀）。
 - 檔案：`results/a4/zk6_891593/`（full_dg4.csv、s_dg5.csv、ncu_*.csv、gpu.csv）；表由 `src/pd/a4_an.py` 產生。
 
+**無 multicast 對照（891717 hgpn043；持續負載 3 輪；ncu 只量 1 次計時 launch、3 次）。**
+
+| 臂 | decode 完成 µs | prefill 完成 µs | 迭代 µs | DRAM 讀 MB（3 次） | multicast catch（被量的那次） |
+|--|--:|--:|--:|--:|--:|
+| M132 | 320.8 | ＝ | 324.0 | 330／330／330 | — |
+| S_dis | 215.8 | 381.2 | 219.3／384.9 | （891593：633） | — |
+| C3_ctl | 267.3 | 491.2 | 495.3 | 600／600／600 | 0% |
+| C2_nowait | 317.9 | 502.6 | 506.7 | 586／586／586 | 0.5% |
+| C3_nowait | 464.7 | 488.4 | 492.4 | 334／334／334 | 0.5%～0.6% |
+| C4_nowait | 731.7 | 736.3 | 740.5 | 330／330／330 | 21% |
+| C2／C3／C4_lock2（multicast） | 630.8／679.8／767.3 | 637.0／684.3／770.7 | 641.2／688.3／774.9 | C3：334／334／334 | 100% |
+| C2／C3／C4_lockL（同步、不 multicast） | 673.1／728.9／845.0 | 679.4／733.6／848.6 | 683.6／737.7／852.9 | 331／334／330 | 0% |
+
+- 891717 的 50 列持續負載輸出全部逐位元正確；檔案在 `results/a4/zk7_891717/`。
+
 **C 相對 S_dis（任務要求的三個數）。**
 
 | 臂 | decode 一步 | prefill | DRAM 讀 | 拿到 M 位元組省量的幾成 |
@@ -4382,7 +4399,7 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 | C2／C3／C4_lock | +169%／+213%／+323% | +52%／+76%／+138% | −48%／−47%／−48% | 100%／99%／100% |
 | C2／C3／C4_lock2 | +194%／+217%／+259% | +67%／+80%／+103% | −48%／−47%／−48% | 100% |
 
-- 時間上，本 microbench 的 M 就沒有贏 S（E 1.124 vs 1.108），C 全部輸 S，所以「拿到 M 時間上限的幾成」在這裡沒有意義（分母是負的）。原因見限制 1。
+- 時間上，本 microbench 的 M 與 S 打平（E 1.124 vs S_dis 1.108；decode 40／prefill 92 分割時 S 是 1.129），正負取決於分割；C 全部低於兩者。所以「拿到 M 時間上限的幾成」在這裡沒有意義。原因見限制 1。
 - 位元組的比例有意義：只有 decode 被拖到 prefill 步調的臂（lock、lock2、K≥3 的 nowait）才拿到 85%～100%。
 
 ### 觀察與推論
@@ -4391,7 +4408,7 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 - 【已證】decode 不等時，prefill 根本跟不上：同一個 tile，prefill CTA 有 32–64 列，decode 只有 16 列，prefill 每 tile 的時間是 decode 的 1.5–3 倍。
 - 【推論】要讓 prefill 跟得上 decode，就得把 prefill 列切得跟 decode 一樣細（每 CTA 16 列，cluster 9），prefill 的 tensor core 效率就降到 decode 那種延遲綁的水準。總時間不會比 M 好，decode 照樣被綁到整層。
 - 【推論】serving 時還有一層：decode 與 prefill 要剛好在同一層、同一批 expert 上才有得共用。兩邊各自前進時，同層的機率約為 1/48；要提高就得讓 prefill 跟著 decode 的層前進，也就是層同步（A2 的耦合）。
-- 【已證：gate 1】真實 fused_moe 在 S 時撞功耗上限（695 W、1,590 MHz），M 少讀約 47% 的 expert，時脈較高。所以「少讀權重」在真實負載下確實能換到時間（+16.5% E）。但拿到它的唯一方式是一起消費，也就是 M。
+- 【已證：gate 1】真實 fused_moe 在 S 時撞功耗上限（695 W、1,590 MHz），M 少讀約 47% 的 expert，時脈較高，E +16.5%。【推論】「少讀權重」是這個增益的主因，但拿到它的唯一方式是一起消費，也就是 M。
 
 ### 推估的 serving 收益（推估）
 
@@ -4405,7 +4422,7 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 
 1. **合成 kernel 沒有撞功耗上限。** P132 只有 624 W、1,980 MHz；真實 fused_moe 的 prefill 132 SM 是 694 W、1,725 MHz。所以本 microbench 的 S 幾乎沒有互相干擾（decode 207.8→213.7 µs、prefill 370.4→379.7 µs），「少讀位元組→時脈回升」這條路徑在這裡量不到。時間上的結論只能說「協調成本與耦合」，位元組與 catch 的結論不受影響。
 2. mma.sync 不是 wgmma；沒有 block scale；只有 w13（down GEMM 結構相同，沒量）；expert 重疊 100%（真實 decode 112／prefill 128，聯集 128）。
-3. 位元組是單次 launch 的 ncu（application replay），S 的兩個 kernel 被序列化，只能相加；持續負載下的實際讀量沒有直接量到（catch 的統計在持續負載與 ncu 兩種情況下一致：C3／C4_nowait 都是約 1%／19%）。
+3. 位元組是單次 launch 的 ncu（application replay），S 的兩個 kernel 被序列化，只能相加；持續負載下的實際讀量沒有直接量到。891593 的 ncu 量的是 4 次計時 launch 中的第 1 次，而它印出的 catch 是 4 次的平均，三個 pass 之間還不一致（例如 C4_nowait 一個 pass 是 28,933，另兩個約 14,000），所以那次的 376／330 MB 不能歸給 L2。891717 改成只有 1 次計時 launch、只量 dram__bytes_read（1 個 pass），每臂 3 次，讀量 3 次完全相同，catch 也與持續負載一致（C3 約 1%、C4 約 21%）。結論 3 以 891717 為準。
 4. 單一節點（hgpn041）、單一工作點；gate 1 在另一節點（hgpn021）。
 
 ### 下一步建議
@@ -4416,4 +4433,4 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 
 ### SU
 
-6 個 job，elapsed 合計 1,078 s，billing 4 ⇒ 1,078／3,600 × 4 × 5 ≈ **6.0 SU**（891167 4:05、891244 1:11、891333 4:24、891391 1:27、891568 1:54、891593 4:57）。
+7 個 job，elapsed 合計 1,303 s，billing 4 ⇒ 1,303／3,600 × 4 × 5 ≈ **7.2 SU**（891167 4:05、891244 1:11、891333 4:24、891391 1:27、891568 1:54、891593 4:57、891717 3:45）。

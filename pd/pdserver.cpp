@@ -543,6 +543,54 @@ static void bench(const std::string& spec) {
            ">87ms %ld >200ms %ld of %zu | G %.2f\n",
            pu, palone, pconc, palone / std::max(1.0, pconc), pct(dc, .5), pct(dc, .9), pct(dc, .99), dc.empty() ? NAN : *std::max_element(dc.begin(), dc.end()),
            pct(dc, .5) / pct(dal, .5), n87, n200, dc.size(), G);
+    // stage 2 (platform-independent stall view): threshold PD_BENCH_THR ms (default 87 = mini's 5*T_iter), prompts done
+    // while decode ran, and the decode steps longer than half a prefill unit (alone) -- mechanism A shows up as ~1 such
+    // step per prompt whatever the absolute unit time is
+    {
+      const char* te = getenv("PD_BENCH_THR");
+      double thr = te ? atof(te) : 87.0, unit_ms = 1e3 * std::min(pu, LP) / std::max(1.0, palone);
+      long nthr = std::count_if(dc.begin(), dc.end(), [thr](double x) { return x > thr; });
+      long nhalf = std::count_if(dc.begin(), dc.end(), [unit_ms](double x) { return x > 0.5 * unit_ms; });
+      printf("  pu=%5d | stage2: thr %.1f ms: >thr %ld | prompts during decode %zu | unit(alone) %.1f ms: steps >0.5*unit %ld | decode alone p50 %.2f\n",
+             pu, thr, nthr, pc.size(), unit_ms, nhalf, pct(dal, .5));
+    }
+    fflush(stdout);
+  }
+  // stage 2: KV hand-off cost (PD_BENCH_KV=1): llama_state_seq_get_data of an LP-token sequence from ctxP, alone vs while
+  // the decode loop runs (same order as serving: prefill with the first pu, then get), and set_data into ctxD alone.
+  if (getenv("PD_BENCH_KV")) {
+    int pu = pul[0];
+    auto getkv = [&](std::vector<double>& gt, std::vector<double>* st) {
+      for (auto& x : pp) x = d(rng);
+      prefill_tokens(g_ctxP, pp, 0, 0, LP, pu);
+      double t0 = now_s();
+      size_t sz = llama_state_seq_get_size(g_ctxP, 0);
+      std::vector<uint8_t> kv(sz);
+      size_t g = llama_state_seq_get_data(g_ctxP, kv.data(), sz, 0);
+      gt.push_back((now_s() - t0) * 1e3);
+      llama_memory_seq_rm(memP, 0, -1, -1);
+      if (st) {  // set into a free ctxD sequence (B), then drop it
+        double t1 = now_s();
+        llama_state_seq_set_data(g_ctxD, kv.data(), g, B);
+        st->push_back((now_s() - t1) * 1e3);
+        llama_memory_seq_rm(memD, B, -1, -1);
+      }
+      return g;
+    };
+    std::vector<double> ga, sa, gc, dc;
+    size_t nbytes = 0;
+    g_dactive = 0;
+    for (int i = 0; i < 12; i++) nbytes = getkv(ga, B < O.nd ? &sa : nullptr);
+    g_dactive = B;
+    std::atomic<bool> stop{false};
+    std::thread tp([&] { while (!stop) getkv(gc, nullptr); });
+    for (int i = 0; i < 5; i++) step();
+    { double e = now_s() + T; while (now_s() < e) dc.push_back(step()); }
+    stop = true; tp.join();
+    g_dactive = 0;
+    printf("  kv LP=%d (%.1f MiB) pu=%d | get alone p50/max %.2f/%.2f ms (n %zu) | set alone p50 %.2f ms | get while decode B=%d runs p50/p90/max %.2f/%.2f/%.2f ms (n %zu) | decode p50/p99 %.2f/%.2f\n",
+           LP, nbytes / 1048576.0, pu, pct(ga, .5), ga.empty() ? NAN : *std::max_element(ga.begin(), ga.end()), ga.size(), pct(sa, .5), B,
+           pct(gc, .5), pct(gc, .9), gc.empty() ? NAN : *std::max_element(gc.begin(), gc.end()), gc.size(), pct(dc, .5), pct(dc, .99));
     fflush(stdout);
   }
   llama_batch_free(b);

@@ -7,6 +7,7 @@
 #  R  PD_PARAMS section 1 sweep (tail 16 fixed, v1.1): (a) B8 ctx2048 LP2048, (b) B16/B20 ctx512 LP512, pu x gate
 umask 077
 cd ~/vpower/pd || exit 1
+export PD_BENCH_THR=${PD_BENCH_THR:-35.5}   # 5 x T_iter estimate from the smoke solo (ITL 7.1 ms); counter only
 for rep in 1 2; do
   for B in 1 2 4 8 16 32; do
     ./mb_art.sh s2mbC_B${B}_r$rep "$B,2048,2048,8,256:512:1024" --nd 32 --tail 16

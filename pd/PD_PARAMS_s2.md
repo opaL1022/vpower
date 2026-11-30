@@ -33,5 +33,23 @@
 - P99 TBT 容量最強（m=25）：較低 rate 下 P99 TBT ≤ 25·T_iter 且排隊中位數 < 2 s 的臂中，較高 rate 的達標率最高者；與 goodput 最強相同就只跑一臂。
 - 選完凍結，之後不再換。solo 門檻（TTFT_solo、TPOT_solo、T_iter）一律取該負載 goodput 最強組態在計分當天量的 solo。
 
-## 5. 凍結值（V100；待填）
-（量測後填入：T_iter、5·T_iter、sweep 結果、pu、gate、L*、τ、window、aging、baseline 組態。）
+## 5. 凍結值（V100；2026-12-01 07:10 寫定，在任何 `s2cor_*`／`s2grid_*` 之前）
+
+**baseline（第 4 節選法，篩選 `data/s2/s2scr_table_{a,b,d}.md`）**
+| 負載 | 篩選 rate（約 70% 飽和／飽和附近；飽和探測 `s2sat_*`） | goodput 最強 | P99 TBT 容量最強（m=25） |
+|--|--|--|--|
+| (a) | 1.0／1.4（飽和 ≈1.4–1.5，1.6 起排隊發散） | `np16 -b 2048 -ub 2048`（1.4 時 0.96/0.94） | `np16 -b 1024 -ub 1024`（1.0 時 P99 TBT 158 ms ≤ 25·T_iter＝176 ms；1.4 時 0.90/0.90） |
+| (b) | 1.3／1.8（飽和 ≈1.8–1.9） | `np32 -b 1024 -ub 1024`（1.8 時 0.71/0.71，與 np32 b512／b2048 同；1.3 全 1.00；以 tok/s 532 對 528／511 決定） | 同左（P99 TBT 114 ms） |
+| (d) | 1.2／1.7（飽和 ≈1.7–1.8） | `np32 -b 2048 -ub 2048`（1.7 時 0.54，與 np16 b2048 同；以 1.2 時 0.979 對 0.969 決定） | `np16 -b 1024 -ub 1024`（1.2 時 P99 TBT 169 ms ≤ 175 ms） |
+
+**solo（計分當天、goodput 最強組態，`s2solo_*`，n=5）**：(a) TTFT_solo(2048)＝240.7 ms、TPOT_solo＝7.07 ms、**T_iter＝7.06 ms**；
+(b) TTFT_solo(512)＝77.0 ms、TPOT_solo 6.98 ms、T_iter 6.97 ms；(d) TTFT_solo(512)＝76.2 ms、TTFT_solo(4096)＝490.3 ms、T_iter(512) 7.01 ms。
+
+**第 1 節**：門檻 5·T_iter＝35.3 ms。sweep（`data/s2/s2mbR_*`，彙整 `data/s2/s2mb_summary.md` 第 R 節）：(b) 型 B=16／B=20 在所有 pu 的 decode 並行 p99 都 ≥47.2 ms
+⇒ **沒有任何 pu 滿足**（APU 上也是，原因不同：V100 是 decode 並行時普遍 ×2.2–2.9，不是個別停頓）。照規則改取「所有組態兩次中 decode p99 最大值最低、>200 ms 0 次」：
+pu128 51.95、**pu256 51.44**、pu512 60.48 ms（gate 0）；gate 1 在 pu256 是 51.85（沒有變好）⇒ **pu＝256、gate＝0**，budget：pu=128 也不滿足 ⇒ 照規則要掃 budget（07:15 補寫、在跑之前）。掃法：(a) 型 B8、(b) 型 B16／B20，pu ∈ {128, 256} × budget ∈ {128, 256, 512}，gate 0、tail 16、2 次重複（`s2mbU_*`）。
+採用條件：某個 (pu, budget) 讓「所有組態兩次中的 decode p99 最大值」比 51.44 ms（pu256、budget 0）低、且 >200 ms 0 次，才改用其中最大值最低者；若它也 ≤35.3 ms 則照第 1 節主規則取並行 prefill 吞吐最高者。否則 budget＝0。
+**結果：（待填）**。tail 16 照 v1.1 固定。
+**第 2 節**：τ＝76.2／20.2＝3.77 ⇒ 4.0 ⇒ **視窗 20 s、aging 2 s**。L*：7.5·TTFT_solo(512)＝571 ms，用 512／4096 兩點線性外插 ⇒ L*≈4,800（L*/4096＝1.17）；TTFT_solo(4096)/(7.5·TTFT_solo(512))＝**0.86**（APU 1.03、H200 0.98）。token 門檻不變。
+
+**凍結值（V100）：`--pu 256 --tail 16 --gate 0 --budget 0 --window 20 --aging 2`，其餘同 v1.1（`--nd 32 --short-max 1024 --long-min 2048 --chunk 2048 --pend-max 16384`、slot ctx (a)(b) 3072／(d) 4608）。**

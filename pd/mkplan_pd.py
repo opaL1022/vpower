@@ -13,6 +13,7 @@ PD_COMMON = "--nd 32 --tail 16 --short-max 1024 --long-min 2048 --chunk 2048 --p
 PD = {  # pd arm -> extra pdserver args (pu/gate filled from PD_PARAMS.md section 1)
     "pd": "--pu {PU} --gate {GATE}",
     "pd_nocompact": "--pu {PU} --gate {GATE} --no-compact",
+    "pd_noadapt": "--pu {PU} --gate {GATE} --no-adaptive",
 }
 PU, GATE = None, None  # set from PD_PARAMS (command line --pu/--gate)
 

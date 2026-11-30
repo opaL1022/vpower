@@ -57,6 +57,17 @@
   - **ngram：** 只當旁證，因為沒有低段網格，TBT 家族都判不出。EAGLE3 都比 ngram 好。
   - **overlap：** (c) 的 v1 是平手（+1.2%）。
 
+- **跨平台：移植到 llama.cpp（AMD APU mini PC，Radeon 8060S＋LPDDR5X，Qwen2.5-3B Q8_0；2026-12-01，詳見 pd/README「階段 1」）：**
+  - 自寫 `pdserver.cpp`：一份權重、兩個 llama_context、KV 用 state_seq 交接。因為 HIP stream priority 無效，改用 prefill 送出量控制（每次 256 token、帶 output 的尾段拆 16 token），再加上自適應 chunk＋短 prompt 優先。
+  - 對最強的 llama-server 組態，SCOREBOARD v1、2 次重複，兩次差 ≤2%：
+    - (b) 512/512：v1 goodput +47%。其中約 28 個百分點來自 decode 序列 id 壓實，llama-server 改 slot 管理也拿得到；不壓實是 +19%。
+    - (a) 2048/256：−59%。
+    - (d) 長短混合：−48%。
+    - P99 TBT ≤5·T_iter 三種負載都只有 PD 達得到。
+  - **成立：** TBT 尾巴類 PD 全勝；prefill 重時 colocate 贏 v1。
+  - **不成立：** H200 上「兩種排法容量相同、只差延遲分配」。在 APU 上，decode 只要在跑，prefill 就慢約一半（×2.18）。推論是兩者搶共用的 DRAM 頻寬，decode 每一步都要重讀一次權重。
+  - **未解：** 帶 output 的 prefill 單元擋住 decode 的根本原因；KV 取出在並行時從 ~20 ms 變成 ~160 ms 的原因。
+
 > [!superseded] 2026-11-29：第 1 節的數字表（pd_prio_go_v3，round K／851817）被第 0 節的 FINAL v3 取代。第 1 節的機制與能量說明仍有效。
 
 ## 1. 一句話結論

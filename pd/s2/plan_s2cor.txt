@@ -1,0 +1,17 @@
+s2cor_b_ls512_solo_rep1 | q3b | -c 98304 -np 32 -b 512 -ub 512 -fa on -cb | --wl fixed:512:512 --seed 1 --save_tokens --mode closed --conc 1 --n 16
+s2cor_b_ls512u256_solo_rep1 | q3b | -c 98304 -np 32 -b 512 -ub 256 -fa on -cb | --wl fixed:512:512 --seed 1 --save_tokens --mode closed --conc 1 --n 16
+s2cor_b_ls256_solo_rep1 | q3b | -c 98304 -np 32 -b 256 -ub 256 -fa on -cb | --wl fixed:512:512 --seed 1 --save_tokens --mode closed --conc 1 --n 16
+s2cor_b_ls1024_solo_rep1 | q3b | -c 98304 -np 32 -b 1024 -ub 1024 -fa on -cb | --wl fixed:512:512 --seed 1 --save_tokens --mode closed --conc 1 --n 16
+s2cor_b_ls1024_load_rep1 | q3b | -c 98304 -np 32 -b 1024 -ub 1024 -fa on -cb | --wl fixed:512:512 --seed 1 --save_tokens --mode open --rate 2.0 --n 60
+s2cor_b_pdpu512t0_solo_rep1 | q3b | @pd --slot-ctx 3072 --nd 32 --tail 0 --short-max 1024 --long-min 2048 --chunk 2048 --pend-max 16384 --window 20 --aging 2 --pu 512 --gate 0 --budget 0 | --wl fixed:512:512 --seed 1 --save_tokens --mode closed --conc 1 --n 16
+s2cor_b_pdpu256t0_solo_rep1 | q3b | @pd --slot-ctx 3072 --nd 32 --tail 0 --short-max 1024 --long-min 2048 --chunk 2048 --pend-max 16384 --window 20 --aging 2 --pu 256 --gate 0 --budget 0 | --wl fixed:512:512 --seed 1 --save_tokens --mode closed --conc 1 --n 16
+s2cor_b_pd_solo_rep1 | q3b | @pd --slot-ctx 3072 --nd 32 --tail 16 --short-max 1024 --long-min 2048 --chunk 2048 --pend-max 16384 --window 20 --aging 2 --pu 256 --gate 0 --budget 0 | --wl fixed:512:512 --seed 1 --save_tokens --mode closed --conc 1 --n 16
+s2cor_b_pd_load_rep1 | q3b | @pd --slot-ctx 3072 --nd 32 --tail 16 --short-max 1024 --long-min 2048 --chunk 2048 --pend-max 16384 --window 20 --aging 2 --pu 256 --gate 0 --budget 0 | --wl fixed:512:512 --seed 1 --save_tokens --mode open --rate 2.0 --n 60
+s2cor_a_ls2048_solo_rep1 | q3b | -c 49152 -np 16 -b 2048 -ub 2048 -fa on -cb | --wl fixed:2048:256 --seed 1 --save_tokens --mode closed --conc 1 --n 8
+s2cor_a_ls2048_load_rep1 | q3b | -c 49152 -np 16 -b 2048 -ub 2048 -fa on -cb | --wl fixed:2048:256 --seed 1 --save_tokens --mode open --rate 1.2 --n 40
+s2cor_a_ls256_solo_rep1 | q3b | -c 49152 -np 16 -b 2048 -ub 256 -fa on -cb | --wl fixed:2048:256 --seed 1 --save_tokens --mode closed --conc 1 --n 8
+s2cor_a_pd_solo_rep1 | q3b | @pd --slot-ctx 3072 --nd 32 --tail 16 --short-max 1024 --long-min 2048 --chunk 2048 --pend-max 16384 --window 20 --aging 2 --pu 256 --gate 0 --budget 0 | --wl fixed:2048:256 --seed 1 --save_tokens --mode closed --conc 1 --n 8
+s2cor_a_pd_load_rep1 | q3b | @pd --slot-ctx 3072 --nd 32 --tail 16 --short-max 1024 --long-min 2048 --chunk 2048 --pend-max 16384 --window 20 --aging 2 --pu 256 --gate 0 --budget 0 | --wl fixed:2048:256 --seed 1 --save_tokens --mode open --rate 1.0 --n 40
+s2cor_d_ls_solo_rep1 | q3b | -c 73728 -np 16 -b 2048 -ub 256 -fa on -cb | --wl mix:512:4096:0.2:256 --seed 1 --save_tokens --mode closed --conc 1 --n 12
+s2cor_d_pd_solo_rep1 | q3b | @pd --slot-ctx 4608 --nd 32 --tail 16 --short-max 1024 --long-min 2048 --chunk 2048 --pend-max 16384 --window 20 --aging 2 --pu 256 --gate 0 --budget 0 | --wl mix:512:4096:0.2:256 --seed 1 --save_tokens --mode closed --conc 1 --n 12
+s2cor_d_pd_load_rep1 | q3b | @pd --slot-ctx 4608 --nd 32 --tail 16 --short-max 1024 --long-min 2048 --chunk 2048 --pend-max 16384 --window 20 --aging 2 --pu 256 --gate 0 --budget 0 | --wl mix:512:4096:0.2:256 --seed 1 --save_tokens --mode open --rate 1.2 --n 60

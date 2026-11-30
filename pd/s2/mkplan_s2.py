@@ -12,7 +12,7 @@ import sys
 WL = {"a": "fixed:2048:256", "b": "fixed:512:512", "d": "mix:512:4096:0.2:256"}
 SLOT = {"a": 3072, "b": 3072, "d": 4608}          # per-slot context (PD_PARAMS.md section 2, unchanged)
 # ---- frozen in PD_PARAMS_s2.md (do not edit after the freeze commit) ----
-PU, GATE, TAIL, BUDGET = 256, 0, 16, None
+PU, GATE, TAIL, BUDGET = 256, 0, 16, 0
 SHORT_MAX, LONG_MIN, CHUNK, PEND_MAX = 1024, 2048, 2048, 16384
 WINDOW, AGING = 20.0, 2.0
 # -------------------------------------------------------------------------

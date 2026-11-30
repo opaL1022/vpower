@@ -1,0 +1,17 @@
+bench B=8 L0=512 LP=2048 T=5 budget=0 gate=0 | decode alone p50/p99 20.59/20.78 ms
+  pu=  512 | prefill alone   1552 tok/s, concurrent    965 tok/s (x1.61) | decode concurrent p50/p90/p99/max  27.93/ 31.62/  31.77/   31.8 ms (x1.36) >87ms 0 >200ms 0 of 173 | G 1.36
+[New LWP 136532]
+[New LWP 136531]
+[Thread debugging using libthread_db enabled]
+Using host libthread_db library "/lib/x86_64-linux-gnu/libthread_db.so.1".
+0x000078fd13b108d3 in __GI___wait4 (pid=136559, stat_loc=0x0, options=0, usage=0x0) at ../sysdeps/unix/sysv/linux/wait4.c:30
+#0  0x000078fd13b108d3 in __GI___wait4 (pid=136559, stat_loc=0x0, options=0, usage=0x0) at ../sysdeps/unix/sysv/linux/wait4.c:30
+30	in ../sysdeps/unix/sysv/linux/wait4.c
+#1  0x000078fd1414e663 in ggml_print_backtrace () from /home/<user>/llama.cpp/build-rocm/bin/libggml-base.so.0
+#2  0x000078fd1414e80b in ggml_abort () from /home/<user>/llama.cpp/build-rocm/bin/libggml-base.so.0
+#3  0x000078fd142ee2d1 in llama_context::decode(llama_batch const&) () from /home/<user>/llama.cpp/build-rocm/bin/libllama.so.0
+#4  0x000078fd142ee6ef in llama_decode () from /home/<user>/llama.cpp/build-rocm/bin/libllama.so.0
+#5  0x000063dddc30c0b8 in prefill_tokens(llama_context*, std::vector<int, std::allocator<int> > const&, int, int, int, int) ()
+#6  0x000063dddc30761c in main ()
+[Inferior 1 (process 136529) detached]
+rc=134

@@ -236,3 +236,129 @@
 00:19:00 matched b rep 1 done
 00:20:24 matched b rep 2 done
 00:21:48 matched b rep 3 done
+23:26:20 mbsweep done
+23:35:10 mbdiag done
+23:43:33 mbfix done
+23:51:35 mbtail done
+23:52:30 START srv_cor_b_ls512_solo:  llama-server -m /home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf -c 98304 -np 32 -b 512 -ub 512 -fa on -cb
+23:52:54 RUN cor_b_ls512_solo:  --wl fixed:512:512 --seed 1 --save_tokens --mode closed --conc 1 --n 16
+23:52:54 RUN cor_b_ls512_load:  --wl fixed:512:512 --seed 1 --save_tokens --mode open --rate 0.8 --n 60
+23:52:56 START srv_cor_b_ls256_solo:  llama-server -m /home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf -c 98304 -np 32 -b 256 -ub 256 -fa on -cb
+23:53:21 RUN cor_b_ls256_solo:  --wl fixed:512:512 --seed 1 --save_tokens --mode closed --conc 1 --n 16
+23:53:23 START srv_cor_b_pd_solo: GPU_MAX_HW_QUEUES=16 pdserver -m /home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf --slot-ctx 3072 --nd 32 --tail 16 --short-max 1024 --long-min 2048 --chunk 2048 --pend-max 16384 --window 80 --aging 8 --pu 256 --gate 0
+server srv_cor_b_pd_solo died
+23:54:00 FAIL start cor_b_pd_solo
+23:54:02 START srv_cor_b_pd_load: GPU_MAX_HW_QUEUES=16 pdserver -m /home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf --slot-ctx 3072 --nd 32 --tail 16 --short-max 1024 --long-min 2048 --chunk 2048 --pend-max 16384 --window 80 --aging 8 --pu 256 --gate 0
+server srv_cor_b_pd_load died
+23:54:30 FAIL start cor_b_pd_load
+23:54:32 START srv_cor_a_ls2048_solo:  llama-server -m /home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf -c 49152 -np 16 -b 2048 -ub 2048 -fa on -cb
+23:54:53 RUN cor_a_ls2048_solo:  --wl fixed:2048:256 --seed 1 --save_tokens --mode closed --conc 1 --n 8
+23:54:53 RUN cor_a_ls2048_load:  --wl fixed:2048:256 --seed 1 --save_tokens --mode open --rate 0.35 --n 40
+23:54:55 START srv_cor_a_ls256_solo:  llama-server -m /home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf -c 49152 -np 16 -b 2048 -ub 256 -fa on -cb
+23:57:33 START srv_cor_b_ls512_solo_rep1:  llama-server -m /home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf -c 98304 -np 32 -b 512 -ub 512 -fa on -cb
+23:57:58 RUN cor_b_ls512_solo_rep1:  --wl fixed:512:512 --seed 1 --save_tokens --mode closed --conc 1 --n 16
+00:00:22 RUN cor_b_ls512_load_rep1:  --wl fixed:512:512 --seed 1 --save_tokens --mode open --rate 0.8 --n 60
+00:02:09 START srv_cor_b_ls256_solo_rep1:  llama-server -m /home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf -c 98304 -np 32 -b 256 -ub 256 -fa on -cb
+00:02:34 RUN cor_b_ls256_solo_rep1:  --wl fixed:512:512 --seed 1 --save_tokens --mode closed --conc 1 --n 16
+00:05:01 START srv_cor_b_pd_solo_rep1: GPU_MAX_HW_QUEUES=16 pdserver -m /home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf --slot-ctx 3072 --nd 32 --tail 16 --short-max 1024 --long-min 2048 --chunk 2048 --pend-max 16384 --window 80 --aging 8 --pu 256 --gate 0
+00:05:37 RUN cor_b_pd_solo_rep1:  --wl fixed:512:512 --seed 1 --save_tokens --mode closed --conc 1 --n 16
+00:08:01 RUN cor_b_pd_load_rep1:  --wl fixed:512:512 --seed 1 --save_tokens --mode open --rate 0.8 --n 60
+00:09:38 START srv_cor_a_ls2048_solo_rep1:  llama-server -m /home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf -c 49152 -np 16 -b 2048 -ub 2048 -fa on -cb
+00:10:00 RUN cor_a_ls2048_solo_rep1:  --wl fixed:2048:256 --seed 1 --save_tokens --mode closed --conc 1 --n 8
+00:10:46 RUN cor_a_ls2048_load_rep1:  --wl fixed:2048:256 --seed 1 --save_tokens --mode open --rate 0.35 --n 40
+00:12:48 START srv_cor_a_ls256_solo_rep1:  llama-server -m /home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf -c 49152 -np 16 -b 2048 -ub 256 -fa on -cb
+00:13:11 RUN cor_a_ls256_solo_rep1:  --wl fixed:2048:256 --seed 1 --save_tokens --mode closed --conc 1 --n 8
+00:14:00 START srv_cor_a_pd_solo_rep1: GPU_MAX_HW_QUEUES=16 pdserver -m /home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf --slot-ctx 3072 --nd 32 --tail 16 --short-max 1024 --long-min 2048 --chunk 2048 --pend-max 16384 --window 80 --aging 8 --pu 256 --gate 0
+00:14:43 RUN cor_a_pd_solo_rep1:  --wl fixed:2048:256 --seed 1 --save_tokens --mode closed --conc 1 --n 8
+00:15:30 RUN cor_a_pd_load_rep1:  --wl fixed:2048:256 --seed 1 --save_tokens --mode open --rate 0.35 --n 40
+00:18:00 plan plan_cor.txt done
+00:18:07 START srv_cor_b_pdpu512t0_solo_rep1: GPU_MAX_HW_QUEUES=16 pdserver -m /home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf --slot-ctx 3072 --nd 32 --tail 0 --short-max 1024 --long-min 2048 --chunk 2048 --pend-max 16384 --window 80 --aging 8 --pu 512 --gate 0
+00:18:46 RUN cor_b_pdpu512t0_solo_rep1:  --wl fixed:512:512 --seed 1 --save_tokens --mode closed --conc 1 --n 16
+00:21:12 START srv_cor_b_pdpu256t0_solo_rep1: GPU_MAX_HW_QUEUES=16 pdserver -m /home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf --slot-ctx 3072 --nd 32 --tail 0 --short-max 1024 --long-min 2048 --chunk 2048 --pend-max 16384 --window 80 --aging 8 --pu 256 --gate 0
+00:21:46 RUN cor_b_pdpu256t0_solo_rep1:  --wl fixed:512:512 --seed 1 --save_tokens --mode closed --conc 1 --n 16
+00:24:13 START srv_cor_b_ls512u256_solo_rep1:  llama-server -m /home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf -c 98304 -np 32 -b 512 -ub 256 -fa on -cb
+00:24:38 RUN cor_b_ls512u256_solo_rep1:  --wl fixed:512:512 --seed 1 --save_tokens --mode closed --conc 1 --n 16
+00:27:05 plan plan_cor2.txt done
+00:32:25 mbsmallb done
+00:35:09 START srv_cor_d_pd_solo_rep1: GPU_MAX_HW_QUEUES=16 pdserver -m /home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf --slot-ctx 4608 --nd 32 --tail 16 --short-max 1024 --long-min 2048 --chunk 2048 --pend-max 16384 --window 80 --aging 8 --pu 256 --gate 0
+00:35:48 RUN cor_d_pd_solo_rep1:  --wl mix:512:4096:0.2:256 --seed 1 --save_tokens --mode closed --conc 1 --n 12
+00:36:55 RUN cor_d_pd_load_rep1:  --wl mix:512:4096:0.2:256 --seed 1 --save_tokens --mode open --rate 0.4 --n 60
+00:39:51 START srv_cor_d_ls_solo_rep1:  llama-server -m /home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf -c 73728 -np 16 -b 2048 -ub 256 -fa on -cb
+00:40:14 RUN cor_d_ls_solo_rep1:  --wl mix:512:4096:0.2:256 --seed 1 --save_tokens --mode closed --conc 1 --n 12
+00:41:23 plan plan_smoke_d.txt done
+00:41:36 START srv_s1solo_d_np16_b2048_ub2048_L512_o256_rep1:  llama-server -m /home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf -c 73728 -np 16 -b 2048 -ub 2048 -fa on -cb
+00:41:50 RUN s1solo_d_np16_b2048_ub2048_L512_o256_rep1:  --wl fixed:512:256 --mode closed --conc 1 --n 5 --seed 3
+00:42:13 RUN s1solo_d_np16_b2048_ub2048_L4096_o256_rep1:  --wl fixed:4096:256 --mode closed --conc 1 --n 5 --seed 3
+00:42:49 RUN s1scr_d_np16_b2048_ub2048_r0.4_rep1:  --wl mix:512:4096:0.2:256 --mode open --rate 0.4 --n 60 --seed 1
+00:45:44 RUN s1scr_d_np16_b2048_ub2048_r0.6_rep1:  --wl mix:512:4096:0.2:256 --mode open --rate 0.6 --n 60 --seed 1
+00:47:45 START srv_s1scr_d_np16_b1024_ub1024_r0.4_rep1:  llama-server -m /home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf -c 73728 -np 16 -b 1024 -ub 1024 -fa on -cb
+00:48:08 RUN s1scr_d_np16_b1024_ub1024_r0.4_rep1:  --wl mix:512:4096:0.2:256 --mode open --rate 0.4 --n 60 --seed 1
+00:51:03 RUN s1scr_d_np16_b1024_ub1024_r0.6_rep1:  --wl mix:512:4096:0.2:256 --mode open --rate 0.6 --n 60 --seed 1
+00:53:08 START srv_s1scr_d_np16_b512_ub512_r0.4_rep1:  llama-server -m /home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf -c 73728 -np 16 -b 512 -ub 512 -fa on -cb
+00:53:31 RUN s1scr_d_np16_b512_ub512_r0.4_rep1:  --wl mix:512:4096:0.2:256 --mode open --rate 0.4 --n 60 --seed 1
+00:56:26 RUN s1scr_d_np16_b512_ub512_r0.6_rep1:  --wl mix:512:4096:0.2:256 --mode open --rate 0.6 --n 60 --seed 1
+00:58:32 START srv_s1scr_d_np32_b512_ub512_r0.4_rep1:  llama-server -m /home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf -c 147456 -np 32 -b 512 -ub 512 -fa on -cb
+00:58:55 RUN s1scr_d_np32_b512_ub512_r0.4_rep1:  --wl mix:512:4096:0.2:256 --mode open --rate 0.4 --n 60 --seed 1
+01:01:50 RUN s1scr_d_np32_b512_ub512_r0.6_rep1:  --wl mix:512:4096:0.2:256 --mode open --rate 0.6 --n 60 --seed 1
+01:03:55 START srv_s1scr_d_np16_b2048_ub2048_kvu_r0.4_rep1:  llama-server -m /home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf -c 73728 -kvu -np 16 -b 2048 -ub 2048 -fa on -cb
+01:04:20 RUN s1scr_d_np16_b2048_ub2048_kvu_r0.4_rep1:  --wl mix:512:4096:0.2:256 --mode open --rate 0.4 --n 60 --seed 1
+01:07:15 RUN s1scr_d_np16_b2048_ub2048_kvu_r0.6_rep1:  --wl mix:512:4096:0.2:256 --mode open --rate 0.6 --n 60 --seed 1
+01:09:26 START srv_s1scr_d_np32_b512_ub512_kvu_r0.4_rep1:  llama-server -m /home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf -c 147456 -kvu -np 32 -b 512 -ub 512 -fa on -cb
+01:09:51 RUN s1scr_d_np32_b512_ub512_kvu_r0.4_rep1:  --wl mix:512:4096:0.2:256 --mode open --rate 0.4 --n 60 --seed 1
+01:13:05 RUN s1scr_d_np32_b512_ub512_kvu_r0.6_rep1:  --wl mix:512:4096:0.2:256 --mode open --rate 0.6 --n 60 --seed 1
+01:16:35 START srv_s1scr_d_np16_b2048_ub2048_r0.4_rep2:  llama-server -m /home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf -c 73728 -np 16 -b 2048 -ub 2048 -fa on -cb
+01:16:57 RUN s1scr_d_np16_b2048_ub2048_r0.4_rep2:  --wl mix:512:4096:0.2:256 --mode open --rate 0.4 --n 60 --seed 1
+01:19:52 RUN s1scr_d_np16_b2048_ub2048_r0.6_rep2:  --wl mix:512:4096:0.2:256 --mode open --rate 0.6 --n 60 --seed 1
+01:21:51 START srv_s1scr_d_np16_b1024_ub1024_r0.4_rep2:  llama-server -m /home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf -c 73728 -np 16 -b 1024 -ub 1024 -fa on -cb
+01:22:14 RUN s1scr_d_np16_b1024_ub1024_r0.4_rep2:  --wl mix:512:4096:0.2:256 --mode open --rate 0.4 --n 60 --seed 1
+01:25:10 RUN s1scr_d_np16_b1024_ub1024_r0.6_rep2:  --wl mix:512:4096:0.2:256 --mode open --rate 0.6 --n 60 --seed 1
+01:27:13 START srv_s1scr_d_np16_b512_ub512_r0.4_rep2:  llama-server -m /home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf -c 73728 -np 16 -b 512 -ub 512 -fa on -cb
+01:27:37 RUN s1scr_d_np16_b512_ub512_r0.4_rep2:  --wl mix:512:4096:0.2:256 --mode open --rate 0.4 --n 60 --seed 1
+01:30:34 RUN s1scr_d_np16_b512_ub512_r0.6_rep2:  --wl mix:512:4096:0.2:256 --mode open --rate 0.6 --n 60 --seed 1
+01:32:39 START srv_s1scr_d_np32_b512_ub512_r0.4_rep2:  llama-server -m /home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf -c 147456 -np 32 -b 512 -ub 512 -fa on -cb
+01:33:02 RUN s1scr_d_np32_b512_ub512_r0.4_rep2:  --wl mix:512:4096:0.2:256 --mode open --rate 0.4 --n 60 --seed 1
+01:35:57 RUN s1scr_d_np32_b512_ub512_r0.6_rep2:  --wl mix:512:4096:0.2:256 --mode open --rate 0.6 --n 60 --seed 1
+01:38:02 START srv_s1scr_d_np16_b2048_ub2048_kvu_r0.4_rep2:  llama-server -m /home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf -c 73728 -kvu -np 16 -b 2048 -ub 2048 -fa on -cb
+01:38:27 RUN s1scr_d_np16_b2048_ub2048_kvu_r0.4_rep2:  --wl mix:512:4096:0.2:256 --mode open --rate 0.4 --n 60 --seed 1
+01:41:23 RUN s1scr_d_np16_b2048_ub2048_kvu_r0.6_rep2:  --wl mix:512:4096:0.2:256 --mode open --rate 0.6 --n 60 --seed 1
+01:43:34 START srv_s1scr_d_np32_b512_ub512_kvu_r0.4_rep2:  llama-server -m /home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf -c 147456 -kvu -np 32 -b 512 -ub 512 -fa on -cb
+01:44:00 RUN s1scr_d_np32_b512_ub512_kvu_r0.4_rep2:  --wl mix:512:4096:0.2:256 --mode open --rate 0.4 --n 60 --seed 1
+01:47:14 RUN s1scr_d_np32_b512_ub512_kvu_r0.6_rep2:  --wl mix:512:4096:0.2:256 --mode open --rate 0.6 --n 60 --seed 1
+01:50:46 plan plan_scr_d.txt done
+01:51:01 START srv_s1solo_a_np16_b2048_ub2048_L2048_o256_rep1:  llama-server -m /home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf -c 49152 -np 16 -b 2048 -ub 2048 -fa on -cb
+01:51:22 RUN s1solo_a_np16_b2048_ub2048_L2048_o256_rep1:  --wl fixed:2048:256 --mode closed --conc 1 --n 5 --seed 3
+01:51:53 START srv_s1solo_b_np32_b512_ub512_L512_o512_rep1:  llama-server -m /home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf -c 98304 -np 32 -b 512 -ub 512 -fa on -cb
+01:52:17 RUN s1solo_b_np32_b512_ub512_L512_o512_rep1:  --wl fixed:512:512 --mode closed --conc 1 --n 5 --seed 3
+01:53:05 START srv_s1grid_a_np16_b2048_ub2048_r0.25_rep1:  llama-server -m /home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf -c 49152 -np 16 -b 2048 -ub 2048 -fa on -cb
+01:53:27 RUN s1grid_a_np16_b2048_ub2048_r0.25_rep1:  --wl fixed:2048:256 --mode open --rate 0.25 --n 300 --seed 1
+02:13:05 RUN s1grid_a_np16_b2048_ub2048_r0.3_rep1:  --wl fixed:2048:256 --mode open --rate 0.3 --n 300 --seed 1
+02:29:29 RUN s1grid_a_np16_b2048_ub2048_r0.35_rep1:  --wl fixed:2048:256 --mode open --rate 0.35 --n 300 --seed 1
+02:43:37 RUN s1grid_a_np16_b2048_ub2048_r0.45_rep1:  --wl fixed:2048:256 --mode open --rate 0.45 --n 300 --seed 1
+02:54:41 RUN s1grid_a_np16_b2048_ub2048_r0.55_rep1:  --wl fixed:2048:256 --mode open --rate 0.55 --n 300 --seed 1
+03:04:45 START srv_s1grid_a_pd_r0.15_rep1: GPU_MAX_HW_QUEUES=16 pdserver -m /home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf --slot-ctx 3072 --nd 32 --tail 16 --short-max 1024 --long-min 2048 --chunk 2048 --pend-max 16384 --window 80 --aging 8 --pu 256 --gate 0
+03:05:28 RUN s1grid_a_pd_r0.15_rep1:  --wl fixed:2048:256 --mode open --rate 0.15 --n 300 --seed 1
+03:38:09 RUN s1grid_a_pd_r0.2_rep1:  --wl fixed:2048:256 --mode open --rate 0.2 --n 300 --seed 1
+04:02:42 RUN s1grid_a_pd_r0.25_rep1:  --wl fixed:2048:256 --mode open --rate 0.25 --n 300 --seed 1
+04:22:39 RUN s1grid_a_pd_r0.3_rep1:  --wl fixed:2048:256 --mode open --rate 0.3 --n 300 --seed 1
+04:41:14 RUN s1grid_a_pd_r0.35_rep1:  --wl fixed:2048:256 --mode open --rate 0.35 --n 300 --seed 1
+04:59:24 START srv_s1grid_a_np8_b512_ub512_r0.25_rep1:  llama-server -m /home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf -c 24576 -np 8 -b 512 -ub 512 -fa on -cb
+04:59:47 RUN s1grid_a_np8_b512_ub512_r0.25_rep1:  --wl fixed:2048:256 --mode open --rate 0.25 --n 300 --seed 1
+05:19:26 RUN s1grid_a_np8_b512_ub512_r0.3_rep1:  --wl fixed:2048:256 --mode open --rate 0.3 --n 300 --seed 1
+05:35:49 RUN s1grid_a_np8_b512_ub512_r0.38_rep1:  --wl fixed:2048:256 --mode open --rate 0.38 --n 300 --seed 1
+05:49:05 START srv_s1grid_b_np32_b512_ub512_r0.5_rep1:  llama-server -m /home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf -c 98304 -np 32 -b 512 -ub 512 -fa on -cb
+05:49:30 RUN s1grid_b_np32_b512_ub512_r0.5_rep1:  --wl fixed:512:512 --mode open --rate 0.5 --n 300 --seed 1
+05:59:44 RUN s1grid_b_np32_b512_ub512_r0.65_rep1:  --wl fixed:512:512 --mode open --rate 0.65 --n 300 --seed 1
+06:07:44 RUN s1grid_b_np32_b512_ub512_r0.8_rep1:  --wl fixed:512:512 --mode open --rate 0.8 --n 300 --seed 1
+06:15:04 RUN s1grid_b_np32_b512_ub512_r0.95_rep1:  --wl fixed:512:512 --mode open --rate 0.95 --n 300 --seed 1
+06:22:07 START srv_s1grid_b_pd_r0.5_rep1: GPU_MAX_HW_QUEUES=16 pdserver -m /home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf --slot-ctx 3072 --nd 32 --tail 16 --short-max 1024 --long-min 2048 --chunk 2048 --pend-max 16384 --window 80 --aging 8 --pu 256 --gate 0
+06:22:43 RUN s1grid_b_pd_r0.5_rep1:  --wl fixed:512:512 --mode open --rate 0.5 --n 300 --seed 1
+06:32:39 RUN s1grid_b_pd_r0.65_rep1:  --wl fixed:512:512 --mode open --rate 0.65 --n 300 --seed 1
+06:40:22 RUN s1grid_b_pd_r0.8_rep1:  --wl fixed:512:512 --mode open --rate 0.8 --n 300 --seed 1
+06:46:43 RUN s1grid_b_pd_r0.95_rep1:  --wl fixed:512:512 --mode open --rate 0.95 --n 300 --seed 1
+06:52:20 RUN s1grid_b_pd_r1.1_rep1:  --wl fixed:512:512 --mode open --rate 1.1 --n 300 --seed 1
+06:57:39 RUN s1grid_b_pd_r1.25_rep1:  --wl fixed:512:512 --mode open --rate 1.25 --n 300 --seed 1
+07:02:55 START srv_s1grid_b_pd_nocompact_r0.65_rep1: GPU_MAX_HW_QUEUES=16 pdserver -m /home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf --slot-ctx 3072 --nd 32 --tail 16 --short-max 1024 --long-min 2048 --chunk 2048 --pend-max 16384 --window 80 --aging 8 --pu 256 --gate 0 --no-compact
+07:03:31 RUN s1grid_b_pd_nocompact_r0.65_rep1:  --wl fixed:512:512 --mode open --rate 0.65 --n 300 --seed 1
+07:11:24 RUN s1grid_b_pd_nocompact_r0.8_rep1:  --wl fixed:512:512 --mode open --rate 0.8 --n 300 --seed 1
+07:17:53 plan plan_p2r1.txt done
+07:18:20 START srv_s1grid_d_np16_b2048_ub2048_r0.3_rep1:  llama-server -m /home/<user>/models/qwen2.5-3b-gguf/qwen2.5-3b-instruct-q8_0.gguf -c 73728 -np 16 -b 2048 -ub 2048 -fa on -cb

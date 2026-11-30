@@ -15,7 +15,7 @@ while IFS="|" read -r -u 3 name model sargs bargs; do
   key="$model|$sargs"
   if [ "$key" != "$cur" ]; then
     srv_stop
-    sa=$(echo $sargs)
+    sa=$(echo $sargs); srvname=srv_$name
     case "$sa" in
       @pd*) srv_start_pd srv_$name $model ${sa#@pd} || { echo "$(date +%T) FAIL start $name" >> $DATA/campaign.log; cur=""; continue; } ;;
       *)    srv_start srv_$name $model $sa || { echo "$(date +%T) FAIL start $name" >> $DATA/campaign.log; cur=""; continue; } ;;
@@ -29,6 +29,7 @@ while IFS="|" read -r -u 3 name model sargs bargs; do
   bench $bargs --tag $(echo $name | sed -n 's/.*_\(rep[0-9]*\)$/\1/p') --out $DATA/$name.jsonl < /dev/null
   mon_stop
   python3 $PD/pdsum.py --trim 0.1 $DATA/$name.jsonl >> $DATA/campaign.sum
+  $PD/pdguard.sh $name $DATA/srv_$srvname.log
 done 3< $plan
 srv_stop
 echo "$(date +%T) plan $plan done" >> $DATA/campaign.log

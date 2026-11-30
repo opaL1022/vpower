@@ -35,6 +35,8 @@
 #include "nlohmann/json.hpp"
 
 #include <algorithm>
+#include <cerrno>
+#include <sys/socket.h>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -602,6 +604,10 @@ static void serve() {
   int nth = std::max(O.nd + 4, (int)std::thread::hardware_concurrency() - 1);
   svr.new_task_queue = [nth] { return new httplib::ThreadPool(nth, nth + 1024); };
   svr.set_tcp_nodelay(true);
+  svr.set_socket_options([](int sock) {  // SO_REUSEADDR (TIME_WAIT from the previous server on the port)
+    int one = 1;
+    setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+  });
   svr.set_read_timeout(600);
   svr.set_write_timeout(600);
   svr.Get("/health", [](const httplib::Request&, httplib::Response& res) { res.set_content("{\"status\":\"ok\"}", "application/json"); });
@@ -639,7 +645,8 @@ static void serve() {
     }
   });
   LOG("listening on %s:%d (http threads %d)\n", O.host.c_str(), O.port, nth);
-  if (!svr.listen(O.host, O.port)) { LOG("listen failed\n"); exit(1); }
+  if (!svr.bind_to_port(O.host, O.port)) { LOG("bind %s:%d failed: %s\n", O.host.c_str(), O.port, strerror(errno)); exit(1); }
+  if (!svr.listen_after_bind()) { LOG("listen_after_bind failed: %s\n", strerror(errno)); exit(1); }
 }
 
 int main(int argc, char** argv) {
@@ -678,6 +685,7 @@ int main(int argc, char** argv) {
       O.tail, O.model.c_str(), O.nd, O.slot_ctx, O.pu, O.budget, O.gate, O.compact, O.adaptive, O.short_max, O.long_min, O.chunk, O.pend_max, O.window, O.aging,
       O.threads, hq ? hq : "(unset)");
   if (!hq || atoi(hq) < 8) LOG("WARNING: GPU_MAX_HW_QUEUES < 8 -- stage 0 saw intermittent decode starvation with the default\n");
+  llama_log_set([](ggml_log_level lvl, const char* txt, void*) { if (lvl >= GGML_LOG_LEVEL_INFO && lvl != GGML_LOG_LEVEL_CONT) fputs(txt, stderr); }, nullptr);
   llama_backend_init();
   llama_model_params mp = llama_model_default_params();
   mp.n_gpu_layers = 999;

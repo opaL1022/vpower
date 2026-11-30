@@ -36,6 +36,20 @@ def streamer(nsm):
                                                ctypes.c_ulonglong(stream_buf.data_ptr()), ctypes.c_ulonglong(stream_buf.numel()),
                                                ctypes.c_ulonglong(burn_out.data_ptr())))]
 DEC_L, PRE_L = int(os.environ.get("X3G_DEC_L", "20")), int(os.environ.get("X3G_PRE_L", "10"))
+# A4 (2026-12-01): X3G_MOE_ONLY=1 -> each phase's "layer" is only its fused_moe (A4 shares MoE weight tiles), and a
+# "mix132" graph = ONE fused_moe over the prefill rows + decode rows (weights read once: the mixed-batch upper bound M).
+if os.environ.get("X3G_MOE_ONLY") == "1":
+    dec_parts = [("moe", moe_dec)]; pre_parts = [("moe", moe_pre)]
+xm0 = torch.cat([xp0, xd0]); xm = xm0.clone()
+rm = StandardTopKOutput(topk_weights=torch.full((xm0.shape[0], TOP), 1 / TOP, device=dev), topk_ids=torch.cat([tkp, tkd]).contiguous(),
+                        router_logits=torch.zeros(xm0.shape[0], E, device=dev))
+def moe_mix():
+    xm.copy_(xm0)
+    fused_moe(xm, w1, w2, rm, moe_runner_config=cfg, use_fp8_w8a8=True, w1_scale=s1, w2_scale=s2, block_shape=[128, 128])
+mix_parts = [("moe", moe_mix)] if os.environ.get("X3G_MOE_ONLY") == "1" else \
+    [("qkv", lambda: torch.cat([ap, ad]) @ Wqkv), ("attn", fa3_pre), ("attn_d", fa3_dec), ("o", lambda: torch.cat([bp, bd]) @ Wo), ("moe", moe_mix)]
+_ud, _up = set(tkd.flatten().tolist()), set(tkp.flatten().tolist())
+print(f"experts: decode {len(_ud)}, prefill {len(_up)}, union {len(_ud | _up)} -> expert loads S {len(_ud) + len(_up)} vs M {len(_ud | _up)}", flush=True)
 
 def capture(parts, n, s):
     with torch.cuda.stream(s):
@@ -57,6 +71,8 @@ if want("pre84"): G["pre84"] = (capture(pre_parts, PRE_L, S_PRE), S_PRE, PRE_L)
 S_FULL2 = torch.cuda.Stream()
 if want("dec132"): G["dec132"] = (capture(dec_parts, DEC_L, S_FULL), S_FULL, DEC_L)
 if want("pre132"): G["pre132"] = (capture(pre_parts, PRE_L, S_FULL2), S_FULL2, PRE_L)
+S_FULL3 = torch.cuda.Stream()
+if want("mix132"): G["mix132"] = (capture(mix_parts, PRE_L, S_FULL3), S_FULL3, PRE_L)
 if want("burn84"): G["burn84"] = (capture(burner(N_PRE), 1, S_PRE), S_PRE, 1)
 if want("burn48"): G["burn48"] = (capture(burner(N_DEC), 1, S_DEC), S_DEC, 1)
 # software rate limit for prefill: a fixed GPU-side sleep after every prefill layer (same SMs; the sleep kernel holds

@@ -1,0 +1,38 @@
+SMs 132, groups 15 + rem 12; NE 96 units 1152; S 6 stage 34816 B smem 210608; W 302.0 MB
+S partitions: decode 32 SM, prefill 100 SM
+cluster 1+2: max active clusters 39 (117 SMs)
+cluster 1+3: max active clusters 30 (120 SMs)
+cluster 1+4: max active clusters 22 (110 SMs)
+host check of solo GEMM: 400 samples, bad 0, max rel err 3.83e-03
+C2_ctl rep 0: 29 mismatching rows (decode 0, prefill 29)
+  prefill: 928 mismatching elements in 5 (expert, ntile, warp, 16-row) groups (mtp 4): [e6 nt8 w0 r32..: 96] [e42 nt7 w0 r32..: 256] [e71 nt9 w0 r96..: 256] [e71 nt9 w0 r112..: 192] [e83 nt10 w0 r32..: 128]
+  first e6 row35 col1024: got 7456 ref 7648 (host 7649.53) diff 192; per-k-tile: 496 387 483 628 706 363 502 368 511 415 420 463 508 398 457 546
+C2_nowait rep 0: 6 mismatching rows (decode 0, prefill 6)
+  prefill: 192 mismatching elements in 1 (expert, ntile, warp, 16-row) groups (mtp 4): [e85 nt1 w0 r32..: 192]
+  first e85 row32 col128: got 8384 ref 8576 (host 8565.89) diff 192; per-k-tile: 391 658 503 559 505 507 492 616 513 519 466 555 570 575 657 477
+C2_solop rep 0: 5 mismatching rows (decode 0, prefill 5)
+  prefill: 159 mismatching elements in 1 (expert, ntile, warp, 16-row) groups (mtp 4): [e86 nt6 w0 r96..: 159]
+  first e86 row98 col768: got 7808 ref 8128 (host 8135.42) diff 320; per-k-tile: 438 480 432 439 455 687 564 432 530 556 468 584 519 366 588 599
+C2_noD rep 0: 836 mismatching rows (decode 768, prefill 68)
+  decode: 1179648 mismatching elements in 4608 (expert, ntile, warp, 16-row) groups (mtp 1): [e0 nt0 w0 r0..: 256] [e0 nt0 w1 r0..: 256] [e0 nt0 w2 r0..: 256] [e0 nt0 w3 r0..: 256] [e0 nt1 w0 r0..: 256] [e0 nt1 w1 r0..: 256] [e0 nt1 w2 r0..: 256] [e0 nt1 w3 r0..: 256] [e0 nt2 w0 r0..: 256] [e0 nt2 w1 r0..: 256] [e0 nt2 w2 r0..: 256] [e0 nt2 w3 r0..: 256]
+  first e0 row0 col0: got 0 ref 8064 (host 8057.33) diff 8064; per-k-tile: 509 503 433 585 562 480 558 477 473 413 410 577 415 566 638 457
+  prefill: 2176 mismatching elements in 5 (expert, ntile, warp, 16-row) groups (mtp 4): [e15 nt6 w0 r32..: 512] [e28 nt5 w0 r32..: 448] [e28 nt5 w0 r48..: 224] [e48 nt11 w0 r32..: 512] [e48 nt11 w0 r48..: 480]
+  first e15 row32 col768: got 8320 ref 8576 (host 8588.95) diff 256; per-k-tile: 379 640 439 636 642 749 435 516 527 483 536 595 510 502 519 479
+C3_noD rep 0: 768 mismatching rows (decode 768, prefill 0)
+  decode: 1179648 mismatching elements in 4608 (expert, ntile, warp, 16-row) groups (mtp 1): [e0 nt0 w0 r0..: 256] [e0 nt0 w1 r0..: 256] [e0 nt0 w2 r0..: 256] [e0 nt0 w3 r0..: 256] [e0 nt1 w0 r0..: 256] [e0 nt1 w1 r0..: 256] [e0 nt1 w2 r0..: 256] [e0 nt1 w3 r0..: 256] [e0 nt2 w0 r0..: 256] [e0 nt2 w1 r0..: 256] [e0 nt2 w2 r0..: 256] [e0 nt2 w3 r0..: 256]
+  first e0 row0 col0: got 0 ref 8064 (host 8057.33) diff 8064; per-k-tile: 509 503 433 585 562 480 558 477 473 413 410 577 415 566 638 457
+C2_ctl rep 1: 48 mismatching rows (decode 0, prefill 48)
+  prefill: 1536 mismatching elements in 3 (expert, ntile, warp, 16-row) groups (mtp 4): [e77 nt3 w0 r96..: 512] [e87 nt0 w0 r96..: 512] [e87 nt0 w0 r112..: 512]
+  first e77 row96 col384: got 8512 ref 8832 (host 8859.09) diff 320; per-k-tile: 425 465 534 536 649 607 688 553 380 433 428 757 640 503 706 554
+C3_ctl rep 1: 4 mismatching rows (decode 0, prefill 4)
+  prefill: 128 mismatching elements in 1 (expert, ntile, warp, 16-row) groups (mtp 3): [e27 nt6 w0 r80..: 128]
+  first e27 row80 col768: got 7616 ref 7776 (host 7778.37) diff 160; per-k-tile: 323 520 448 419 475 400 462 539 390 555 565 480 608 613 523 456
+C2_noD rep 1: 862 mismatching rows (decode 768, prefill 94)
+  decode: 1179648 mismatching elements in 4608 (expert, ntile, warp, 16-row) groups (mtp 1): [e0 nt0 w0 r0..: 256] [e0 nt0 w1 r0..: 256] [e0 nt0 w2 r0..: 256] [e0 nt0 w3 r0..: 256] [e0 nt1 w0 r0..: 256] [e0 nt1 w1 r0..: 256] [e0 nt1 w2 r0..: 256] [e0 nt1 w3 r0..: 256] [e0 nt2 w0 r0..: 256] [e0 nt2 w1 r0..: 256] [e0 nt2 w2 r0..: 256] [e0 nt2 w3 r0..: 256]
+  first e0 row0 col0: got 0 ref 8064 (host 8057.33) diff 8064; per-k-tile: 509 503 433 585 562 480 558 477 473 413 410 577 415 566 638 457
+  prefill: 3008 mismatching elements in 8 (expert, ntile, warp, 16-row) groups (mtp 4): [e8 nt8 w0 r32..: 480] [e8 nt8 w0 r48..: 448] [e44 nt4 w0 r32..: 512] [e44 nt4 w0 r48..: 512] [e55 nt10 w0 r32..: 448] [e55 nt10 w0 r48..: 96] [e72 nt7 w0 r96..: 448] [e72 nt7 w0 r112..: 64]
+  first e8 row32 col1024: got 7648 ref 8000 (host 8008.13) diff 352; per-k-tile: 419 512 437 564 688 452 533 664 478 377 435 473 470 611 455 441
+C3_noD rep 1: 768 mismatching rows (decode 768, prefill 0)
+  decode: 1179648 mismatching elements in 4608 (expert, ntile, warp, 16-row) groups (mtp 1): [e0 nt0 w0 r0..: 256] [e0 nt0 w1 r0..: 256] [e0 nt0 w2 r0..: 256] [e0 nt0 w3 r0..: 256] [e0 nt1 w0 r0..: 256] [e0 nt1 w1 r0..: 256] [e0 nt1 w2 r0..: 256] [e0 nt1 w3 r0..: 256] [e0 nt2 w0 r0..: 256] [e0 nt2 w1 r0..: 256] [e0 nt2 w2 r0..: 256] [e0 nt2 w3 r0..: 256]
+  first e0 row0 col0: got 0 ref 8064 (host 8057.33) diff 8064; per-k-tile: 509 503 433 585 562 480 558 477 473 413 410 577 415 566 638 457
+done

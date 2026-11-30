@@ -4267,3 +4267,153 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
   - 兩格作廢。全庫搜過 `Errno 98`，只有這一次。
 - 修正：`jsrv40.job.sh` 的 port＝20000＋(job id mod 2000)×20＋GPU slot×5，並確認 PORT..PORT+4 都空著才用。
 - 待補：(a) mixed4096＋EAGLE3 與 (d) pd_prio_go 兩格，最好在同 job 同節點重跑。
+
+## A4：跨 phase 共用權重 tile 可行性 microbench（2026-12-01；job 891167、891244、891333、891391、891568、891593；單卡、billing=4，合計約 6.0 SU）
+
+**問題。** ARCH_PLAN 的 A4：decode 與 prefill 在不同 CTA、不同 SM，decode 讀進來的 MoE 權重 tile 用 TMA multicast 順便送給同 cluster 裡做同一個 expert 的 prefill CTA，decode 不等 prefill（try-wait）。值不值得花幾天做完整版。
+
+### 結論
+
+1. **上限存在，用真實 fused_moe 量。【已證】** MoE-only，decode 40 SM（M=128，真實路由，112 個 expert）與 prefill 92 SM（M=2048，128 個 expert）並行＝S，對照把兩邊的列接成一次 fused_moe＝M（權重讀一次）。效率 E 由 1.096 升到 1.276（**+16.5%**），3 次散布 <0.2%。代價是 decode 每層由 0.338 ms 變成 0.470 ms（**+39%**），因為 decode 要等整個混批次做完。
+2. **multicast 本身可行。【已證】** cluster 版在 decode 等 prefill 時（lock），每個 W tile 都經 multicast 送到（catch 100%），DRAM 讀量 330–334 MB，與 M 的 330 MB 相同；S 是 633 MB（−48%）。輸出與單跑版逐位元相同。
+3. **但省下的位元組只由「兩邊是否同步前進」決定，與用不用 multicast 無關。【已證：單次 launch 的 ncu】**
+   - decode 自由跑、prefill 自己讀（ctl）：583–612 MB，只拿到 M 省量的 7–17%。decode 跑得比 prefill 快，兩者很快就不在同一個 tile 上，L2 也接不到。
+   - nowait（decode 不等，prefill 只在 decode 剛好走到它要的 tile 時接 multicast）：K＝2 時 multicast 只接到 0.7%，589 MB。
+   - K＝3、4 的 nowait，decode 被每 tile 的交握拖慢到接近 prefill 的步調（decode 447／703 µs，ctl 是 250／339 µs）。multicast 只接到 1.0%／19%，但 prefill 自己讀的 tile 剛好在 L2 裡，DRAM 讀量降到 376／330 MB（M 省量的 85%／100%）。
+   - 換句話說：同步了，L2 就幾乎把位元組省完；不同步，multicast 也接不到。multicast／DSM 相對「讓兩邊同步走、各自讀」沒有額外的位元組收益。
+4. **同步的代價比 M 還大。【已證：本 microbench 的合成 kernel】**
+   - lock 版每次迭代 580–909 µs（lock2，CUTLASS 式 pipeline：639–774 µs），M 是 324 µs，慢 1.8–2.8 倍。
+   - decode 的完成時間＝整個迭代，比 S 慢 +169%～+323%。prefill 也比 S 慢 +52%～+138%。
+   - 機制【推論】：每個 tile 都要等 cluster 內最慢的 rank 放出 slot，multicast 也要等最慢的目的端；prefill 的 tile 比 decode 慢（列多），decode 被拖到 prefill 的步調。每個 tile 多約 0.3 µs（lock2 對 ctl 的 prefill 節奏）。
+5. **判定：不建議做完整版。** A4 最好的情況就是 M 的位置：位元組一樣、decode 一樣被 prefill 綁住。而 M 用現成的 fused_moe 把 decode 與 prefill 的列接成一次呼叫就做得到（gate 1 的 M 臂），不需要新 kernel。「decode 不等」與「共用 tile」在物理上互斥：要共用就得同時消費同一個 tile，兩邊的速度就被綁在一起。
+
+### 方法
+
+**gate 1（891167 hgpn021）：真實 kernel 的 M 對 S 空間。**
+- `src/pd/x3_graphpd.py` 新增 `X3G_MOE_ONLY=1`（每個 phase 的「layer」只剩 fused_moe）與 `mix132` 臂（prefill 2048 列＋decode 128 列一次 fused_moe，路由直接接起來）。預設行為不變。
+- 沿用 X3（續八）A 的 graph-per-partition 量法：decode 0–4 組（40 SM）、prefill 5 組到餘數（92 SM），各自在分區 stream 上 capture；每臂 8 s，6 臂交錯 3 輪。job script `jobs/zk1.job.sh`。
+- E 的定義同續八 A：S 是 t_dec132／span_dec＋t_pre132／span_pre；M 是 (t_dec132＋t_pre132)／span_mix。
+
+**A4 原型（`src/pd/a4_share.cu`，sm_90a）。**
+- 一層 MoE 的 w13 GEMM：96 個 expert，每個 W 是 [1536×2048] FP8 e4m3（3.15 MB），共 302 MB，遠大於 L2。
+- decode 每個 expert 8 列（補到 16），prefill 每個 expert 128 列，兩邊用同一批 expert（重疊 100%，是共用的上限）。
+- 工作單位＝(expert, 128 欄)，16 個 [128×128] FP8 tile，TMA 2D、128B swizzle、6 段 ring。
+- 計算是真的 FP8 tensor core：`mma.sync.m16n8k32.e4m3`、fp32 累加、bf16 輸出。沒有 block scale（簡化；每個 k-tile 多一次乘法，不影響位元組）。
+- 臂：
+  - `D132`／`P132`：decode／prefill 單跑整卡。
+  - `M132`：一個 CTA 做 128＋8 列（補到 144），權重讀一次。
+  - `Dg`／`Pg`：各自在 green context 單跑。DG＝4 是 decode 32 SM、prefill 100 SM；DG＝5 是 40／92。
+  - `S_dis`：兩個分區並行，prefill 讀另一份權重，等於不同層，L2 不會共用，代表現況。
+  - `S_ali`：兩個分區並行，讀同一份權重、同時開始。
+  - `C<K>_*`：cluster＝1 個 decode CTA＋K 個 prefill CTA，prefill 列平分給 K 個 CTA（K＝2／3／4 時每個 64／48／32 列），三者在同一批單位上同順序前進。
+    - `ctl`：不 multicast，prefill 自己讀。
+    - `nowait`：prefill 以 slot 為單位預先登記「我要第 seq 個 tile」；decode 送到 seq 時用 CAS 認領，multicast 給有登記的 rank。decode 已經過了，prefill 就自己讀；decode 永遠不等。
+    - `lock`：decode 等所有 prefill rank 登記才送。
+    - `lock2`：CUTLASS 式，每個 rank 的 consumer warp 直接 remote arrive 到 decode CTA 的 empty barrier。
+- 量法：
+  - 每臂連續 launch 1.5 s，讓功耗到穩態。每次 launch 每個 CTA 記 globaltimer 起訖，取中間 60% 時間窗內各次的中位數。3 輪交錯，同一 job 同一節點（891593 hgpn041）。
+  - nvidia-smi 每 200 ms 取樣時脈與功耗。
+  - 位元組：ncu `--replay-mode application --cache-control none`，每臂量一次 launch（跳過暖機兩次）。S 是兩個 kernel 各量一次再相加（ncu 會序列化），所以 `S_ali` 的 L2 共用量不出來。
+- 正確性：
+  - 主機端逐元素驗 400 個樣本（FP8 解碼後 fp64 加總），相對誤差 ≤3.8e-3。
+  - 每臂最後一次 launch 的輸出與整卡單跑版逐位元比較（k 順序相同，應完全一致），全部通過（891593：0 個 BAD）。
+
+**途中修掉的 bug：跨 proxy 的 WAR。【已證】**
+- 891244／891333 的 `ctl` 臂偶爾有 prefill 輸出不對。診斷（891391）：永遠是 warp 0、最後幾個 m-tile、差值不是整個 k-tile 的貢獻。
+- 原因：consumer 用 ldmatrix（generic proxy）讀完 slot 就 arrive empty，producer 的 TMA（async proxy）隨即覆寫，最後幾個 ldmatrix 讀到新資料。只在有 register spill 的 build（k_clu<3>／<4>）出現。
+- 修法：arrive 前加 `fence.proxy.async.shared::cta`，ldmatrix 的 asm 加 memory clobber。891568 同 job A/B：有 fence 的 build 42 次 0 錯；沒有的 13 臂出錯。
+- 寫 TMA＋ldmatrix 的 mbarrier pipeline 時要記得這一點，CUTLASS 的 wgmma 版不需要，因為 wgmma 本身走 async proxy。
+
+**交握的演進。**
+- v1：prefill 每個 tile 用 remote atomic 同步等 decode。
+- v2：只拿掉 release。
+- v3：每 slot 一個登記字；decode 端用本地 CAS 認領，用 remote store 回信與發進度；prefill 落後時不登記、直接自己讀；只有 race 時才用 remote CAS 取消。
+- v1／v2 的 nowait 被交握序列化（prefill 每 tile 約 1.5 µs）；v3 的 prefill 回到自己的計算節奏。下表是 v3＋fence。
+
+### gate 1：真實 fused_moe（891167 hgpn021，每臂 8 s，3 輪）
+
+| 臂 | decode ms／層 | prefill ms／層 | E | SM MHz（中位） | 功耗 W |
+|--|--:|--:|--:|--:|--:|
+| decode 40 SM 單跑 | 0.250 | — | — | 1,980 | 480 |
+| prefill 92 SM 單跑 | — | 0.537 | — | 1,965 | 692 |
+| **S**：40＋92 並行 | 0.338 | 0.700 | **1.096** | 1,590 | 695 |
+| decode 132 單跑 | 0.155 | — | — | 1,980 | 673 |
+| prefill 132 單跑 | — | 0.444 | — | 1,725 | 694 |
+| **M**：一次 fused_moe（2048＋128 列） | 0.470（＝混批次一次） | 0.470 | **1.276** | 1,710 | 694 |
+
+- expert 載入次數：S 是 112＋128＝240 個，M 是 128 個（聯集）。
+- S 與 M 都貼著約 695 W 的功耗上限；M 的時脈較高（1,710 vs 1,590 MHz）。
+
+### A4 原型（891593 hgpn041；每臂 1.5 s × 3 輪的中位數；括號是 3 輪的全距）
+
+| 臂 | decode 完成 µs | prefill 完成 µs | 迭代 µs | E | DRAM 讀 MB | multicast catch | SM MHz | W |
+|--|--:|--:|--:|--:|--:|--:|--:|--:|
+| D132 | 78.0 (0.2) | — | 81.0 | — | 305 | | 1,980 | 611 |
+| P132 | — | 280.1 (0.1) | 283.2 | — | 327 | | 1,980 | 624 |
+| **M132** | 320.8 (0.2) | ＝ | 323.9 | **1.124** | **330** | | 1,980 | 593 |
+| Dg（32 SM） | 207.8 (0.3) | — | 210.9 | — | 305 | | 1,980 | 427 |
+| Pg（100 SM） | — | 370.4 (0.4) | 373.5 | — | 327 | | 1,980 | 475 |
+| **S_dis** | 213.7 (0.6) | 379.7 (6.9) | 218.7／383.9 | **1.108** | **633**（兩個單跑相加） | | 1,965 | 656 |
+| S_ali | 214.0 (2.0) | 379.7 (7.8) | 218.8／384.3 | 1.107 | — | | 1,950 | 690 |
+| C2_ctl | 186.0 (0.1) | 496.8 (0.1) | 500.9 | 0.727 | 612 | 0% | 1,980 | 489 |
+| C2_nowait | 300.9 (0.2) | 495.8 (0.2) | 500.0 | 0.728 | 589 | 0.7% | 1,980 | 534 |
+| C2_lock | 574.0 (0.0) | 576.0 (0.0) | 580.5 | 0.627 | 331 | 100% | 1,980 | 449 |
+| C2_lock2 | 628.9 (0.2) | 634.9 (0.2) | 639.1 | 0.570 | 331 | 100% | 1,980 | 452 |
+| C3_ctl | 250.1 (0.3) | 487.9 (0.2) | 491.8 | 0.741 | 603 | 0% | 1,980 | 548 |
+| C3_nowait | 446.9 (0.6) | 488.5 (0.3) | 492.5 | 0.739 | 376 | 1.0% | 1,980 | 550 |
+| C3_lock | 668.5 (1.1) | 669.6 (1.1) | 674.1 | 0.540 | 334 | 100% | 1,980 | 427 |
+| C3_lock2 | 678.1 (1.5) | 682.6 (1.4) | 686.7 | 0.530 | 334 | 100% | 1,980 | 395 |
+| C4_ctl | 338.8 (0.7) | 515.8 (1.1) | 520.1 | 0.700 | 583 | 0% | 1,980 | 510 |
+| C4_nowait | 702.6 (0.1) | 707.0 (0.1) | 711.2 | 0.512 | 330 | 19% | 1,980 | 447 |
+| C4_lock | 903.6 (0.1) | 905.2 (0.0) | 909.3 | 0.400 | 330 | 100% | 1,980 | 355 |
+| C4_lock2 | 766.6 (0.3) | 770.0 (0.3) | 774.1 | 0.470 | 330 | 100% | 1,980 | 374 |
+
+- DG＝5（decode 40／prefill 92）的 S：S_dis decode 174.8、prefill 412.4 µs，E 1.129；S_ali 1.132。
+- cluster 能同時駐留的數量：1＋2 是 39 個（117 SM），1＋3 是 30 個（120 SM），1＋4 是 22 個（110 SM）。所以 C 的 decode 分到 39／30／22 SM，prefill 分到 78／90／88 SM。
+- catch＝prefill tile 中經 multicast 收到的比例（其餘自己讀）。
+- 檔案：`results/a4/zk6_891593/`（full_dg4.csv、s_dg5.csv、ncu_*.csv、gpu.csv）；表由 `src/pd/a4_an.py` 產生。
+
+**C 相對 S_dis（任務要求的三個數）。**
+
+| 臂 | decode 一步 | prefill | DRAM 讀 | 拿到 M 位元組省量的幾成 |
+|--|--:|--:|--:|--:|
+| C2／C3／C4_ctl | −13%／+17%／+59% | +31%／+28%／+36% | −3%／−5%／−8% | 7%／10%／17% |
+| C2／C3／C4_nowait | +41%／+109%／+229% | +31%／+29%／+86% | −7%／−41%／−48% | 15%／85%／100% |
+| C2／C3／C4_lock | +169%／+213%／+323% | +52%／+76%／+138% | −48%／−47%／−48% | 100%／99%／100% |
+| C2／C3／C4_lock2 | +194%／+217%／+259% | +67%／+80%／+103% | −48%／−47%／−48% | 100% |
+
+- 時間上，本 microbench 的 M 就沒有贏 S（E 1.124 vs 1.108），C 全部輸 S，所以「拿到 M 時間上限的幾成」在這裡沒有意義（分母是負的）。原因見限制 1。
+- 位元組的比例有意義：只有 decode 被拖到 prefill 步調的臂（lock、lock2、K≥3 的 nowait）才拿到 85%～100%。
+
+### 觀察與推論
+
+- 【已證】位元組省量與 decode 是否「被拖住」一一對應：decode 完成時間接近 prefill 的臂，讀量都在 330–376 MB；decode 明顯先完成的臂（ctl、C2_nowait）都在 583–612 MB。multicast catch 從 0.7% 到 100% 都有，但讀量不跟著 catch 走（C3_nowait 1% catch 也只有 376 MB）。
+- 【已證】decode 不等時，prefill 根本跟不上：同一個 tile，prefill CTA 有 32–64 列，decode 只有 16 列，prefill 每 tile 的時間是 decode 的 1.5–3 倍。
+- 【推論】要讓 prefill 跟得上 decode，就得把 prefill 列切得跟 decode 一樣細（每 CTA 16 列，cluster 9），prefill 的 tensor core 效率就降到 decode 那種延遲綁的水準。總時間不會比 M 好，decode 照樣被綁到整層。
+- 【推論】serving 時還有一層：decode 與 prefill 要剛好在同一層、同一批 expert 上才有得共用。兩邊各自前進時，同層的機率約為 1/48；要提高就得讓 prefill 跟著 decode 的層前進，也就是層同步（A2 的耦合）。
+- 【已證：gate 1】真實 fused_moe 在 S 時撞功耗上限（695 W、1,590 MHz），M 少讀約 47% 的 expert，時脈較高。所以「少讀權重」在真實負載下確實能換到時間（+16.5% E）。但拿到它的唯一方式是一起消費，也就是 M。
+
+### 推估的 serving 收益（推估）
+
+- 上限：MoE 佔混批次一步的 41%～63%（本檔開頭結論 4），乘 gate 1 的 MoE E 增益 +16.5%，整步吞吐最多約 +7%～+10%（推估，與 ConfluxServe 消融 +9%～16% 同量級）。
+- A4 能拿到的：
+  - decode 不等（nowait／ctl）：約 0。
+  - decode 等（lock）：最多回到 M 的位置，也就是上限的 +7%～+10%。但 decode 的 MoE 每層會跟 M 一樣慢 +39%，等於 chunked prefill 的取捨。本原型的 lock 實際比 M 慢 1.8–2.8 倍，連這個位置都還拿不到。
+- 相對於現有的 mixed（chunked prefill）基線，A4 完整版預估沒有增益（推估）。
+
+### 限制
+
+1. **合成 kernel 沒有撞功耗上限。** P132 只有 624 W、1,980 MHz；真實 fused_moe 的 prefill 132 SM 是 694 W、1,725 MHz。所以本 microbench 的 S 幾乎沒有互相干擾（decode 207.8→213.7 µs、prefill 370.4→379.7 µs），「少讀位元組→時脈回升」這條路徑在這裡量不到。時間上的結論只能說「協調成本與耦合」，位元組與 catch 的結論不受影響。
+2. mma.sync 不是 wgmma；沒有 block scale；只有 w13（down GEMM 結構相同，沒量）；expert 重疊 100%（真實 decode 112／prefill 128，聯集 128）。
+3. 位元組是單次 launch 的 ncu（application replay），S 的兩個 kernel 被序列化，只能相加；持續負載下的實際讀量沒有直接量到（catch 的統計在持續負載與 ncu 兩種情況下一致：C3／C4_nowait 都是約 1%／19%）。
+4. 單一節點（hgpn041）、單一工作點；gate 1 在另一節點（hgpn021）。
+
+### 下一步建議
+
+- **A4 不做完整版。** 依據：結論 3–5，共用必須同步消費，同步後最好只等於 M。
+- 想拿到 M 的 MoE 位元組省量又保留 decode attention 的解耦：可以在層同步的排程裡只把 MoE 合成一次 fused_moe（gate 1 的 M 臂就是現成 kernel，不需要寫新的）。這等於 A1／A2 的「線性層混批次」，ARCH_PLAN 已經列為參考線，M3 也已經量過層同步的等待。
+- A5(b)（A4 的 tile 載入改用 TMA）隨 A4 一起停。
+
+### SU
+
+6 個 job，elapsed 合計 1,078 s，billing 4 ⇒ 1,078／3,600 × 4 × 5 ≈ **6.0 SU**（891167 4:05、891244 1:11、891333 4:24、891391 1:27、891568 1:54、891593 4:57）。

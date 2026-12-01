@@ -29,6 +29,11 @@ print("pilot:")
 for r in pil:
     print(f"  spin|{r['load']}: us_all {f(r.get('us_all'),1)} us_on {f(r.get('us_on'),1)} duty {r['duty']} MHz {r.get('smi_MHz')} min {r.get('smi_MHz_min')} W {r.get('power_W')} max {r.get('power_max_W')} reasons {r.get('reasons')}")
 print(f"duty used in main: {sorted(set(tuple(r['duty']) for r in main))}")
+clk = collections.defaultdict(list)   # in-burst SM clock from the chase's clock64 / %globaltimer
+for r in main:
+    if r["victim"].startswith("chase") and r.get("cyc_hop_on") and r.get("ns_hop_on"): clk[r["load"]].append(r["cyc_hop_on"] / r["ns_hop_on"] * 1e3)
+    if r["victim"].startswith("chase") and r["load"] == "none": clk["none"].append(r["cyc_hop_all"] / r["ns_hop_all"] * 1e3)
+print("in-burst SM MHz (chase clock64/globaltimer): " + ", ".join(f"{k} {statistics.median(v):.0f}" for k, v in sorted(clk.items())))
 loads = sorted({r["load"] for r in main if r["load"] != "none"})
 victims = list(dict.fromkeys(r["victim"] for r in main if r["victim"] != "none"))
 cell = collections.defaultdict(list)

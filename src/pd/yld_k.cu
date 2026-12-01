@@ -146,8 +146,10 @@ extern "C" int yk_stream_u(void* s, int unroll, int blocks, const void* a, size_
 // yk_chase: pointer chase, one block of `lanes` threads (<= 32); each lane follows the single-cycle permutation `nxt`
 // (int64 entries) from its own start for `hops` dependent ld.global.cg loads. out[2*idx] = ns (lane 0, %globaltimer),
 // out[2*idx+1] = SM cycles (clock64) for the same span (lane 0).
-__global__ void k_chase(const long long* __restrict__ nxt, long long n, int hops, unsigned long long* out, int idx) {
-    long long j = ((long long)threadIdx.x * 2654435761LL) % n;
+__global__ void k_chase(const long long* __restrict__ nxt, long long n, int hops, unsigned long long* out, int idx, long long seed) {
+    // start node from a run-global call counter (`seed`): consecutive calls walk different parts of the cycle (DRAM-cold).
+    // (job 911421 used j = lane * 2654435761 % n, so every call re-walked the same 4000 nodes -> L2-resident; invalid)
+    long long j = (long long)(((unsigned long long)(seed + 1) * 0x9E3779B97F4A7C15ULL + (unsigned long long)threadIdx.x * 2654435761ULL) % (unsigned long long)n);
     unsigned long long t0, t1; long long c0, c1;
     asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t0)); c0 = clock64();
     for (int h = 0; h < hops; ++h) j = __ldcg(nxt + j);
@@ -155,8 +157,8 @@ __global__ void k_chase(const long long* __restrict__ nxt, long long n, int hops
     if (threadIdx.x == 0) { out[2 * idx] = t1 - t0; out[2 * idx + 1] = (unsigned long long)(c1 - c0); }
     if (j == -7) out[0] = 0;   // never true; keeps the chain alive
 }
-extern "C" int yk_chase(void* s, const void* nxt, long long n, int hops, int lanes, unsigned long long* out, int idx) {
-    k_chase<<<1, lanes, 0, (cudaStream_t)s>>>((const long long*)nxt, n, hops, out, idx);
+extern "C" int yk_chase(void* s, const void* nxt, long long n, int hops, int lanes, unsigned long long* out, int idx, long long seed) {
+    k_chase<<<1, lanes, 0, (cudaStream_t)s>>>((const long long*)nxt, n, hops, out, idx, seed);
     return (int)cudaGetLastError();
 }
 // yk_spin: register-only FMA chain (no memory traffic in the loop): its time on a fixed partition tracks the SM clock

@@ -4500,3 +4500,11 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
   - s4x4 或 s8x4 落在 0.85–0.95、或 (i)～(iii) 只成立一部分 → 判部分支持。
   - 若真實 kernel 在 microbench 裡完全重現不出 serving 的變慢（GEMM、MoE 都 < ×1.15），結論只限於「本 microbench 的負載不足以代表 serving」，不據以否定。
   - 結果出乎預期就停下回報，不加臂。
+
+**預先登記的修正（2026-12-01 23:20，job 911421 跑完、送 job 2 之前；原文不改）。** job 911421 有三個量具錯誤，加上主要負載 pmoe 沒跑起來：
+- chase 每次呼叫都從同一個節點出發，重走同 4000 個節點，基準落在 L2（151 ns/hop ≈ 300 cycles）。改成以全程呼叫計數決定起點。(i) 只用 job 2 判。
+- part B（真實 kernel）每個樣本是單次 eager 呼叫，e0→e1 含 host 送出空檔（dg_48 與 dg_128 都約 58 µs，與 M 無關）。job 2 每個受害者（chase 以外）錄成約 1.5 ms 的 CUDA graph（K 次呼叫，dg 在 graph 內輪換 16 份權重），e0 前加約 20 µs 的 GPU 端 `_sleep` 蓋住送出空檔。(iii) 只用 job 2 判。
+- fused_moe 用 `inplace=False` 會要求 TP group（AssertionError），pmoe 負載與 moe 受害者都沒跑；改 `inplace=True`＋每次先 copy 輸入。
+- pstr 單跑約 4.0 TB/s，等於把匯流排塞滿，不像 serving 的 66%；job 2 依校正挑最接近 1.8 TB/s 的（blocks/SM, U），標為探索性。
+- 時脈：job 1 的 pilot 在 fa3p／gemm 下 spin ×1.10–1.12 並出現 0x4，已依規則改 40／60；改了之後 spin 比值不變，chase 的 clock64／globaltimer 顯示 burst 內 SM 時脈 fa3p 約 1800、gemm 約 1830 MHz（nvidia-smi 100 ms 看不到）。所以 duty 不是槓桿，job 2 固定 40／60、不再跑 pilot；判讀時 raw 與「÷ spin」都列，視為上下界。
+- 判準 (i)～(iii) 與數值門檻不變；(ii) 以 pmoe 為主。job 2 的比值只用 job 2 自己的單跑臂，不跨 job 相除。

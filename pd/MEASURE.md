@@ -4434,3 +4434,48 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 ### SU
 
 7 個 job，elapsed 合計 1,303 s，billing 4 ⇒ 1,303／3,600 × 4 × 5 ≈ **7.2 SU**（891167 4:05、891244 1:11、891333 4:24、891391 1:27、891568 1:54、891593 4:57、891717 3:45）。
+
+## 有界讓路與逐 phase L2 策略可行性 microbench（2026-12-01；job 893676（腳本錯誤，0 臂）、893689、893717；全在 hgpn018 單卡、billing=4，合計約 4.6 SU）
+
+**問題。** A2 的 M3 gate 指出 persistent FA3 prefill 搶不下來，decode attention 變雙峰。兩個方向各問一件事：
+① 讓 persistent prefill FA3 每領一個 tile 就檢查旗標、decode 來時有界退出（Y），能不能讓 decode attention 的尾巴收斂，而且比單純讓 SM（sm_margin／green context）或改成非 persistent（NP）划算；
+② SM 分開之後 prefill 還剩的變慢，是不是 L2 互相汙染，能不能用逐 phase 的 L2 策略（access policy window、evict_first／evict_last、.cs）拿回來。
+
+### 結論
+
+1. **方向 ②：關。剩下的變慢是時脈，不是 L2。【已證】** green context 分成 decode 40 SM／prefill 92 SM。真實 prefill kernel（FA3 prefill c4096+n2048、cuBLAS GEMM）在 decode 端有負載時變慢 ×1.11～×1.23，但用 SM 時脈校正後全部是 ×0.99～×1.01（時脈從 1950–1980 掉到 1590–1785 MHz，功耗 590–617 W，撞功耗上限）。所有 L2 策略（window、evict_first、.cs）對真實 kernel 都沒有可量到的差別。
+   - 正對照有效：L2 常駐的 reuse kernel 被一般串流讀取汙染到 ×1.80（時脈不變），decode 端改 evict_first／.cs 後只剩 ×1.03。所以量法看得到 L2 汙染，只是真實 prefill kernel 對它不敏感。
+   - 真實的 decode attention（fa3d）沒辦法加 hint，對 reuse 照樣汙染（×1.85，window 只救到 ×1.50）；但對真實 prefill kernel 一樣只是時脈效應（校正後 ×1.005／×0.99）。
+2. **方向 ①：Y 正確，短／中 context 下 decode 尾巴最好，但不是全面勝出。【已證：attention-only microbench】**
+   - 正確性：Y 與 NP 的輸出與 stock 逐位元相同（3 種 c 各自比 fp32 參考；強制讓路 36 次＋graph 內強制讓路，0 筆錯）；所有臂側取樣 0 筆錯。
+   - 單跑成本：Y 比 stock 慢 +27%（c0）、+5%（c4096）、+2%（c16384）；只有旗標檢查、不發續跑 launch 的 Ymain 只多 +3%／+1%／+1%，所以成本來自續跑 launch，短 chunk 最傷。NP 單跑 +5%／+6%／+1%。
+   - 反應時間：Y 的 react p50 7–12 µs、p99 約 70 µs（c≤4096）；c16384 時 react p50 54–68 µs、p99 約 220–228 µs。【推論】tile 長度隨 context 變長，有界讓路的粒度就是一個 tile 的時間。
+   - 下表每格是「decode attention p99 ÷ 單跑全卡 p50」／「prefill 每次呼叫 ÷ 單跑 stock m0」（兩個都越小越好；3 輪中位數，p99 的 3 輪散布多數 <10 µs）：
+
+| prefill c:n | decode bs:ctx | stock0 | stock16 | stock32 | gc40 | gc64 | Y0 | NP0 |
+|--|--|--|--|--|--|--|--|--|
+| 0:2048 | 128:2048 | 1.80/1.21 | 1.47/1.33 | 1.39/1.42 | 1.97/1.32 | 1.41/1.67 | 1.08/1.73 | 1.16/1.31 |
+| 0:2048 | 128:8192 | 1.28/1.85 | 1.16/2.02 | 1.15/2.12 | 2.18/1.40 | 1.43/1.79 | 1.03/2.65 | 1.06/1.96 |
+| 0:2048 | 32:2048 | 2.79/1.04 | 2.04/1.15 | 1.95/1.22 | 1.92/1.29 | 1.39/1.64 | 1.16/1.47 | 1.41/1.11 |
+| 4096:2048 | 128:2048 | 4.07/1.10 | 2.62/1.27 | 2.43/1.38 | 1.97/1.35 | 1.35/1.71 | 1.29/1.36 | 1.70/1.27 |
+| 4096:2048 | 128:8192 | 2.01/1.54 | 1.55/1.88 | 1.49/1.99 | 2.24/1.47 | 1.41/1.89 | 1.10/2.23 | 1.23/1.97 |
+| 4096:2048 | 32:2048 | 7.99/1.00 | 3.28/1.15 | 1.98/1.28 | 1.85/1.30 | 1.32/1.68 | 1.65/1.18 | 2.43/1.09 |
+| 16384:2048 | 128:2048 | 10.95/1.05 | 4.65/1.20 | 2.47/1.40 | 1.95/1.38 | 1.31/1.73 | 2.18/1.27 | 3.59/1.17 |
+| 16384:2048 | 128:8192 | 4.62/1.26 | 2.25/1.46 | 2.38/1.49 | 2.26/1.49 | 1.39/1.93 | 1.40/1.92 | 1.88/1.65 |
+| 16384:2048 | 32:2048 | 11.07/1.00 | 3.24/1.16 | 1.92/1.30 | 1.78/1.31 | 1.26/1.69 | 3.79/1.10 | 6.87/1.03 |
+
+   - c≤4096：Y 多數格的尾巴最低（1.03–1.65），prefill 代價與讓 16–32 SM 或 green context 同級。c4096／128:2048 一格 Y 同時勝過 gc64（1.29／1.36 對 1.35／1.71）。c0 的 NP 不用任何自訂協定就接近 Y（1.06–1.41），prefill 代價更低。
+   - c16384：Y 的尾巴退化到 1.40–3.79，NP 到 1.88–6.87；固定分區 gc64 仍是 1.26–1.39（prefill 代價 1.69–1.93）。長 context 下最穩的還是固定 SM 分區。
+3. **判定：兩個方向都不建議接進 serving。**
+   - ② 沒有槓桿：剩餘變慢是功耗／時脈，L2 策略動不到。
+   - ① 沒有單一策略全面勝出，Y 只在 c≤4096 擴展 Pareto 前緣；而且這只是 attention，decode 一步裡 MoE 佔大半，端到端收益會再被稀釋（未量）。Y 還要改 FA3 的 tile 迴圈與續跑協定，c0 單跑就慢 27%。
+   - 重開條件：若 serving trace 顯示 decode 尾巴主要落在 prefill c≤4096 的 FA3 期間，且 MoE 那段已不是瓶頸，再把 NP（最便宜）或 Y 做端到端 A/B。
+
+### 方法
+
+- ①：`src/pd/yld_bench.py`（設計見檔頭），FA3 改造 `src/pd/fa3vp/apply_yld.py`（疊在 apply_vp.py 上，只重編 bf16 paged TU；`VP_YIELD=1`→vp_Y.so，`VP_NP=1`→vp_NP.so），旗標／探針 kernel `src/pd/yld_k.cu`。無模型，Qwen3-30B-A3B 的 attention 形狀（32 q／4 kv head、d128、page 1）。decode 在高優先 stream、由 host 間隔觸發；prefill 在優先度 0 的 stream 連續送（每次是一次 graph replay）。Y 程序 288 臂、NP 程序 81 臂，各 3 輪交錯。job script `jobs/yk1.job.sh`，結果 `results/yld/yk1_893717/`（893676 是同一腳本第一趟，solo_D 臂 `next_dec` 未初始化即崩潰，修正後重送 893717）。
+- ②：`src/pd/yld_l2.py`（設計見檔頭），117 臂、3 輪交錯，job `jobs/yk2.job.sh`，結果 `results/yld/yk2_893689/`（含 ncu 前置量測）。
+- 分析：`python src/pd/yld_an.py results/yld/yk1_893717 results/yld/yk2_893689`。
+- 注意：
+  - 方向 ① 期間 683 個 GPU 取樣中 458 個 reasons=0x4（SW 功耗上限），各臂時脈 1628–1980 MHz 不等，已逐臂記在表中（yld_an 的 MHz 欄）；prefill 比值未做時脈校正。
+  - subagent 在跑完後、分析前中斷，本節由主線依原始 jsonl 重算寫成；yld_an.py 未改。

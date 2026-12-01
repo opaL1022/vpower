@@ -4443,7 +4443,9 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 
 ### 結論
 
-1. **方向 ②：關。剩下的變慢是時脈，不是 L2。【已證】** green context 分成 decode 40 SM／prefill 92 SM。真實 prefill kernel（FA3 prefill c4096+n2048、cuBLAS GEMM）在 decode 端有負載時變慢 ×1.11～×1.23，但用 SM 時脈校正後全部是 ×0.99～×1.01（時脈從 1950–1980 掉到 1590–1785 MHz，功耗 590–617 W，撞功耗上限）。所有 L2 策略（window、evict_first、.cs）對真實 kernel 都沒有可量到的差別。
+> [!superseded] 2026-12-01 晚自我更正：「關」只對本 harness 成立。本節 decode 端是連續不斷的負載，整卡撞功耗上限（prefill 單跑就 594 W，加負載後時脈掉到 1590–1785 MHz），跟「干擾階段 2」同一個陷阱。serving 裡時脈幾乎不掉（缺口 1：時脈只解釋 ×1.01–1.07），而且 852001 量到分區下真正的受害者是 decode（40 SM 上 fp8 GEMM ×2.82、MoE ×1.84、FA3 ×2.01、v6 ×1.33），本節只量了 prefill 當受害者。要在不封頂、decode 當受害者的條件下重量，才能判 L2／記憶體干擾。
+
+1. **方向 ②（本 harness 內）：剩下的變慢是時脈，不是 L2。【已證，僅限封頂條件】** green context 分成 decode 40 SM／prefill 92 SM。真實 prefill kernel（FA3 prefill c4096+n2048、cuBLAS GEMM）在 decode 端有負載時變慢 ×1.11～×1.23，但用 SM 時脈校正後全部是 ×0.99～×1.01（時脈從 1950–1980 掉到 1590–1785 MHz，功耗 590–617 W，撞功耗上限）。所有 L2 策略（window、evict_first、.cs）對真實 kernel 都沒有可量到的差別。
    - 正對照有效：L2 常駐的 reuse kernel 被一般串流讀取汙染到 ×1.80（時脈不變），decode 端改 evict_first／.cs 後只剩 ×1.03。所以量法看得到 L2 汙染，只是真實 prefill kernel 對它不敏感。
    - 真實的 decode attention（fa3d）沒辦法加 hint，對 reuse 照樣汙染（×1.85，window 只救到 ×1.50）；但對真實 prefill kernel 一樣只是時脈效應（校正後 ×1.005／×0.99）。
 2. **方向 ①：Y 正確，短／中 context 下 decode 尾巴最好，但不是全面勝出。【已證：attention-only microbench】**
@@ -4467,7 +4469,7 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
    - c≤4096：Y 多數格的尾巴最低（1.03–1.65），prefill 代價與讓 16–32 SM 或 green context 同級。c4096／128:2048 一格 Y 同時勝過 gc64（1.29／1.36 對 1.35／1.71）。c0 的 NP 不用任何自訂協定就接近 Y（1.06–1.41），prefill 代價更低。
    - c16384：Y 的尾巴退化到 1.40–3.79，NP 到 1.88–6.87；固定分區 gc64 仍是 1.26–1.39（prefill 代價 1.69–1.93）。長 context 下最穩的還是固定 SM 分區。
 3. **判定：兩個方向都不建議接進 serving。**
-   - ② 沒有槓桿：剩餘變慢是功耗／時脈，L2 策略動不到。
+   - ② 在封頂 harness 裡沒有槓桿（見上方更正：serving 條件、decode 當受害者未量）。
    - ① 沒有單一策略全面勝出，Y 只在 c≤4096 擴展 Pareto 前緣；而且這只是 attention，decode 一步裡 MoE 佔大半，端到端收益會再被稀釋（未量）。Y 還要改 FA3 的 tile 迴圈與續跑協定，c0 單跑就慢 27%。
    - 重開條件：若 serving trace 顯示 decode 尾巴主要落在 prefill c≤4096 的 FA3 期間，且 MoE 那段已不是瓶頸，再把 NP（最便宜）或 Y 做端到端 A/B。
 

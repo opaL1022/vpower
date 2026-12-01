@@ -67,6 +67,12 @@
   - **成立：** TBT 尾巴類 PD 全勝；prefill 重時 colocate 贏 v1。
   - **不成立：** H200 上「兩種排法容量相同、只差延遲分配」。在 APU 上，decode 只要在跑，prefill 就慢約一半（×2.18）。推論是兩者搶共用的 DRAM 頻寬，decode 每一步都要重讀一次權重。
   - **未解：** 帶 output 的 prefill 單元擋住 decode 的根本原因；KV 取出在並行時從 ~20 ms 變成 ~160 ms 的原因。
+- **跨平台：同一套 llama.cpp PD 原封搬到 NVIDIA V100（art；2026-12-01，詳見 pd/README「階段 2」）：**
+  - 對最強 llama-server，v1 goodput (a) −23%、(b) +51%（PD 交叉點在 1.4～1.6 req/s 之間，真正幅度 +39～+59%）、(d) −5～−10%（刀口）。兩次重複差 ≤3%，但兩次用同一個 seed。
+  - 機制：decode 並行時 prefill 的慢化從 APU 的 ×2.18 降到 ×1.43；但 decode 自己的慢化從 ×1.2～1.6 升到 ×2.2～2.9，總重疊收益反而較低（G 1.08～1.20 對 1.31～1.35）。所以「APU 的慢化來自共用頻寬」這個歸因**沒有被證實**；V100 上剩下的干擾推論是搶 SM，未用 trace 確認。
+  - APU 上的兩個問題（帶 output 的 prefill 單元擋住 decode、KV 取出在並行時變慢）在 CUDA 上不存在，是 HIP 平台特有的。
+  - (b) 的翻盤在兩個平台都主要來自 llama-server 的實作損失（decode id 不連續）：不壓實時只剩 +17%。
+  - TBT 尾巴類在 (a)(d) 成立；(b) 不成立，因為 V100 上 PD 的 decode 在並行時本身就慢 2.6 倍。
 
 > [!superseded] 2026-11-29：第 1 節的數字表（pd_prio_go_v3，round K／851817）被第 0 節的 FINAL v3 取代。第 1 節的機制與能量說明仍有效。
 

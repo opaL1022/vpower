@@ -72,8 +72,9 @@ def worker():
     S_P = torch.cuda.Stream(priority=0)
     S_CLK = torch.cuda.Stream(priority=-1)
     lo, hi = torch.cuda.Stream.priority_range() if hasattr(torch.cuda.Stream, "priority_range") else (None, None)
-    info = dict(pid=os.getpid(), nsm=NSM, name=props.name, prio_range=[lo, hi], prio_dec_hi=S[-1].priority, prio_dec_lo=S[0].priority,
-                prio_pre=S_P.priority, mps_pipe=os.environ.get("CUDA_MPS_PIPE_DIRECTORY"), mps_thr=os.environ.get("CUDA_MPS_ACTIVE_THREAD_PERCENTAGE"),
+    pr = lambda st: getattr(st, "priority", None)
+    info = dict(pid=os.getpid(), nsm=NSM, name=props.name, prio_range=[lo, hi], prio_dec_hi=pr(S[-1]), prio_dec_lo=pr(S[0]),
+                prio_pre=pr(S_P), mps_pipe=os.environ.get("CUDA_MPS_PIPE_DIRECTORY"), mps_thr=os.environ.get("CUDA_MPS_ACTIVE_THREAD_PERCENTAGE"),
                 mps_client_prio=os.environ.get("CUDA_MPS_CLIENT_PRIORITY"), cvd=os.environ.get("CUDA_VISIBLE_DEVICES"),
                 affinity=sorted(os.sched_getaffinity(0)))
 
@@ -207,12 +208,12 @@ def worker():
                 dev_ev.append((e0, ep, e1)); last_d = e1; i_dec += 1; next_dec = None; busy = False
             if dec and next_dec is None and last_d.query():
                 next_dec = time.perf_counter() + rnd.uniform(GAP_LO, GAP_HI) * 1e-6
-            if not dec and prek and now - last_clk > 0.002 and nclk < MAXC:   # prefill-only arms: clock probe on a side stream
+            if not dec and prek and not stop_on_stdin and now - last_clk > 0.002 and nclk < MAXC:   # prefill-only arms: clock probe on a side stream
                 yk.yk_clk(sp(S_CLK), CLK_IT, vp(cb), nclk); nclk += 1; last_clk = now
             if busy: time.sleep(0.00005)
         torch.cuda.synchronize(); t_end = time.time()
         res = dict(id=cmd["id"], pid=os.getpid(), t_start=t_start, t_end=t_end, stopped_by=stopped_by, dprio=dprio if dec else None,
-                   dec_stream_prio=sD.priority if dec else None)
+                   dec_stream_prio=getattr(sD, "priority", None) if dec else None)
         if nclk:
             c = cb[:2 * nclk].view(-1, 2).cpu().tolist()
             mhz = [cy / ns * 1e3 for ns, cy in c if ns > 0]
@@ -327,6 +328,7 @@ def coord():
     SESS = os.environ.get("MB_SESSIONS", "one,mps").split(",")
     cpus = sorted(os.sched_getaffinity(0)); print(f"coord cpus {cpus}", flush=True)
     cpu_of = lambda i: cpus[i % len(cpus)]
+    if len(cpus) >= 4: os.sched_setaffinity(0, {cpus[-1]})   # coordinator + nvidia-smi sampler on the spare core (workers on cpus[0..2])
     base_env = {k: v for k, v in os.environ.items() if not k.startswith("CUDA_MPS_")}
     G = os.environ.get("CUDA_VISIBLE_DEVICES", "0").split(",")[0]
     # one nvidia-smi sampler for the whole run (coordinator env = the job's GPU ordinal, not an MPS-relative one)
@@ -427,9 +429,9 @@ def coord():
                 if nm == "W3": e["CUDA_MPS_CLIENT_PRIORITY"] = "1"
                 ws[nm] = W(nm, e, cpu_of(i), os.path.join(OUT, f"worker_{sess}{rep}_{nm}.log"))
                 if first and i == 0:   # first worker of the run alone: warms the Triton cache before the others compile in parallel
-                    ws[nm].info = ws[nm].recv("ready", timeout=600); first = False
+                    ws[nm].info = ws[nm].recv("ready", timeout=240); first = False
             for nm, w in ws.items():
-                if w.info is None: w.info = w.recv("ready", timeout=600)
+                if w.info is None: w.info = w.recv("ready", timeout=240)
                 print(f"   {nm} ready {json.dumps(w.info)}", flush=True)
             if sess == "mps":
                 srv = mps_ctl("get_server_list", mps_env); print(f"   mps server list: {srv}", flush=True)

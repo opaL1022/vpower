@@ -4658,11 +4658,20 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 - **時脈。** 每臂列 in-kernel 時脈 p50。M1 對 C1m 的比較，時脈差距 > 3% 時標為混淆。
 - **出乎預期就停下回報，不加臂、不追加 job**（例如 MPS daemon 起不來、client 看不到 GPU、priority range 塌掉、數值改變）。
 
+**送出前的量具修正（2026-12-02，判準與門檻不變）。**
+- 讀 stream priority 改用 `getattr`，避免舊版 torch 沒有這個屬性時整個 session 掛掉。
+- 兩個 process 的臂裡，P process 不再在 priority −1 的 stream 上跑時脈探針，讓 M1／M0 的 P 端全部都是 priority 0（時脈改由 D 端探針量）。
+- coordinator 與 nvidia-smi 取樣綁在第 4 個 core（worker 用前 3 個）。
+- 等 worker ready 的上限從 600 s 改成 240 s；coordinator 預算 330 s、外層 timeout 450 s，最壞約 9.5 分鐘 ≈ 3.2 SU。
+- 送出前要在登入節點用 venv 的 Python 跑一次 `MB_FAKE=1` 乾跑；本機乾跑用的是 Python 3.14。
+
 ### 0 SU 的結論（因素 3、4；實驗前就能下的部分）
 
 1. **GIL 不是兩個 process 才有的優勢。【推論，讀碼】**
    - SGLang 0.5.19 已經有 **full prefill CUDA graph**：`cuda_graph_config.py:55-63` 允許 prefill 用 `full`，每個 num_tokens bucket 錄一整個 forward；FA backend 的 `_init_full_cg_prefill_metadata`（`flashattention_backend.py:601`）把 max_seqlen_q／k 寫死成 bucket 的上限，實際長度從 device 上的 cu_seqlens／cache_seqlens 讀。
-   - 限制是 FA backend 只支援 `page_size == 1`。pd_prio_go 用預設的 page 1（`_p256` 是另外的變體），所以符合。
+   - 限制是 FA backend 只支援 `page_size == 1`（`_init_full_cg_prefill_metadata` 遇到其他 page size 直接 raise）。**正式的 pd_prio_go 臂是 `pdpriogo_p256_v3`（page 256，v6 decode attention 需要它，見 ~1934、~2812），所以不能直接用。**
+     - 要用就得二選一：把 FA 的 full-CG prefill metadata 擴充到 page 256（page table 改成以 page 為單位，工作量中等、未評估），或退回 page 1 而失去 v6。
+     - pdmux 路徑能不能選到 `full` backend（例如 `supports_full_cuda_graph_chunked_prefix` 的 assert）也沒有驗證。
    - breakable graph 會斷，是因為 attention 的 metadata 每次 replay 都要在 graph 外重算（`breakable_cuda_graph_backend.py` 檔頭）。full backend 改成把 metadata 放在固定 buffer 裡、replay 前原地更新，所以 48 個斷點都不需要了。
    - 代價：
      - 要補到 bucket 的 padding；
@@ -4670,16 +4679,20 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
      - 上游標成 experimental；
      - pyhook41 的私有 pool 與 capture stream 修補是寫在 breakable backend 模組上的，要移植到 full backend；
      - 沒有測過。
-   - 只要能用，一個 process 就能同時去掉並行時的空檔增量（7.6%→14.3%，GIL 搶奪）和 solo 時就有的 7.6%（斷點本身）。兩個 process 只能去掉前者，因為 P process 自己的 breakable graph 還是有 48 個斷點。
+   - 如果能用，一個 process 就能同時去掉並行時多出來的空檔（GIL 搶奪）和 solo 時就有的空檔（斷點本身）。兩個 process 只能去掉前者，因為 P process 自己的 breakable graph 還是有 48 個斷點。
+   - 所以「GIL 是兩個 process 才有的優勢」**在 page 256 下目前成立**，除非先完成上述擴充。這一點把原本的判斷改成有條件的。
 2. **兩個 process 去掉 GIL 的上限很小。【推估】**
-   - 852001：prefill span 32.6 ms（solo）對 52.3 ms（13 req/s），其中 kernel 忙碌 ×1.52 是大頭；空檔只多 6.7 個百分點。
+   - 852001：prefill span 32.6 ms（solo）對 52.3 ms（13 req/s），其中 kernel 忙碌 ×1.52 是大頭。空檔：
+     - 以占比算，只多 6.7 個百分點（7.6%→14.3%）。
+     - 以絕對時間算，solo 3.3 ms（32.6−29.3）、並行 7.7 ms（52.3−44.6）。斷點的 CPU 成本是絕對時間，所以兩個 process 能拿掉的是 4.4 ms，等於 r13 span 的 8.4%。
+     - 兩種算法當成範圍：S −6.7%～−8.4%。
    - 852950：每次 prefill 約 51 ms（25.06 ms/1k × 2,048），平均排隊 44.8 ms。用 Wq ∝ ρ/(1−ρ)·S（CV 不變）換算：
 
-| ρ（prefill 槽忙碌率） | 兩個 process 的上限（S −6.7%） | 一個 process＋full graph 的上限（S −14.3%） |
+| ρ（prefill 槽忙碌率） | 兩個 process 的上限（S −6.7%～−8.4%） | 一個 process＋full graph 的上限（S −14.7%，要先解決 page 256） |
 |--|--|--|
-| 0.65（851110 的執行占比） | 排隊 ×0.77（−10 ms）＋執行 −3.4 ms → TTFT 平均約 **−14 ms** | ×0.58（−19 ms）＋−7.3 ms → 約 **−26 ms** |
-| 0.87（敏感度；A0 eager 時代） | ×0.60 → 約 −21 ms | ×0.38 → 約 −35 ms |
-| 0.97（敏感度） | ×0.28 → 約 −36 ms | ×0.13 → 約 −46 ms |
+| 0.65（851110 的執行占比） | 排隊 ×0.77～×0.72（−10～−13 ms）＋執行 −3.4～−4.3 ms → TTFT 平均約 **−14～−17 ms** | ×0.57（−19 ms）＋−7.5 ms → 約 **−27 ms** |
+| 0.87（敏感度；A0 eager 時代） | ×0.60～×0.53 → 約 −21～−25 ms | ×0.37 → 約 −36 ms |
+| 0.97（敏感度） | ×0.28～×0.22 → 約 −36～−39 ms | ×0.13 → 約 −46 ms |
 
    - 驗證模型：`_kE`（bucket 加密，eager 從 18% 降到 6%）實測排隊 44.8→37.8 ms（×0.84）。在 ρ＝0.65 下，這等於 S 減少約 4.5%，量級合理。
    - 「並行時多出來的空檔都來自 GIL」本身是推論（852001／852831）。如果有一部分是斷點處 eager attention 在 GPU 上被 decode 擠，兩個 process 連這 6.7 pp 也拿不全。
@@ -4721,8 +4734,8 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 |--|--|--|--|
 | 1 跨 MPS client 的 stream priority | 決定性：不能跨 → 兩個 process 失去 decode 保護（−）；能跨 → 打平 | 待量（fused_moe 為判定負載；persistent FA3 下兩種設計都擋不住，yk1） | 【待量】判準已預先登記 |
 | 2 MPS 本身的開銷（不設百分比） | 預期 0；可能有小 − | 待量（soloD／soloP／C1m 對 C1） | 【待量】 |
-| 3a prefill 的 GIL 空檔 | ＋ | prefill span −6.7% → TTFT 平均約 −14 ms（ρ 0.65）～−21 ms（ρ 0.87） | 【推估】依 852001／852950 |
-| 3b 同一件事用一個 process＋full prefill graph | 一個 process 也拿得到，而且更多 | S −14.3%（上限）→ 約 −26～−35 ms；需要移植私有 pool／capture stream，上游標 experimental | 【推論：讀碼】未測 |
+| 3a prefill 的 GIL 空檔 | ＋ | prefill span −6.7%～−8.4% → TTFT 平均約 −14～−17 ms（ρ 0.65）、−21～−25 ms（ρ 0.87） | 【推估】依 852001／852950 |
+| 3b 同一件事用一個 process＋full prefill graph | 若可用，一個 process 也拿得到，而且更多 | S −14.7%（上限）→ 約 −27～−36 ms；**但 FA full-CG 只支援 page 1，正式臂是 page 256**，要先擴充（或放棄 v6），還要移植私有 pool／capture stream，上游標 experimental | 【推論：讀碼】未測；目前不可直接用 |
 | 3c decode 迴圈的 GIL | ＋，小 | 未量；`_kG500` 對 P99 TBT 無效 | 【推論】 |
 | 4a 記憶體（有 IPC） | − 小 | 多一個 context＋MPS server，約 0.5～1.5 GiB ≈ KV 0.6～1.8% | 【推估】（job 會記錄） |
 | 4a' 記憶體（沒有 IPC，原生 PD） | − 大 | D 的 KV 只剩 68% | 【已證】E |
@@ -4732,11 +4745,13 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 | 4e 穩健性 | ±（換一類 bug） | — | 【推論】 |
 | 4f 工程成本 | − 大 | 改七處核心檔 | 【推論：讀碼】PORT_SPEC |
 
-**暫定判斷（因素 1、2 量到之前）。【推論】**
-- 兩個 process 唯一可量化的速度收益（GIL）上限約 TTFT −14 ms（ρ 0.65）。
-- 一個 process 改用 full prefill graph 可以拿到更多（約 −26 ms），而且不必付 4a～4f 的成本。
-- 所以除非因素 1 量出「priority 跨 client 有效」**而且** full prefill graph 在我們的組態下不能用，兩個 process 都不划算。
-- 如果因素 1 量出 priority 不能跨 client（P2），兩個 process 就是明確變差：只能退回 MPS 百分比硬切，也就是 E 那種用 TTFT 換 decode 穩定的取捨。
+**暫定判斷：有條件，取決於因素 1、2 與 page 256 的 full graph。【推論】**
+- **若因素 1 判 P2**（priority 不能跨 client）：兩個 process 明確變差。只能退回 MPS 百分比硬切，也就是 E 那種用 TTFT 換 decode 穩定的取捨。這是決定性的。
+- **若因素 1 判 P1、且因素 2 可忽略**：
+  - 兩個 process 的速度收益只有 GIL 這一項，上限約 TTFT 平均 −14～−17 ms（ρ 0.65）。要付 4a～4f 的成本：記憶體約 1%、radix 與 mixed 退回、跨 process 的正確性風險、大量工程。
+  - 一個 process 要拿到同樣（或更多）的收益，前提是 full prefill graph 能在 page 256 下用。目前不能直接用，要先擴充 FA 的 full-CG metadata。
+  - 所以那時候的比較是「擴充 page 256 的 full-CG」對「整套雙 process＋IPC」。前者工作量小得多，這是傾向一個 process 的理由，但未經量測。
+- **若因素 1 判「無法判定」（P0 不成立）**：priority 對該負載本來就沒用，兩種設計的 decode 保護一樣差，結論退回到因素 3、4 的比較（同上一點）。
 
 ### 方法
 
@@ -4754,4 +4769,7 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 
 - 本節的實驗還沒跑：nano4 SSH 認證失敗，等使用者重新認證後再送 `jobs/yk6.job.sh`。在那之前，因素 1、2 都是【待量】，「暫定判斷」只是推論。
 - microbench 的 C1 是單一 thread 同時送 decode 與 prefill，**沒有 GIL 競爭**。所以它只比較 GPU 端的排程（priority、MPS），GIL 的部分（因素 3）另外由既有量測推估。
-- 沒有測 full prefill graph 本身。它能不能在 pd_prio_go 上用（padding 成本、request 槽數、和 decode graph 的 pool 隔離），要另外做 serving 的 smoke。依指示，這裡不跑 serving，只指出這是決定因素 3 歸屬的下一個量測。
+- **需要的 serving 量測（沒有跑，依指示停在這裡）**：pd_prio_go 上 full prefill graph 的 smoke，看 prefill span 與 TTFT 是否真的少掉 7～15%。
+  - 原因：它決定 GIL 收益是不是兩個 process 才拿得到（因素 3 的歸屬）。
+  - 前提：先把 FA full-CG metadata 擴充到 page 256，或用 page 1 臂（`pdpriogo_v3`，沒有 v6）做一次可行性 smoke。
+  - 這需要 serving job，所以沒有做。

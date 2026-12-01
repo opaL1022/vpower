@@ -43,7 +43,7 @@ MPS_BASE=$(mktemp -d /tmp/$USER/mb.XXXXXX) || { echo "mktemp failed"; exit 5; }
 ls -ld /tmp/$USER $MPS_BASE
 echo "== nvidia-cuda-mps-control: $(which nvidia-cuda-mps-control)"
 echo "== mps_bench $(date +%T)"
-MPS_BASE=$MPS_BASE MB_REPS=${MB_REPS:-3} MB_BUDGET_S=${MB_BUDGET_S:-480} timeout 660 $PY $VP_DIR/pd/mps_bench.py coord --out $OUT > $OUT/mb.log 2>&1
+MPS_BASE=$MPS_BASE MB_REPS=${MB_REPS:-3} MB_BUDGET_S=${MB_BUDGET_S:-330} timeout 450 $PY $VP_DIR/pd/mps_bench.py coord --out $OUT > $OUT/mb.log 2>&1
 echo "   rc=$? arms $(grep -c '^arm' $OUT/mb.log)"
 grep -vE "^arm" $OUT/mb.log | cut -c1-400 | sed 's/^/   /' | head -80
 # make sure no daemon of ours is left behind

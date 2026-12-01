@@ -218,3 +218,103 @@
 07:02:26 RUN s2psolo_d_np16_b2048_ub2048_L512_o256_rep1:  --wl fixed:512:256 --mode closed --conc 1 --n 5 --seed 3
 07:02:35 RUN s2psolo_d_np16_b2048_ub2048_L4096_o256_rep1:  --wl fixed:4096:256 --mode closed --conc 1 --n 5 --seed 3
 07:02:50 plan plan_s2scr.txt done
+07:04:25 START srv_s2solo_a_np16_b2048_ub2048_L2048_o256_rep1:  llama-server -m /home/<user>/vpower/models/qwen2.5-3b-instruct-q8_0.gguf -c 49152 -np 16 -b 2048 -ub 2048 -fa on -cb
+07:04:37 RUN s2solo_a_np16_b2048_ub2048_L2048_o256_rep1:  --wl fixed:2048:256 --mode closed --conc 1 --n 5 --seed 3
+07:04:50 START srv_s2solo_b_np32_b1024_ub1024_L512_o512_rep1:  llama-server -m /home/<user>/vpower/models/qwen2.5-3b-instruct-q8_0.gguf -c 98304 -np 32 -b 1024 -ub 1024 -fa on -cb
+07:05:07 RUN s2solo_b_np32_b1024_ub1024_L512_o512_rep1:  --wl fixed:512:512 --mode closed --conc 1 --n 5 --seed 3
+07:05:28 START srv_s2solo_d_np32_b2048_ub2048_L512_o256_rep1:  llama-server -m /home/<user>/vpower/models/qwen2.5-3b-instruct-q8_0.gguf -c 147456 -np 32 -b 2048 -ub 2048 -fa on -cb
+07:05:39 RUN s2solo_d_np32_b2048_ub2048_L512_o256_rep1:  --wl fixed:512:256 --mode closed --conc 1 --n 5 --seed 3
+07:05:49 RUN s2solo_d_np32_b2048_ub2048_L4096_o256_rep1:  --wl fixed:4096:256 --mode closed --conc 1 --n 5 --seed 3
+07:06:03 plan plan_s2solo.txt done
+07:20:01 mbbudget done
+07:41:22 mbbudget2 done
+07:42:35 START srv_s2cor_b_ls512_solo_rep1:  llama-server -m /home/<user>/vpower/models/qwen2.5-3b-instruct-q8_0.gguf -c 98304 -np 32 -b 512 -ub 512 -fa on -cb
+07:42:52 RUN s2cor_b_ls512_solo_rep1:  --wl fixed:512:512 --seed 1 --save_tokens --mode closed --conc 1 --n 16
+07:43:53 START srv_s2cor_b_ls512u256_solo_rep1:  llama-server -m /home/<user>/vpower/models/qwen2.5-3b-instruct-q8_0.gguf -c 98304 -np 32 -b 512 -ub 256 -fa on -cb
+07:44:10 RUN s2cor_b_ls512u256_solo_rep1:  --wl fixed:512:512 --seed 1 --save_tokens --mode closed --conc 1 --n 16
+07:45:12 START srv_s2cor_b_ls256_solo_rep1:  llama-server -m /home/<user>/vpower/models/qwen2.5-3b-instruct-q8_0.gguf -c 98304 -np 32 -b 256 -ub 256 -fa on -cb
+07:45:29 RUN s2cor_b_ls256_solo_rep1:  --wl fixed:512:512 --seed 1 --save_tokens --mode closed --conc 1 --n 16
+07:46:31 START srv_s2cor_b_ls1024_solo_rep1:  llama-server -m /home/<user>/vpower/models/qwen2.5-3b-instruct-q8_0.gguf -c 98304 -np 32 -b 1024 -ub 1024 -fa on -cb
+07:46:47 RUN s2cor_b_ls1024_solo_rep1:  --wl fixed:512:512 --seed 1 --save_tokens --mode closed --conc 1 --n 16
+07:47:47 RUN s2cor_b_ls1024_load_rep1:  --wl fixed:512:512 --seed 1 --save_tokens --mode open --rate 2.0 --n 60
+07:48:44 START srv_s2cor_b_pdpu512t0_solo_rep1:  pdserver -m /home/<user>/vpower/models/qwen2.5-3b-instruct-q8_0.gguf --slot-ctx 3072 --nd 32 --tail 0 --short-max 1024 --long-min 2048 --chunk 2048 --pend-max 16384 --window 20 --aging 2 --pu 512 --gate 0 --budget 0
+07:49:02 RUN s2cor_b_pdpu512t0_solo_rep1:  --wl fixed:512:512 --seed 1 --save_tokens --mode closed --conc 1 --n 16
+07:50:03 START srv_s2cor_b_pdpu256t0_solo_rep1:  pdserver -m /home/<user>/vpower/models/qwen2.5-3b-instruct-q8_0.gguf --slot-ctx 3072 --nd 32 --tail 0 --short-max 1024 --long-min 2048 --chunk 2048 --pend-max 16384 --window 20 --aging 2 --pu 256 --gate 0 --budget 0
+07:50:20 RUN s2cor_b_pdpu256t0_solo_rep1:  --wl fixed:512:512 --seed 1 --save_tokens --mode closed --conc 1 --n 16
+07:51:22 START srv_s2cor_b_pd_solo_rep1:  pdserver -m /home/<user>/vpower/models/qwen2.5-3b-instruct-q8_0.gguf --slot-ctx 3072 --nd 32 --tail 16 --short-max 1024 --long-min 2048 --chunk 2048 --pend-max 16384 --window 20 --aging 2 --pu 256 --gate 0 --budget 0
+07:51:41 RUN s2cor_b_pd_solo_rep1:  --wl fixed:512:512 --seed 1 --save_tokens --mode closed --conc 1 --n 16
+07:52:39 RUN s2cor_b_pd_load_rep1:  --wl fixed:512:512 --seed 1 --save_tokens --mode open --rate 2.0 --n 60
+07:53:24 START srv_s2cor_a_ls2048_solo_rep1:  llama-server -m /home/<user>/vpower/models/qwen2.5-3b-instruct-q8_0.gguf -c 49152 -np 16 -b 2048 -ub 2048 -fa on -cb
+07:53:37 RUN s2cor_a_ls2048_solo_rep1:  --wl fixed:2048:256 --seed 1 --save_tokens --mode closed --conc 1 --n 8
+07:53:54 RUN s2cor_a_ls2048_load_rep1:  --wl fixed:2048:256 --seed 1 --save_tokens --mode open --rate 1.2 --n 40
+07:54:34 START srv_s2cor_a_ls256_solo_rep1:  llama-server -m /home/<user>/vpower/models/qwen2.5-3b-instruct-q8_0.gguf -c 49152 -np 16 -b 2048 -ub 256 -fa on -cb
+07:54:48 RUN s2cor_a_ls256_solo_rep1:  --wl fixed:2048:256 --seed 1 --save_tokens --mode closed --conc 1 --n 8
+07:55:09 START srv_s2cor_a_pd_solo_rep1:  pdserver -m /home/<user>/vpower/models/qwen2.5-3b-instruct-q8_0.gguf --slot-ctx 3072 --nd 32 --tail 16 --short-max 1024 --long-min 2048 --chunk 2048 --pend-max 16384 --window 20 --aging 2 --pu 256 --gate 0 --budget 0
+07:55:25 RUN s2cor_a_pd_solo_rep1:  --wl fixed:2048:256 --seed 1 --save_tokens --mode closed --conc 1 --n 8
+07:55:44 RUN s2cor_a_pd_load_rep1:  --wl fixed:2048:256 --seed 1 --save_tokens --mode open --rate 1.0 --n 40
+07:56:29 START srv_s2cor_d_ls_solo_rep1:  llama-server -m /home/<user>/vpower/models/qwen2.5-3b-instruct-q8_0.gguf -c 73728 -np 16 -b 2048 -ub 256 -fa on -cb
+07:56:43 RUN s2cor_d_ls_solo_rep1:  --wl mix:512:4096:0.2:256 --seed 1 --save_tokens --mode closed --conc 1 --n 12
+07:57:11 START srv_s2cor_d_pd_solo_rep1:  pdserver -m /home/<user>/vpower/models/qwen2.5-3b-instruct-q8_0.gguf --slot-ctx 4608 --nd 32 --tail 16 --short-max 1024 --long-min 2048 --chunk 2048 --pend-max 16384 --window 20 --aging 2 --pu 256 --gate 0 --budget 0
+07:57:27 RUN s2cor_d_pd_solo_rep1:  --wl mix:512:4096:0.2:256 --seed 1 --save_tokens --mode closed --conc 1 --n 12
+07:57:54 RUN s2cor_d_pd_load_rep1:  --wl mix:512:4096:0.2:256 --seed 1 --save_tokens --mode open --rate 1.2 --n 60
+07:58:56 plan plan_s2cor.txt done
+07:59:35 START srv_s2grid_a_np16_b2048_ub2048_r1.0_rep1:  llama-server -m /home/<user>/vpower/models/qwen2.5-3b-instruct-q8_0.gguf -c 49152 -np 16 -b 2048 -ub 2048 -fa on -cb
+07:59:47 RUN s2grid_a_np16_b2048_ub2048_r1.0_rep1:  --wl fixed:2048:256 --mode open --rate 1.0 --n 300 --seed 1
+08:04:47 RUN s2grid_a_np16_b2048_ub2048_r1.2_rep1:  --wl fixed:2048:256 --mode open --rate 1.2 --n 300 --seed 1
+08:08:56 RUN s2grid_a_np16_b2048_ub2048_r1.4_rep1:  --wl fixed:2048:256 --mode open --rate 1.4 --n 300 --seed 1
+08:12:40 RUN s2grid_a_np16_b2048_ub2048_r1.6_rep1:  --wl fixed:2048:256 --mode open --rate 1.6 --n 300 --seed 1
+08:16:14 RUN s2grid_a_np16_b2048_ub2048_r1.8_rep1:  --wl fixed:2048:256 --mode open --rate 1.8 --n 300 --seed 1
+08:19:49 START srv_s2grid_a_np16_b1024_ub1024_r1.0_rep1:  llama-server -m /home/<user>/vpower/models/qwen2.5-3b-instruct-q8_0.gguf -c 49152 -np 16 -b 1024 -ub 1024 -fa on -cb
+08:20:01 RUN s2grid_a_np16_b1024_ub1024_r1.0_rep1:  --wl fixed:2048:256 --mode open --rate 1.0 --n 300 --seed 1
+08:25:00 RUN s2grid_a_np16_b1024_ub1024_r1.2_rep1:  --wl fixed:2048:256 --mode open --rate 1.2 --n 300 --seed 1
+08:29:11 RUN s2grid_a_np16_b1024_ub1024_r1.4_rep1:  --wl fixed:2048:256 --mode open --rate 1.4 --n 300 --seed 1
+08:33:02 RUN s2grid_a_np16_b1024_ub1024_r1.6_rep1:  --wl fixed:2048:256 --mode open --rate 1.6 --n 300 --seed 1
+08:36:48 START srv_s2grid_a_pd_r0.4_rep1:  pdserver -m /home/<user>/vpower/models/qwen2.5-3b-instruct-q8_0.gguf --slot-ctx 3072 --nd 32 --tail 16 --short-max 1024 --long-min 2048 --chunk 2048 --pend-max 16384 --window 20 --aging 2 --pu 256 --gate 0 --budget 0
+08:37:04 RUN s2grid_a_pd_r0.4_rep1:  --wl fixed:2048:256 --mode open --rate 0.4 --n 300 --seed 1
+08:49:20 RUN s2grid_a_pd_r0.6_rep1:  --wl fixed:2048:256 --mode open --rate 0.6 --n 300 --seed 1
+08:57:31 RUN s2grid_a_pd_r0.8_rep1:  --wl fixed:2048:256 --mode open --rate 0.8 --n 300 --seed 1
+09:03:40 RUN s2grid_a_pd_r1.0_rep1:  --wl fixed:2048:256 --mode open --rate 1.0 --n 300 --seed 1
+09:08:36 RUN s2grid_a_pd_r1.2_rep1:  --wl fixed:2048:256 --mode open --rate 1.2 --n 300 --seed 1
+09:12:44 RUN s2grid_a_pd_r1.4_rep1:  --wl fixed:2048:256 --mode open --rate 1.4 --n 300 --seed 1
+09:16:21 START srv_s2grid_b_np32_b1024_ub1024_r1.2_rep1:  llama-server -m /home/<user>/vpower/models/qwen2.5-3b-instruct-q8_0.gguf -c 98304 -np 32 -b 1024 -ub 1024 -fa on -cb
+09:16:38 RUN s2grid_b_np32_b1024_ub1024_r1.2_rep1:  --wl fixed:512:512 --mode open --rate 1.2 --n 300 --seed 1
+09:20:58 RUN s2grid_b_np32_b1024_ub1024_r1.4_rep1:  --wl fixed:512:512 --mode open --rate 1.4 --n 300 --seed 1
+09:24:58 RUN s2grid_b_np32_b1024_ub1024_r1.6_rep1:  --wl fixed:512:512 --mode open --rate 1.6 --n 300 --seed 1
+09:28:58 RUN s2grid_b_np32_b1024_ub1024_r1.8_rep1:  --wl fixed:512:512 --mode open --rate 1.8 --n 300 --seed 1
+09:32:57 RUN s2grid_b_np32_b1024_ub1024_r2.0_rep1:  --wl fixed:512:512 --mode open --rate 2.0 --n 300 --seed 1
+09:37:03 START srv_s2grid_b_pd_r1.2_rep1:  pdserver -m /home/<user>/vpower/models/qwen2.5-3b-instruct-q8_0.gguf --slot-ctx 3072 --nd 32 --tail 16 --short-max 1024 --long-min 2048 --chunk 2048 --pend-max 16384 --window 20 --aging 2 --pu 256 --gate 0 --budget 0
+09:37:22 RUN s2grid_b_pd_r1.2_rep1:  --wl fixed:512:512 --mode open --rate 1.2 --n 300 --seed 1
+09:41:33 RUN s2grid_b_pd_r1.6_rep1:  --wl fixed:512:512 --mode open --rate 1.6 --n 300 --seed 1
+09:44:46 RUN s2grid_b_pd_r2.0_rep1:  --wl fixed:512:512 --mode open --rate 2.0 --n 300 --seed 1
+09:47:42 RUN s2grid_b_pd_r2.4_rep1:  --wl fixed:512:512 --mode open --rate 2.4 --n 300 --seed 1
+09:50:32 RUN s2grid_b_pd_r2.8_rep1:  --wl fixed:512:512 --mode open --rate 2.8 --n 300 --seed 1
+09:53:23 RUN s2grid_b_pd_r3.2_rep1:  --wl fixed:512:512 --mode open --rate 3.2 --n 300 --seed 1
+09:56:15 START srv_s2grid_d_np32_b2048_ub2048_r1.0_rep1:  llama-server -m /home/<user>/vpower/models/qwen2.5-3b-instruct-q8_0.gguf -c 147456 -np 32 -b 2048 -ub 2048 -fa on -cb
+09:56:28 RUN s2grid_d_np32_b2048_ub2048_r1.0_rep1:  --wl mix:512:4096:0.2:256 --mode open --rate 1.0 --n 300 --seed 1
+10:01:25 RUN s2grid_d_np32_b2048_ub2048_r1.2_rep1:  --wl mix:512:4096:0.2:256 --mode open --rate 1.2 --n 300 --seed 1
+10:05:37 RUN s2grid_d_np32_b2048_ub2048_r1.4_rep1:  --wl mix:512:4096:0.2:256 --mode open --rate 1.4 --n 300 --seed 1
+10:09:18 RUN s2grid_d_np32_b2048_ub2048_r1.6_rep1:  --wl mix:512:4096:0.2:256 --mode open --rate 1.6 --n 300 --seed 1
+10:12:32 RUN s2grid_d_np32_b2048_ub2048_r1.8_rep1:  --wl mix:512:4096:0.2:256 --mode open --rate 1.8 --n 300 --seed 1
+10:15:30 START srv_s2grid_d_np16_b1024_ub1024_r1.0_rep1:  llama-server -m /home/<user>/vpower/models/qwen2.5-3b-instruct-q8_0.gguf -c 73728 -np 16 -b 1024 -ub 1024 -fa on -cb
+10:15:43 RUN s2grid_d_np16_b1024_ub1024_r1.0_rep1:  --wl mix:512:4096:0.2:256 --mode open --rate 1.0 --n 300 --seed 1
+10:20:41 RUN s2grid_d_np16_b1024_ub1024_r1.2_rep1:  --wl mix:512:4096:0.2:256 --mode open --rate 1.2 --n 300 --seed 1
+10:24:50 RUN s2grid_d_np16_b1024_ub1024_r1.4_rep1:  --wl mix:512:4096:0.2:256 --mode open --rate 1.4 --n 300 --seed 1
+10:28:24 RUN s2grid_d_np16_b1024_ub1024_r1.6_rep1:  --wl mix:512:4096:0.2:256 --mode open --rate 1.6 --n 300 --seed 1
+10:31:41 START srv_s2grid_d_pd_r0.4_rep1:  pdserver -m /home/<user>/vpower/models/qwen2.5-3b-instruct-q8_0.gguf --slot-ctx 4608 --nd 32 --tail 16 --short-max 1024 --long-min 2048 --chunk 2048 --pend-max 16384 --window 20 --aging 2 --pu 256 --gate 0 --budget 0
+10:31:56 RUN s2grid_d_pd_r0.4_rep1:  --wl mix:512:4096:0.2:256 --mode open --rate 0.4 --n 300 --seed 1
+10:44:12 RUN s2grid_d_pd_r0.6_rep1:  --wl mix:512:4096:0.2:256 --mode open --rate 0.6 --n 300 --seed 1
+10:52:23 RUN s2grid_d_pd_r0.8_rep1:  --wl mix:512:4096:0.2:256 --mode open --rate 0.8 --n 300 --seed 1
+10:58:31 RUN s2grid_d_pd_r1.0_rep1:  --wl mix:512:4096:0.2:256 --mode open --rate 1.0 --n 300 --seed 1
+11:03:27 RUN s2grid_d_pd_r1.2_rep1:  --wl mix:512:4096:0.2:256 --mode open --rate 1.2 --n 300 --seed 1
+11:07:34 RUN s2grid_d_pd_r1.4_rep1:  --wl mix:512:4096:0.2:256 --mode open --rate 1.4 --n 300 --seed 1
+11:11:06 RUN s2grid_d_pd_r1.6_rep1:  --wl mix:512:4096:0.2:256 --mode open --rate 1.6 --n 300 --seed 1
+11:14:15 START srv_s2grid_b_np32_b1024_ub1024_r0.8_rep1:  llama-server -m /home/<user>/vpower/models/qwen2.5-3b-instruct-q8_0.gguf -c 98304 -np 32 -b 1024 -ub 1024 -fa on -cb
+11:14:31 RUN s2grid_b_np32_b1024_ub1024_r0.8_rep1:  --wl fixed:512:512 --mode open --rate 0.8 --n 300 --seed 1
+11:20:45 RUN s2grid_b_np32_b1024_ub1024_r1.0_rep1:  --wl fixed:512:512 --mode open --rate 1.0 --n 300 --seed 1
+11:25:52 START srv_s2grid_d_np32_b2048_ub2048_r0.6_rep1:  llama-server -m /home/<user>/vpower/models/qwen2.5-3b-instruct-q8_0.gguf -c 147456 -np 32 -b 2048 -ub 2048 -fa on -cb
+11:26:05 RUN s2grid_d_np32_b2048_ub2048_r0.6_rep1:  --wl mix:512:4096:0.2:256 --mode open --rate 0.6 --n 300 --seed 1
+11:34:16 RUN s2grid_d_np32_b2048_ub2048_r0.8_rep1:  --wl mix:512:4096:0.2:256 --mode open --rate 0.8 --n 300 --seed 1
+11:40:27 START srv_s2grid_d_np16_b1024_ub1024_r0.6_rep1:  llama-server -m /home/<user>/vpower/models/qwen2.5-3b-instruct-q8_0.gguf -c 73728 -np 16 -b 1024 -ub 1024 -fa on -cb
+11:40:40 RUN s2grid_d_np16_b1024_ub1024_r0.6_rep1:  --wl mix:512:4096:0.2:256 --mode open --rate 0.6 --n 300 --seed 1
+11:48:51 RUN s2grid_d_np16_b1024_ub1024_r0.8_rep1:  --wl mix:512:4096:0.2:256 --mode open --rate 0.8 --n 300 --seed 1
+11:55:02 plan plan_s2grid_r1.txt done

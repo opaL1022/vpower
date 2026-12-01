@@ -1,0 +1,35 @@
+== node 25a-hgpn008 2026-12-01T23:01:23+08:00
+NVIDIA H200, 36, 79.82 W, 345 MHz, 0x0000000000000001
+== health2: 0,0x0000000000000001,36,79.85,1.404,1455,0x0000000000000004  ref_ms 1.394
+== yld_k.so rc=0
+== x3_v6.so rc=0
+== yld_lat 23:02:41
+   rc=0 arms 122
+   green: decode 40 SM, prefill 92 SM
+   load pmoe: FAILED AssertionError('tensor model parallel group is not initialized')
+   load fa3p: eager call 400 us, graph of 20 calls = 7.77 ms
+   load gemm: eager call 113 us, graph of 71 calls = 7.63 ms
+   load pstr: eager call 272 us, graph of 29 calls = 7.81 ms
+   victim v6_48: ok
+   v6_48 vs FA3 max_rel 5.62e-03
+   victim v6_128: ok
+   v6_128 vs FA3 max_rel 3.70e-03
+   victim fa3d_128: ok
+   decode routing: dump, 112 distinct experts in 128 rows
+   victim moe_48: FAILED AssertionError('tensor model parallel group is not initialized')
+   victim moe_128: FAILED AssertionError('tensor model parallel group is not initialized')
+   deep_gemm num_sms -> 40
+   victim dg_48: ok
+   victim dg_128: ok
+   spin iters 27150
+   setup done 59 s; victims ['spin', 'chase1', 'chase32', 's1x1', 's1x4', 's2x4', 's4x4', 's8x4', 's2x16', 'v6_48', 'v6_128', 'fa3d_128', 'dg_48', 'dg_128']; loads ['fa3p', 'gemm', 'pstr']
+   pilot: worst spin on/alone 1.117, power cap seen True
+   pilot -> duty switched to 40/60 (pre-registered rule)
+   == part A rep 0 23:03:48 (65 s)
+   == part A rep 1 23:04:44 (121 s)
+   == part B rep 0 23:05:40 (177 s)
+   == part B rep 1 23:06:09 (206 s)
+   ylat done 235 s, skipped 0 arms (budget 480 s)
+== an rc=0
+8.0M	/work/<user>/vp/yk4_911421
+== done 2026-12-01T23:06:39+08:00

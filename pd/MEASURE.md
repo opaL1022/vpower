@@ -4482,7 +4482,7 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
   - 方向 ① 期間 683 個 GPU 取樣中 458 個 reasons=0x4（SW 功耗上限），各臂時脈 1628–1980 MHz 不等，已逐臂記在表中（yld_an 的 MHz 欄）；prefill 比值未做時脈校正。
   - subagent 在跑完後、分析前中斷，本節由主線依原始 jsonl 重算寫成；yld_an.py 未改。
 
-## decode 在分區下的干擾耐受度：在途深度 microbench（2026-12-01；job 待填；SU 待填）
+## decode 在分區下的干擾耐受度：在途深度 microbench（2026-12-01；job 911421 hgpn008、911704 hgpn005；單卡 billing=4，合計約 3.1 SU）
 
 **問題。** 分區（decode 40 SM／prefill 92 SM）下，serving（852001）量到 decode kernel 和 prefill 重疊時大幅變慢（fp8 GEMM ×2.82、MoE ×1.84、FA3 ×2.01、v6 ×1.33），但 DRAM 只有約 66% 忙、時脈幾乎不掉。假設：decode kernel 在 40 SM 上是延遲綁（每個 SM 在途的 byte 太少），prefill 的流量把記憶體延遲拉長，所以它們的頻寬掉下來；在途深的 kernel（v6、8 blocks/SM 的串流）應該受影響小得多。上一節（yld_l2）對這個問題無效：連續負載撞功耗上限，而且只量了 prefill 當受害者。
 
@@ -4508,3 +4508,95 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 - pstr 單跑約 4.0 TB/s，等於把匯流排塞滿，不像 serving 的 66%；job 2 依校正挑最接近 1.8 TB/s 的（blocks/SM, U），標為探索性。
 - 時脈：job 1 的 pilot 在 fa3p／gemm 下 spin ×1.10–1.12 並出現 0x4，已依規則改 40／60；改了之後 spin 比值不變，chase 的 clock64／globaltimer 顯示 burst 內 SM 時脈 fa3p 約 1800、gemm 約 1830 MHz（nvidia-smi 100 ms 看不到）。所以 duty 不是槓桿，job 2 固定 40／60、不再跑 pilot；判讀時 raw 與「÷ spin」都列，視為上下界。
 - 判準 (i)～(iii) 與數值門檻不變；(ii) 以 pmoe 為主。job 2 的比值只用 job 2 自己的單跑臂，不跨 job 相除。
+
+### 結論
+
+**假設被否定（「在途深度能擋掉干擾」這個版本）。** 三條判準：(i) 成立、(ii) 不成立、(iii) 不成立。下列比值都來自 job 911704，只除以同 job 的單跑臂。
+
+1. **延遲確實變長，但只在 pmoe 下明顯。【已證】**
+   - chase1（1 lane、512 MB 單一環、DRAM 冷）單跑 333.8 ns/hop，約 660 cycles。
+   - pmoe 下 ×1.289（raw）／×1.178（÷spin），達到 (i) 的 ≥1.15。
+   - pstr（純串流、單跑 1.8 TB/s）下只有 ×1.048；gemm 下 ×1.154／×1.034。
+   - 【推論】把延遲拉長的不只是 DRAM 佔用率：pmoe 估計只讀約 1.07 TB/s 的權重，延遲卻比 1.8 TB/s 的 pstr 拉長得多。比較像 L2／crossbar 的流量（activation、寫回）或時脈，沒有直接量到。
+2. **在途越深，並沒有越不受影響；反而損失得更多。【已證】**（(ii) 不成立）
+   - pmoe 下，GB/s on/alone 在 s1x1→s8x4 是 0.73、0.67、0.64、0.63、0.68，不單調；s8x4 是 0.68，遠低於 0.95。
+   - pstr 下沒有時脈混淆（burst 內 1979 MHz、spin ×1.002），是最乾淨的一組：0.93、0.89、0.86、0.82、0.86，深的反而較差。
+   - 每 SM 在途 byte 相同的 s2x16 與 s8x4 也不同（pmoe 下 0.63 對 0.68），所以不是在途 byte 決定的。
+   - **絕對 GB/s 掉最多的是高在途串流**：pmoe 下 s8x4 掉 1,306 GB/s（4,044→2,738），s1x1 只掉 112 GB/s（418→306）。
+   - 依預先登記的否定條件，這是**頻寬／共用路徑的分享，不是延遲**。
+   - 淺的 s1x1 損失（×1.37）和 chase1 的延遲增幅（×1.29）同級，所以延遲機制對淺 kernel 存在；只是加深在途之後，換成撞頻寬分享，損失沒有變小。
+   - 另外，40 SM 單跑 s8x4 就有 4,044 GB/s：**40 個 SM 本身並不缺在途深度**，寫得好的 kernel 單跑就能吃到 HBM 上限的大部分。
+3. **真實 kernel：v6 受影響最重，不是最輕。【已證】**（(iii) 不成立）
+   - pmoe 下（raw／÷spin）：v6_48 ×1.33／1.22、v6_128 ×1.33／1.21、moe_48 ×1.26／1.15、moe_128 ×1.25／1.15、dg_128 ×1.19／1.09、dg_48 ×1.15／1.05、fa3d_128 ×1.14／1.04。
+   - 【推論】順序大致跟各 kernel 單跑時自己吃的頻寬走（v6 2.9–3.2 TB/s ＞ moe_128 約 1.9 ＞ dg 1.2–1.4），fa3d（2.1 TB/s、受影響最輕）是例外。這與「頻寬分享」一致，與「延遲綁」不一致。
+4. **microbench 沒有重現 serving 的量級。【已證】**
+   - serving（852001）是 fp8 GEMM ×2.82、FA3 ×2.01、MoE ×1.84、v6 ×1.33；這裡最大只有 ×1.33，GEMM 與 MoE 也不是都 < ×1.15（dg_128 ×1.19、moe ×1.25），所以預先登記的「重現不出」條款沒觸發。
+   - 只有 v6 的量級吻合。GEMM、FA3、MoE 在 serving 裡多出來的部分，**不是本 microbench 的記憶體干擾能解釋的**，來源未知（未量）。候選：serving 的 decode GEMM 用全卡 grid（num_sms 132）跑在 40 SM 上、prefill 的負載組成不同、nsys 下的重疊分組方式。
+5. **功耗上限沒有避開，要照實說。【已證】**
+   - burst 內的 SM 時脈由 chase 的 clock64／globaltimer 量得：pmoe 1815、gemm 1784（job 1：fa3p 1800、gemm 1828）、pstr 1979 MHz。nvidia-smi 100 ms 的中位數一直是 1965–1980，看不到這個下降。
+   - 多數臂出現 0x4。part B 的臂平均功耗 530–625 W，受害者本身（v6 3 TB/s）就很耗電。改 40／60 沒有改變 spin 比值（×1.09–1.12），duty 不是槓桿。
+   - 所以表中 raw 與 ÷spin 都列，當上下界；pstr 一組不受時脈影響，結論以它和 pmoe 共同支持。
+   - part B 在 gemm／pmoe 下的 off/alone 有 1.02–1.10（fa3d 1.09–1.10、v6_128 1.04–1.08），代表時脈下降延續到 burst 之外。這幾格的 raw 比值偏高，÷spin 那欄較可信。
+6. **prefill 也是受害者，而且是對稱的頻寬分享。【已證】**
+   - pmoe 每次呼叫被 s8x4 拉長 ×1.64、v6_128 ×1.42、moe_128 ×1.20、dg ×1.12–1.16；被 chase／spin 拉長 ×1.00。
+   - 被 pstr 拉長最多的是 s8x4 ×2.40。
+7. **對「延遲容忍的 decode kernel」這條線：不建議重開。【推論】**
+   - 加深在途（更多 blocks/SM、更深 unroll／TMA stage）在本量測裡換不到干擾耐受度。
+   - v6 這種已經深在途、吃到 3 TB/s 的 kernel，受影響反而最重。
+   - 分區下 decode 的干擾主要是兩邊在共用的 HBM／L2 路徑上分頻寬，加上 burst 內約 −8～−10% 的時脈。
+   - 可能有用的槓桿是**減少 decode 要搬的 byte**（KV／權重壓縮、跨 phase 共用權重 tile，見 A4），或**在時間上錯開**，而不是「更能容忍延遲」。
+   - 例外：真正淺的 kernel（像 s1x1，每 SM 4 KB 在途）損失和延遲增幅同級，把這類 kernel 加深仍會讓單跑變快，但那是單跑優化，不是干擾耐受度。
+
+**job 911704 主表**（2 輪中位數；每格 2 輪散布 ≤ 0.01；t_alone 單位 µs，chase 為 ns/hop；norm＝on/alone ÷ spin；burst 內時脈 pmoe 1815、gemm 1784、pstr 1979 MHz）：
+
+| 受害者 | 每 SM 在途 | t_alone | pmoe on/alone（norm） | pstr on/alone（norm） | gemm on/alone（norm） | GB/s 單跑 → pmoe 下 |
+|--|--:|--:|--:|--:|--:|--:|
+| spin | — | 194.2 | 1.094（1.000） | 1.002（1.000） | 1.116（1.000） | — |
+| chase1 | 1 load | 333.8 ns | 1.289（1.178） | 1.048（1.046） | 1.154（1.034） | — |
+| chase32 | 32 loads | 563.5 ns | 1.343（1.227） | 1.054（1.052） | 1.132（1.015） | — |
+| s1x1 | 4 KB | 642.2 | 1.366（1.249） | 1.070（1.068） | 1.207（1.082） | 418 → 306 |
+| s1x4 | 16 KB | 208.6 | 1.491（1.362） | 1.126（1.124） | 1.283（1.150） | 1,287 → 863 |
+| s2x4 | 32 KB | 115.3 | 1.572（1.437） | 1.169（1.167） | 1.355（1.215） | 2,327 → 1,480 |
+| s4x4 | 64 KB | 74.3 | 1.597（1.459） | 1.214（1.212） | 1.463（1.312） | 3,612 → 2,262 |
+| s8x4 | 128 KB | 66.4 | 1.477（1.350） | 1.165（1.163） | 1.455（1.304） | 4,044 → 2,738 |
+| s2x16 | 128 KB | 111.6 | 1.587（1.450） | 1.175（1.173） | 1.363（1.222） | 2,405 → 1,515 |
+| v6_48 | TMA 2 stage | 70.1 | 1.332（1.217） | 1.108（1.106） | 1.279（1.146） | 約 2,870 → 2,160 |
+| v6_128 | TMA 2 stage | 169.6 | 1.327（1.212） | 1.135（1.132） | 1.299（1.165） | 約 3,170 → 2,390 |
+| fa3d_128 | — | 257.4 | 1.138（1.040） | 1.015（1.013） | 1.122（1.006） | 約 2,090 → 1,840 |
+| moe_48 | — | 196.0 | 1.257（1.148） | 1.085（1.083） | 1.194（1.070） | — |
+| moe_128 | — | 271.9 | 1.253（1.145） | 1.079（1.077） | 1.186（1.064） | 約 1,940 → 1,550 |
+| dg_48 | — | 7.4 | 1.152（1.053） | 1.032（1.030） | 1.118（1.002） | 約 1,420 → 1,230 |
+| dg_128 | — | 9.0 | 1.194（1.091） | 1.042（1.040） | 1.144（1.026） | 約 1,170 → 980 |
+
+- 真實 kernel 的 GB/s 是估算：v6／fa3d＝KV byte（bs×2048×4×128×2 B×2）÷時間；moe_128＝112 個不同 expert × 4.72 MB；dg＝一份 qkv 權重 10.5 MB。
+- prefill 負載單跑：pmoe 521.5 µs／次（約 1.07–1.16 TB/s 的 expert 權重）、gemm 106.2 µs、pstr 590.4 µs（1.8 TB/s）。
+
+**job 911421（第一趟）**：
+- 只有串流與 spin 有效（串流是單次 eager 呼叫，送出空檔造成的偏差小於 graph 版的差異：s8x4 單跑 3,733 對 4,044 GB/s）。
+- fa3p（L2 常駐）下串流 on/alone 1.05–1.09、÷spin 0.95–0.99：除了時脈沒有干擾。
+- 舊 pstr（4.0 TB/s，把匯流排塞滿）下 s1x1 0.68、s8x4 0.65：同樣不隨在途改善。
+- chase（L2 常駐路徑）與 part B（含送出空檔）**作廢**，數字保留在 `results/yld/yk4_911421/` 但不引用。
+- pmoe 與 moe 沒跑（TP group 錯誤）。
+
+### 方法
+
+- `src/pd/yld_lat.py`（設計見檔頭）。新 kernel 加在 `src/pd/yld_k.cu` 檔尾：`yk_stream_u`、`yk_chase`、`yk_spin`，原有 kernel 未動。分析 `src/pd/yld_lat_an.py`。
+- job script `jobs/yk4.job.sh`（911421）、`jobs/yk5.job.sh`（911704，env：`YT_LOADS=pmoe,gemm,pstr YT_PSTR_GBS=1800 YT_PILOT=0 YT_DUTY=40,60 YT_SECS=1.0 YT_SECS_ALONE=0.6 YT_REPS=2`）。
+- 結果在 `results/yld/yk4_911421/`、`results/yld/yk5_911704/`（ylat.jsonl、ylat.log、ylat_an.txt、gpu.csv、slurm.out；.so 已刪）。
+- 重現：`python src/pd/yld_lat_an.py results/yld/yk5_911704`。
+- 分區：green context，decode 40 SM／prefill 92 SM（vp_gc.so）。
+- prefill 負載錄成約 7–8 ms 的 CUDA graph，ON 視窗連續重播（911704：40 ms on／60 ms off）。
+- 受害者（chase 以外）錄成約 1.5 ms 的 graph（K 次呼叫），前後用 %globaltimer 探針判定 on／off，e0 前加 `torch.cuda._sleep` 蓋住送出空檔。
+- chase 以 kernel 內的 globaltimer／clock64 計時，起點由全程呼叫計數決定。
+- DeepGEMM `set_num_sms(40)`，16 份 qkv 權重輪換（160 MB）。fused_moe 用 fp8 w8a8 block 128，decode routing 取真實 top-8 dump（128 列 112 個 expert），config 是 SGLang 的 triton_3_2_0 H200 檔。v6 用 pyhook41 預設（cfg 1402、flags 1、splits 1、page 256），與 FA3 的 max_rel 3.6e-3。
+- SU：911421 317 s、911704 248 s，billing=4 → 1.76＋1.38＝3.14 SU。
+
+### 注意
+
+- 偏離指示：
+  - 用了 2 個 job，第二個是修量具＋補 pmoe。修正在 job 2 送出前已 commit 在預先登記下方。
+  - 總 SU 3.14，略超過 3 SU 目標。
+  - 功耗上限沒避開；以 burst 內時脈與 spin 比值做上下界。
+- 兩個 job 在不同節點（hgpn008、hgpn005），比值都只在同 job 內相除。
+- 沒有直接量 DRAM／L2 的使用率（ncu 會序列化，量不到並行）。「頻寬分享」是由 GB/s 損失的型態推論，L2／crossbar 與 DRAM 之間沒有拆開。
+- 沒有回答 serving 的 GEMM ×2.82／FA3 ×2.01 從哪來，只排除了「純記憶體延遲」這個解釋。

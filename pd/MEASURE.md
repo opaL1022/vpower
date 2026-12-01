@@ -4605,3 +4605,153 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 - 兩個 job 在不同節點（hgpn008、hgpn005），比值都只在同 job 內相除。
 - 沒有直接量 DRAM／L2 的使用率（ncu 會序列化，量不到並行）。「頻寬分享」是由 GB/s 損失的型態推論，L2／crossbar 與 DRAM 之間沒有拆開。
 - 沒有回答 serving 的 GEMM ×2.82／FA3 ×2.01 從哪來，只排除了「純記憶體延遲」這個解釋。
+
+## 一個 process 對兩個 process（MPS）：PD 架構比較（2026-12-02；job 待送（nano4 SSH 認證失敗，見「狀態」）；SU 0）
+
+**問題。** Bullet 式的同卡 PD 是兩個 process（prefill process P＋decode process D，跑在 MPS 下，D 的 stream priority −1，權重與 KV 用 CUDA IPC 共用）。我們的 pd_prio_go 是一個 process、兩條 stream、整卡、不切 SM，decode stream priority −1，prefill 由 worker thread 送出。要回答：兩個 process 是比較好還是比較壞，各因素的收益與損失各多大。立場中立，兩個方向都可能。
+
+**狀態（2026-12-02）。**
+- 預先登記、microbench 腳本、job script、0 SU 的因素分析都已完成，放在本節。
+- **實驗沒有跑**：`ssh nano4` 回 `Permission denied (keyboard-interactive)`，表示 ControlMaster 不在了；`nano4-via-home` 連線逾時。依規則停下，不重試，要使用者先執行 `! ssh nano4` 重新認證。
+- 所以因素 1、2（跨 client 的 priority、MPS 本身的開銷）目前是【待量】。因素 3、4 的結論來自讀碼與既有量測，不依賴這個 job。
+
+### 預先登記的判準（送 job 前寫下，commit 時間為證）
+
+- **量法。** `src/pd/mps_bench.py`（設計見檔頭）。和 `yld_bench.py` stock m0 用同樣的 kernel 與節奏：
+  - decode：stock FA3 decode bs128 ctx2048（頁面打散），由 host 控制間隔（前一個呼叫完成後等 U(100, 500) µs）。lat＝ev1−ev0，react＝evp−ev0（1 個 CTA 的探針，量「decode stream 拿到第一個 SM 要多久」）。
+  - prefill：在 priority 0 的 stream 上連續送 CUDA graph replay（最多排 2 個）。種類：
+    - persistent FA3 prefill c4096+n2048、c16384+n2048；
+    - **非 persistent 的 Triton fused_moe**（fp8 w8a8 block 128，M=2048，128 expert top-8，自己一份約 600 MB 權重）。
+  - 每個 decode 呼叫與每個 prefill 呼叫前後都有 %globaltimer 探針。globaltimer 是全卡共用的時間，跨 process 可以比，用來證明兩個 process 的工作真的重疊（overlap）。
+  - 每 16 個 decode 呼叫後（在 ev0..ev1 之外）跑 1 個 CTA 的時脈探針（clock64÷globaltimer），量 burst 內的 SM 時脈；只有 prefill 的臂改在旁邊一條 stream 上每 2 ms 跑一次。nvidia-smi 100 ms 的數字只當輔助。
+- **臂。** 每個 rep 有兩個 session，順序每個 rep 對調。worker 是長駐 process，各自綁在不同的 core。
+  - session「one」（不開 MPS）：
+    - soloD、soloP:k（單跑）
+    - **C1**：一個 process，decode −1＋prefill 0（＝yld_bench stock m0，對照）
+    - **C0**：一個 process，decode 0＋prefill 0（控制組：這種負載下 priority 本身有沒有作用）
+    - **T1**：兩個 process、不開 MPS（時間切片），只當參考，每臂上限 1.5 s。
+  - session「mps」（使用者 MPS daemon，不設 `CUDA_MPS_ACTIVE_THREAD_PERCENTAGE`）：
+    - soloD、soloP:k（MPS 開銷）
+    - **C1m**：一個 process 在 MPS 下（把「MPS」和「兩個 process」分開）
+    - **M1**：W1 decode −1、W2 prefill（Bullet 式）
+    - **M0**：W1 decode 0、W2 prefill（priority 能不能跨 MPS client）
+    - **M1lo**：W1 decode −1、W3 prefill，W3 設 `CUDA_MPS_CLIENT_PRIORITY=1`（MPS 層級的 client priority；探索性，driver 不支援就等同 M1）
+  - 3 個 rep；每臂 800 個 decode 呼叫或 3 s 上限。C0 與 C1m 是送出前就決定的控制組，不是看到結果才加的臂。
+- **判定負載＝fused_moe（非 persistent）。** persistent FA3 的 grid 等於 SM 數，佔住之後高優先權也搶不到（yk1 893717：一個 process 裡 stock0 的 decode p99 就已是單跑的 1.8～11 倍）。所以 FA3 兩種只當次要，不用來判。
+- 指標＝decode 的 react p99 與 lat p99，取 3 個 rep 的中位數。
+  - **P0（priority 在一個 process 內有作用）**：C0／C1 的 react p99 ≥ 1.5，或 lat p99 ≥ 1.3。P0 不成立時，因素 1 在該負載上判為「無法判定（priority 本來就沒作用）」。
+  - **P1（priority 能跨 MPS client）**：兩個條件都要成立：
+    - M1 的 react p99 與 lat p99 都 ≤ 1.10×C1m＋10 µs（主比較是 C1m；也列 M1／C1）；
+    - M0／M1 的 react p99 ≥ 1.5，或 lat p99 ≥ 1.3。
+  - **P2（priority 不能跨 client）**：P0 成立，而且 M1 和 M0 的 react p99、lat p99 差距都在 ±10% 內。⇒ 兩個 process 失去 decode 保護，對 Bullet 式設計是決定性的負面結果。
+  - 介於兩者之間判「部分」，列出比值。
+- **MPS 開銷（因素 2）。**
+  - soloD 的 lat p50 與 soloP 的每次呼叫時間，MPS 對 one 在 ±3% 內，判可忽略。
+  - C1m 對 C1 的 react／lat p99 在 ±10% 內，判可忽略。
+- **prefill 側。** M1 對 C1（以及對 C1m）的 prefill 每次呼叫時間在 ±5% 內判相同，否則列出方向。
+- **有效性（不成立就作廢該臂；整體不成立就停下回報，不加臂）：**
+  - 兩個 process 的臂 overlap ≥ 0.8；
+  - FA3 側取樣 n_bad＝0，decode 輸出與參考逐位元相同；
+  - MPS 的 `get_client_list` 包含 worker 的 pid；
+  - 每個 worker 記錄的 stream priority 是 −1／0（`priority_range` 也記下來；如果 MPS 下 range 塌掉，這本身就回答了因素 1）；
+  - soloD 在兩個 session 間差距 ≤ 10%。
+- **時脈。** 每臂列 in-kernel 時脈 p50。M1 對 C1m 的比較，時脈差距 > 3% 時標為混淆。
+- **出乎預期就停下回報，不加臂、不追加 job**（例如 MPS daemon 起不來、client 看不到 GPU、priority range 塌掉、數值改變）。
+
+### 0 SU 的結論（因素 3、4；實驗前就能下的部分）
+
+1. **GIL 不是兩個 process 才有的優勢。【推論，讀碼】**
+   - SGLang 0.5.19 已經有 **full prefill CUDA graph**：`cuda_graph_config.py:55-63` 允許 prefill 用 `full`，每個 num_tokens bucket 錄一整個 forward；FA backend 的 `_init_full_cg_prefill_metadata`（`flashattention_backend.py:601`）把 max_seqlen_q／k 寫死成 bucket 的上限，實際長度從 device 上的 cu_seqlens／cache_seqlens 讀。
+   - 限制是 FA backend 只支援 `page_size == 1`。pd_prio_go 用預設的 page 1（`_p256` 是另外的變體），所以符合。
+   - breakable graph 會斷，是因為 attention 的 metadata 每次 replay 都要在 graph 外重算（`breakable_cuda_graph_backend.py` 檔頭）。full backend 改成把 metadata 放在固定 buffer 裡、replay 前原地更新，所以 48 個斷點都不需要了。
+   - 代價：
+     - 要補到 bucket 的 padding；
+     - 每個 graph 的 request 槽數固定（`full_prefill_max_req`，超過就退回 eager）；
+     - 上游標成 experimental；
+     - pyhook41 的私有 pool 與 capture stream 修補是寫在 breakable backend 模組上的，要移植到 full backend；
+     - 沒有測過。
+   - 只要能用，一個 process 就能同時去掉並行時的空檔增量（7.6%→14.3%，GIL 搶奪）和 solo 時就有的 7.6%（斷點本身）。兩個 process 只能去掉前者，因為 P process 自己的 breakable graph 還是有 48 個斷點。
+2. **兩個 process 去掉 GIL 的上限很小。【推估】**
+   - 852001：prefill span 32.6 ms（solo）對 52.3 ms（13 req/s），其中 kernel 忙碌 ×1.52 是大頭；空檔只多 6.7 個百分點。
+   - 852950：每次 prefill 約 51 ms（25.06 ms/1k × 2,048），平均排隊 44.8 ms。用 Wq ∝ ρ/(1−ρ)·S（CV 不變）換算：
+
+| ρ（prefill 槽忙碌率） | 兩個 process 的上限（S −6.7%） | 一個 process＋full graph 的上限（S −14.3%） |
+|--|--|--|
+| 0.65（851110 的執行占比） | 排隊 ×0.77（−10 ms）＋執行 −3.4 ms → TTFT 平均約 **−14 ms** | ×0.58（−19 ms）＋−7.3 ms → 約 **−26 ms** |
+| 0.87（敏感度；A0 eager 時代） | ×0.60 → 約 −21 ms | ×0.38 → 約 −35 ms |
+| 0.97（敏感度） | ×0.28 → 約 −36 ms | ×0.13 → 約 −46 ms |
+
+   - 驗證模型：`_kE`（bucket 加密，eager 從 18% 降到 6%）實測排隊 44.8→37.8 ms（×0.84）。在 ρ＝0.65 下，這等於 S 減少約 4.5%，量級合理。
+   - 「並行時多出來的空檔都來自 GIL」本身是推論（852001／852831）。如果有一部分是斷點處 eager attention 在 GPU 上被 decode 擠，兩個 process 連這 6.7 pp 也拿不全。
+   - full graph 那欄是上限：graph 內的 kernel 之間仍有小空檔。
+   - decode 迴圈在 13 req/s 時有 15% 的時間在等 GIL（852831，被 py-spy 暫停扭曲過，只能看相對大小）。但 `_kG500` 把交接間隔縮短 10 倍，P99 TBT 沒有改善（26.0→27.3 ms），860346 的停頓分析也把 GIL 判為次要。所以兩個 process 在 decode 側的 GIL 收益推論是小的（未量）。
+3. **KV／權重共用。**
+   - 有 IPC 時不重複放權重。多出來的是第二個 CUDA context、MPS server，以及 P process 自己的 allocator 快取。【推估】0.5～1.5 GiB。Qwen3-30B-A3B 的 KV 是 48 層×4 kv head×128×2×2 B＝96 KiB／token，所以約 0.6～1.6 萬 token，是 colocate KV（89.5 萬）的 0.6～1.8%。這次 job 會記錄每個 worker 的 `mem_get_info`。
+   - 沒有 IPC 的原生 PD（E）兩份權重，D 的 KV 只剩 61 萬（68%）。【已證】
+4. **KV 交接。**
+   - 一個 process：合併只是 Python 物件，gdone→merge p50 6 ms，主要是等 decode 步結束（851110）。
+   - 兩個 process：Bullet 用 ZMQ 送 rid、ids、`req_pool_idx`（`bullet/req_rpc.py`），每批多一次序列化與 socket，【推估】數十到數百 µs，相對 50 ms 的 prefill 不到 0.5%。
+   - 但跨 process 的 KV「寫完才讀」需要 IPC event 或 host 同步。semi-PD 是靠 `.tolist()` 的隱含同步（PORT_SPEC §4.1），Bullet 沒有明確處理。這是新的正確性風險，不是速度問題。
+5. **allocator 協調。** Bullet 的 free list 每次配置／釋放都用 `fcntl.flock`（`bullet/smem_mutex.py:44`），【推估】每次幾 µs。decode 每步配置一次，可忽略。風險在正確性（兩邊同時改 `req_to_token`）。
+6. **radix／prefix cache。** semi-PD 公開版關掉 radix（`server_args.py:326-331`），移植評估也列「要放棄 radix 與 mixed」（PORT_SPEC §4.3、§5）。
+   - 我們的 (a)～(d) 幾乎沒有共用 prefix，所以對現有分數影響約 0。【推論】
+   - 有共用 system prompt 的真實負載會損失。這是設計上的成本，不是我們 benchmark 量得到的。
+   - P6（依 SLO 退回 colocate／mixed-chunk）跨兩個 process 也更難做。
+7. **穩健性。【推論】**
+   - 一個 process 吃過的一類 bug 會因為 process 隔離而消失：
+     - decode 與 prefill graph 共用 graph pool 的競爭（MEASURE ~914）；
+     - GraphSharedOutput；
+     - fence2／延後釋放的 allocator 跨 stream 重用；
+     - breakable graph 在執行時換掉共用的 `layer_model.forward`（~2893）；
+     - EAGLE3 不 sync 的競態。
+   - 但會換來另一類：
+     - 跨 process 的 KV 寫讀順序；
+     - 共用 allocator 的鎖；
+     - IPC handle 的生命週期；
+     - 一個 process 掛掉時另一個怎麼辦。
+   - 不是淨消除，是換一類 bug。工程成本「大」（PORT_SPEC §4.3：0.5.19 要改七處核心檔）。
+8. **既有證據裡偏向兩個 process 的一筆（有混淆）。**
+   - 860346 的停頓分析：原生 PD＋MPS 的長停頓沒有集中在 prefill 期間（×1.07），pd_prio_go 是 ×2.52。
+   - 但那一臂 P、D 各被限制在 50% thread，prefill 慢很多（TTFT p50 348 對 184 ms），單位時間打出的記憶體流量少，decode 的基準步間隔也比較慢。
+   - 所以它分不出「兩個 process」和「各 50%」，不能當成兩個 process 的證據。本節的 microbench 刻意不設百分比，就是要把這兩件事分開。
+
+### 因素表
+
+| 因素 | 對「兩個 process」的方向 | 量級 | 證據狀態 |
+|--|--|--|--|
+| 1 跨 MPS client 的 stream priority | 決定性：不能跨 → 兩個 process 失去 decode 保護（−）；能跨 → 打平 | 待量（fused_moe 為判定負載；persistent FA3 下兩種設計都擋不住，yk1） | 【待量】判準已預先登記 |
+| 2 MPS 本身的開銷（不設百分比） | 預期 0；可能有小 − | 待量（soloD／soloP／C1m 對 C1） | 【待量】 |
+| 3a prefill 的 GIL 空檔 | ＋ | prefill span −6.7% → TTFT 平均約 −14 ms（ρ 0.65）～−21 ms（ρ 0.87） | 【推估】依 852001／852950 |
+| 3b 同一件事用一個 process＋full prefill graph | 一個 process 也拿得到，而且更多 | S −14.3%（上限）→ 約 −26～−35 ms；需要移植私有 pool／capture stream，上游標 experimental | 【推論：讀碼】未測 |
+| 3c decode 迴圈的 GIL | ＋，小 | 未量；`_kG500` 對 P99 TBT 無效 | 【推論】 |
+| 4a 記憶體（有 IPC） | − 小 | 多一個 context＋MPS server，約 0.5～1.5 GiB ≈ KV 0.6～1.8% | 【推估】（job 會記錄） |
+| 4a' 記憶體（沒有 IPC，原生 PD） | − 大 | D 的 KV 只剩 68% | 【已證】E |
+| 4b KV 交接 | − 很小（速度）；− 風險（寫讀順序） | ZMQ 每批約數十～數百 µs，小於 prefill 的 0.5% | 【推估】 |
+| 4c allocator 協調 | − 很小（速度）；− 風險 | flock 每次約數 µs | 【推估】 |
+| 4d radix／prefix cache | −（真實負載）；0（我們的 benchmark） | 依 prefix 命中率 | 【推論：讀碼】 |
+| 4e 穩健性 | ±（換一類 bug） | — | 【推論】 |
+| 4f 工程成本 | − 大 | 改七處核心檔 | 【推論：讀碼】PORT_SPEC |
+
+**暫定判斷（因素 1、2 量到之前）。【推論】**
+- 兩個 process 唯一可量化的速度收益（GIL）上限約 TTFT −14 ms（ρ 0.65）。
+- 一個 process 改用 full prefill graph 可以拿到更多（約 −26 ms），而且不必付 4a～4f 的成本。
+- 所以除非因素 1 量出「priority 跨 client 有效」**而且** full prefill graph 在我們的組態下不能用，兩個 process 都不划算。
+- 如果因素 1 量出 priority 不能跨 client（P2），兩個 process 就是明確變差：只能退回 MPS 百分比硬切，也就是 E 那種用 TTFT 換 decode 穩定的取捨。
+
+### 方法
+
+- `src/pd/mps_bench.py`：coordinator＋worker 同一個檔案。`coord` 負責起停 MPS daemon、spawn worker、跑 rep；`worker` 從 stdin 收 JSON 指令。`MB_FAKE=1` 是只跑協定、不碰 CUDA 的乾跑，本機已用它驗過 coordinator 流程（含 MPS session 的指令序列，用假的 `nvidia-cuda-mps-control`），0 SU。
+- `src/pd/yld_k.cu` 檔尾加了 `yk_clk`（in-kernel 時脈探針），原有 kernel 未動。
+- 分析：`src/pd/mps_an.py RESULT_DIR`，會套用上面的判準並列出 worker 資訊（priority range、SM 數、記憶體、參考輸出 hash；hash 可以看出 MPS 有沒有改變數值）。
+- job script：`jobs/yk6.job.sh`（-J yk6，1 GPU，cpus 4，`--time 00:20:00`，exclude 同 yk5，含 0x88 與 health2 檢查）。
+  - MPS 目錄放在 `mktemp -d /tmp/$USER/mb.XXXXXX`（umask 077，先檢查不是 symlink、owner 是自己、700）。
+  - client 用 `CUDA_VISIBLE_DEVICES=0`（相對於 daemon，見 jsrv32）。
+  - 「one」session 的 worker 環境會去掉所有 `CUDA_MPS_*`，每個 MPS session 結束就 `quit` daemon。
+  - rep 0 的每個 session 另做一次 CUDA IPC 測試：W2 用 `torch.multiprocessing.reductions.reduce_tensor` 匯出 64 MB，W1 開啟並驗值，記錄開啟時間。
+- 預估：worker 啟動（每個 session 約 20～40 s）× 6 個 session，加上約 80 s 的臂與 health，總長約 6～8 分鐘，billing 4 → 約 2～2.7 SU。
+
+### 注意
+
+- 本節的實驗還沒跑：nano4 SSH 認證失敗，等使用者重新認證後再送 `jobs/yk6.job.sh`。在那之前，因素 1、2 都是【待量】，「暫定判斷」只是推論。
+- microbench 的 C1 是單一 thread 同時送 decode 與 prefill，**沒有 GIL 競爭**。所以它只比較 GPU 端的排程（priority、MPS），GIL 的部分（因素 3）另外由既有量測推估。
+- 沒有測 full prefill graph 本身。它能不能在 pd_prio_go 上用（padding 成本、request 槽數、和 decode graph 的 pool 隔離），要另外做 serving 的 smoke。依指示，這裡不跑 serving，只指出這是決定因素 3 歸屬的下一個量測。

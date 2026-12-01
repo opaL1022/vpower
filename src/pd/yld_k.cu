@@ -171,3 +171,18 @@ extern "C" int yk_spin(void* s, int blocks, int iters, float* out) {
     k_spin<<<blocks, 128, 0, (cudaStream_t)s>>>(iters, out);
     return (int)cudaGetLastError();
 }
+// yk_clk: 1 CTA (32 threads), dependent FMA chain of `iters` steps; out[2*idx] = ns (%globaltimer), out[2*idx+1] = SM cycles
+// (clock64) over the same span -> in-kernel SM clock in MHz = cycles / ns * 1000 (catches bursts that nvidia-smi 100 ms misses).
+__global__ void k_clk(int iters, unsigned long long* out, int idx) {
+    float a = threadIdx.x * 1e-3f, b = 1.0001f, c = 0.9999f;
+    unsigned long long t0, t1; long long c0, c1;
+    asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t0)); c0 = clock64();
+    for (int i = 0; i < iters; ++i) a = fmaf(a, b, c);
+    c1 = clock64(); asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t1));
+    if (threadIdx.x == 0) { out[2 * idx] = t1 - t0; out[2 * idx + 1] = (unsigned long long)(c1 - c0); }
+    if (a == 1234.5f) out[0] = 0;
+}
+extern "C" int yk_clk(void* s, int iters, unsigned long long* out, int idx) {
+    k_clk<<<1, 32, 0, (cudaStream_t)s>>>(iters, out, idx);
+    return (int)cudaGetLastError();
+}

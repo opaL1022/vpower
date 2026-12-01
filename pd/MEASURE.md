@@ -4481,3 +4481,22 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 - 注意：
   - 方向 ① 期間 683 個 GPU 取樣中 458 個 reasons=0x4（SW 功耗上限），各臂時脈 1628–1980 MHz 不等，已逐臂記在表中（yld_an 的 MHz 欄）；prefill 比值未做時脈校正。
   - subagent 在跑完後、分析前中斷，本節由主線依原始 jsonl 重算寫成；yld_an.py 未改。
+
+## decode 在分區下的干擾耐受度：在途深度 microbench（2026-12-01；job 待填；SU 待填）
+
+**問題。** 分區（decode 40 SM／prefill 92 SM）下，serving（852001）量到 decode kernel 和 prefill 重疊時大幅變慢（fp8 GEMM ×2.82、MoE ×1.84、FA3 ×2.01、v6 ×1.33），但 DRAM 只有約 66% 忙、時脈幾乎不掉。假設：decode kernel 在 40 SM 上是延遲綁（每個 SM 在途的 byte 太少），prefill 的流量把記憶體延遲拉長，所以它們的頻寬掉下來；在途深的 kernel（v6、8 blocks/SM 的串流）應該受影響小得多。上一節（yld_l2）對這個問題無效：連續負載撞功耗上限，而且只量了 prefill 當受害者。
+
+### 預先登記的判準（送 job 前寫下，commit 時間為證）
+
+- **量法。** `src/pd/yld_lat.py`。decode 端受害者一次一個呼叫，前後用 %globaltimer 探針夾住；prefill 負載錄成約 8 ms 的 CUDA graph，在 ON 視窗內連續重播、OFF 視窗閒置（預設 60／40 ms）。受害者呼叫完全落在 burst 內算「on」，完全落在所有 burst 外算「off」。比值＝on 時間 ÷ 同一輪 load none 的單跑時間。
+- **功耗控制（預先登記）。** 先跑 pilot（spin 單跑＋spin 在每種負載下）。任何 pilot 臂出現 reasons & 0x4，或 spin on/alone > 1.03，就一次性改成 40／60，不再調。正式臂中 spin on/alone > 1.03 的負載，或 nvidia-smi 時脈 < 1850 MHz／出現 0x4 的臂，標記並另列 norm＝比值 ÷ spin 比值。off/alone 應約 1；若不是，代表有持續性因素（時脈），該臂另外標記。
+- **主要負載＝pmoe**（prefill fused_moe M=2048，自己一份約 600 MB 權重，DRAM 冷）。fa3p、gemm 的工作集約 13／25 MB、接近 L2 常駐，DRAM 流量可能很小；它們下面沒有變慢不算否定假設，只當旁證。pstr（92 SM 串流）是已知 GB/s 的記憶體負載。
+- **支持假設，要三條都成立：**
+  - (i) **延遲探針**：chase1 的 ns/hop 在 pmoe 或 pstr 下 on/alone ≥ 1.15。
+  - (ii) **串流比值隨在途深度單調改善**（s1x4 → s2x4 → s4x4 → s8x4，GB/s on/alone 單調不降，容許 0.02），且 s8x4 ≥ 0.95、s1x4 與 s2x4 ≤ 0.85（以 pmoe 為主，pstr 為輔）。s1x1（每 SM 4 KB 在途）應最差；s2x16（每 SM 128 KB，與 s8x4 同）應接近 s8x4，用來分辨「在途 byte」與「occupancy」。
+  - (iii) **真實 kernel 的受影響順序**：v6 的時間比值最小（受影響最輕）。serving 的順序是 fp8 GEMM > FA3 > MoE > v6；假設預測 v6 最輕，其餘依在途深度。
+- **否定／部分：**
+  - 若 s8x4 受傷最重（或高在途串流的絕對 GB/s 掉最多）→ 是頻寬分享，不是延遲，判否定。
+  - s4x4 或 s8x4 落在 0.85–0.95、或 (i)～(iii) 只成立一部分 → 判部分支持。
+  - 若真實 kernel 在 microbench 裡完全重現不出 serving 的變慢（GEMM、MoE 都 < ×1.15），結論只限於「本 microbench 的負載不足以代表 serving」，不據以否定。
+  - 結果出乎預期就停下回報，不加臂。

@@ -118,3 +118,54 @@ extern "C" long long yk_attr(int which) {
     cudaDeviceGetAttribute(&v, a, 0);
     return (long long)v;
 }
+
+// ---- added 2026-12-01 for yld_lat.py (decode-side interference tolerance vs bytes in flight); existing kernels unchanged
+// yk_stream_u: grid-stride 16-byte plain ld.global stream with U independent loads in flight per thread (U = 1, 4, 16)
+template <int U>
+__global__ void __launch_bounds__(256) k_stream_u(const uint4* __restrict__ a, size_t n16, unsigned* out) {
+    unsigned acc = 0;
+    size_t stride = (size_t)gridDim.x * blockDim.x;
+    size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+    for (; i + (U - 1) * stride < n16; i += U * stride) {
+        uint4 v[U];
+#pragma unroll
+        for (int u = 0; u < U; ++u) v[u] = ld16<0>(a + i + u * stride, 0);
+#pragma unroll
+        for (int u = 0; u < U; ++u) acc += v[u].x ^ v[u].y ^ v[u].z ^ v[u].w;
+    }
+    for (; i < n16; i += stride) { uint4 v = ld16<0>(a + i, 0); acc += v.x ^ v.y ^ v.z ^ v.w; }
+    if (acc == 0x9e3779b9u) out[2] = acc;
+}
+extern "C" int yk_stream_u(void* s, int unroll, int blocks, const void* a, size_t bytes, unsigned* out) {
+    size_t n16 = bytes / 16; cudaStream_t st = (cudaStream_t)s;
+    if (unroll == 1) k_stream_u<1><<<blocks, 256, 0, st>>>((const uint4*)a, n16, out);
+    else if (unroll == 16) k_stream_u<16><<<blocks, 256, 0, st>>>((const uint4*)a, n16, out);
+    else k_stream_u<4><<<blocks, 256, 0, st>>>((const uint4*)a, n16, out);
+    return (int)cudaGetLastError();
+}
+// yk_chase: pointer chase, one block of `lanes` threads (<= 32); each lane follows the single-cycle permutation `nxt`
+// (int64 entries) from its own start for `hops` dependent ld.global.cg loads. out[2*idx] = ns (lane 0, %globaltimer),
+// out[2*idx+1] = SM cycles (clock64) for the same span (lane 0).
+__global__ void k_chase(const long long* __restrict__ nxt, long long n, int hops, unsigned long long* out, int idx) {
+    long long j = ((long long)threadIdx.x * 2654435761LL) % n;
+    unsigned long long t0, t1; long long c0, c1;
+    asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t0)); c0 = clock64();
+    for (int h = 0; h < hops; ++h) j = __ldcg(nxt + j);
+    c1 = clock64(); asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t1));
+    if (threadIdx.x == 0) { out[2 * idx] = t1 - t0; out[2 * idx + 1] = (unsigned long long)(c1 - c0); }
+    if (j == -7) out[0] = 0;   // never true; keeps the chain alive
+}
+extern "C" int yk_chase(void* s, const void* nxt, long long n, int hops, int lanes, unsigned long long* out, int idx) {
+    k_chase<<<1, lanes, 0, (cudaStream_t)s>>>((const long long*)nxt, n, hops, out, idx);
+    return (int)cudaGetLastError();
+}
+// yk_spin: register-only FMA chain (no memory traffic in the loop): its time on a fixed partition tracks the SM clock
+__global__ void __launch_bounds__(128) k_spin(int iters, float* out) {
+    float a = threadIdx.x * 1e-3f, b = 1.0001f, c = 0.9999f, d = blockIdx.x * 1e-3f;
+    for (int i = 0; i < iters; ++i) { a = fmaf(a, b, c); d = fmaf(d, c, b); a = fmaf(a, c, d); d = fmaf(d, b, a); }
+    if (a + d == 1234.5f) out[blockIdx.x] = a;
+}
+extern "C" int yk_spin(void* s, int blocks, int iters, float* out) {
+    k_spin<<<blocks, 128, 0, (cudaStream_t)s>>>(iters, out);
+    return (int)cudaGetLastError();
+}

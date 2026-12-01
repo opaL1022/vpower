@@ -1,0 +1,416 @@
+[1497197.031] pdserver: tail 16 model /home/<user>/vpower/models/qwen2.5-3b-instruct-q8_0.gguf nd 32 slot_ctx 3072 pu 256 budget 0 gate 0 compact 1 adaptive 1 short<=1024 long>2048 chunk 2048 pend<16384 window 20s aging 2.0s threads 4 GPU_MAX_HW_QUEUES=(unset)
+[1497197.031] WARNING: GPU_MAX_HW_QUEUES < 8 -- stage 0 saw intermittent decode starvation with the default
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 32494 MiB):
+  Device 0: Tesla V100-PCIE-32GB, compute capability 7.0, VMM: yes, VRAM: 32494 MiB
+llama_model_loader: loaded meta data with 26 key-value pairs and 435 tensors from /home/<user>/vpower/models/qwen2.5-3b-instruct-q8_0.gguf (version GGUF V3 (latest))
+llama_model_loader: Dumping metadata keys/values. Note: KV overrides do not apply in this output.
+llama_model_loader: - kv   0:                       general.architecture str              = qwen2
+llama_model_loader: - kv   1:                               general.type str              = model
+llama_model_loader: - kv   2:                               general.name str              = qwen2.5-3b-instruct
+llama_model_loader: - kv   3:                            general.version str              = v0.1-v0.1
+llama_model_loader: - kv   4:                           general.finetune str              = qwen2.5-3b-instruct
+llama_model_loader: - kv   5:                         general.size_label str              = 3.4B
+llama_model_loader: - kv   6:                          qwen2.block_count u32              = 36
+llama_model_loader: - kv   7:                       qwen2.context_length u32              = 32768
+llama_model_loader: - kv   8:                     qwen2.embedding_length u32              = 2048
+llama_model_loader: - kv   9:                  qwen2.feed_forward_length u32              = 11008
+llama_model_loader: - kv  10:                 qwen2.attention.head_count u32              = 16
+llama_model_loader: - kv  11:              qwen2.attention.head_count_kv u32              = 2
+llama_model_loader: - kv  12:                       qwen2.rope.freq_base f32              = 1000000.000000
+llama_model_loader: - kv  13:     qwen2.attention.layer_norm_rms_epsilon f32              = 0.000001
+llama_model_loader: - kv  14:                          general.file_type u32              = 7
+llama_model_loader: - kv  15:                       tokenizer.ggml.model str              = gpt2
+llama_model_loader: - kv  16:                         tokenizer.ggml.pre str              = qwen2
+llama_model_loader: - kv  17:                      tokenizer.ggml.tokens arr[str,151936]  = ["!", "\"", "#", "$", "%", "&", "'", ...
+llama_model_loader: - kv  18:                  tokenizer.ggml.token_type arr[i32,151936]  = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, ...
+llama_model_loader: - kv  19:                      tokenizer.ggml.merges arr[str,151387]  = ["Ġ Ġ", "ĠĠ ĠĠ", "i n", "Ġ t",...
+llama_model_loader: - kv  20:                tokenizer.ggml.eos_token_id u32              = 151645
+llama_model_loader: - kv  21:            tokenizer.ggml.padding_token_id u32              = 151643
+llama_model_loader: - kv  22:                tokenizer.ggml.bos_token_id u32              = 151643
+llama_model_loader: - kv  23:               tokenizer.ggml.add_bos_token bool             = false
+llama_model_loader: - kv  24:                    tokenizer.chat_template str              = {%- if tools %}\n    {{- '<|im_start|>...
+llama_model_loader: - kv  25:               general.quantization_version u32              = 2
+llama_model_loader: - type  f32:  181 tensors
+llama_model_loader: - type q8_0:  254 tensors
+print_info: file format = GGUF V3 (latest)
+print_info: file type   = Q8_0
+print_info: file size   = 3.36 GiB (8.50 BPW) 
+llama_prepare_model_devices: using device CUDA0 (Tesla V100-PCIE-32GB) (0000:3b:00.0) - 32182 MiB free
+load: 0 unused tokens
+load: control-looking token: 128247 '</s>' was not control-type; this is probably a bug in the model. its type will be overridden
+load: printing all EOG tokens:
+load:   - 128247 ('</s>')
+load:   - 151643 ('<|endoftext|>')
+load:   - 151645 ('<|im_end|>')
+load:   - 151662 ('<|fim_pad|>')
+load:   - 151663 ('<|repo_name|>')
+load:   - 151664 ('<|file_sep|>')
+load: special tokens cache size = 23
+load: token to piece cache size = 0.9310 MB
+print_info: arch                  = qwen2
+print_info: vocab_only            = 0
+print_info: no_alloc              = 0
+print_info: n_ctx_train           = 32768
+print_info: n_embd_inp            = 2048
+print_info: n_embd                = 2048
+print_info: n_embd_out            = 2048
+print_info: n_layer               = 36
+print_info: n_layer_all           = 36
+print_info: n_head                = 16
+print_info: n_head_kv             = 2
+print_info: n_rot                 = 128
+print_info: n_swa                 = 0
+print_info: is_swa_any            = 0
+print_info: n_embd_head_k         = 128
+print_info: n_embd_head_v         = 128
+print_info: n_gqa                 = 8
+print_info: n_embd_k_gqa          = 256
+print_info: n_embd_v_gqa          = 256
+print_info: f_norm_eps            = 0.0e+00
+print_info: f_norm_rms_eps        = 1.0e-06
+print_info: f_clamp_kqv           = 0.0e+00
+print_info: f_max_alibi_bias      = 0.0e+00
+print_info: f_logit_scale         = 0.0e+00
+print_info: f_attn_scale          = 0.0e+00
+print_info: f_attn_value_scale    = 0.0000
+print_info: n_ff                  = 11008
+print_info: n_expert              = 0
+print_info: n_expert_used         = 0
+print_info: n_expert_groups       = 0
+print_info: n_group_used          = 0
+print_info: causal attn           = 1
+print_info: pooling type          = -1
+print_info: rope type             = 2
+print_info: rope scaling          = linear
+print_info: freq_base_train       = 1000000.0
+print_info: freq_scale_train      = 1
+print_info: n_ctx_orig_yarn       = 32768
+print_info: rope_yarn_log_mul     = 0.0000
+print_info: rope_finetuned        = unknown
+print_info: model type            = 3B
+print_info: model params          = 3.40 B
+print_info: general.name          = qwen2.5-3b-instruct
+print_info: vocab type            = BPE
+print_info: n_vocab               = 151936
+print_info: n_merges              = 151387
+print_info: BOS token             = 151643 '<|endoftext|>'
+print_info: EOS token             = 151645 '<|im_end|>'
+print_info: EOT token             = 151645 '<|im_end|>'
+print_info: PAD token             = 151643 '<|endoftext|>'
+print_info: LF token              = 198 'Ċ'
+print_info: FIM PRE token         = 151659 '<|fim_prefix|>'
+print_info: FIM SUF token         = 151661 '<|fim_suffix|>'
+print_info: FIM MID token         = 151660 '<|fim_middle|>'
+print_info: FIM PAD token         = 151662 '<|fim_pad|>'
+print_info: FIM REP token         = 151663 '<|repo_name|>'
+print_info: FIM SEP token         = 151664 '<|file_sep|>'
+print_info: EOG token             = 128247 '</s>'
+print_info: EOG token             = 151643 '<|endoftext|>'
+print_info: EOG token             = 151645 '<|im_end|>'
+print_info: EOG token             = 151662 '<|fim_pad|>'
+print_info: EOG token             = 151663 '<|repo_name|>'
+print_info: EOG token             = 151664 '<|file_sep|>'
+print_info: max token length      = 256
+load_tensors: loading model tensors, this can take a while... (mmap = true, direct_io = false)
+load_tensors: offloading output layer to GPU
+load_tensors: offloading 35 repeating layers to GPU
+load_tensors: offloaded 37/37 layers to GPU
+load_tensors:   CPU_Mapped model buffer size =   315.30 MiB
+load_tensors:        CUDA0 model buffer size =  3127.61 MiB
+llama_context: constructing llama_context
+llama_context: n_seq_max     = 32
+llama_context: n_ctx         = 98304
+llama_context: n_ctx_seq     = 3072
+llama_context: n_batch       = 512
+llama_context: n_ubatch      = 512
+llama_context: causal_attn   = 1
+llama_context: flash_attn    = enabled
+llama_context: kv_unified    = false
+llama_context: freq_base     = 1000000.0
+llama_context: freq_scale    = 1
+llama_context: n_rs_seq      = 0
+llama_context: n_outputs_max = 512
+llama_context: n_ctx_seq (3072) < n_ctx_train (32768) -- the full capacity of the model will not be utilized
+llama_context:  CUDA_Host  output buffer size =    18.55 MiB
+llama_kv_cache:      CUDA0 KV buffer size =  3456.00 MiB
+llama_kv_cache: size = 3456.00 MiB (  3072 cells,  36 layers, 32/32 seqs), K (f16): 1728.00 MiB, V (f16): 1728.00 MiB
+llama_kv_cache: attn_rot_k = 0, n_embd_head_k_all = 128
+llama_kv_cache: attn_rot_v = 0, n_embd_head_k_all = 128
+sched_reserve: reserving ...
+sched_reserve: resolving fused Gated Delta Net support:
+sched_reserve: fused Gated Delta Net (autoregressive) enabled
+sched_reserve: fused Gated Delta Net (chunked) enabled
+sched_reserve:      CUDA0 compute buffer size =   300.75 MiB
+sched_reserve:  CUDA_Host compute buffer size =    11.01 MiB
+sched_reserve: graph nodes  = 1302
+sched_reserve: graph splits = 2
+sched_reserve: reserve took 10.98 ms, sched copies = 1
+llama_context: constructing llama_context
+llama_context: n_seq_max     = 32
+llama_context: n_ctx         = 98304
+llama_context: n_ctx_seq     = 3072
+llama_context: n_batch       = 512
+llama_context: n_ubatch      = 512
+llama_context: causal_attn   = 1
+llama_context: flash_attn    = enabled
+llama_context: kv_unified    = false
+llama_context: freq_base     = 1000000.0
+llama_context: freq_scale    = 1
+llama_context: n_rs_seq      = 0
+llama_context: n_outputs_max = 512
+llama_context: n_ctx_seq (3072) < n_ctx_train (32768) -- the full capacity of the model will not be utilized
+llama_context:  CUDA_Host  output buffer size =    18.55 MiB
+llama_kv_cache:      CUDA0 KV buffer size =  3456.00 MiB
+llama_kv_cache: size = 3456.00 MiB (  3072 cells,  36 layers, 32/32 seqs), K (f16): 1728.00 MiB, V (f16): 1728.00 MiB
+llama_kv_cache: attn_rot_k = 0, n_embd_head_k_all = 128
+llama_kv_cache: attn_rot_v = 0, n_embd_head_k_all = 128
+sched_reserve: reserving ...
+sched_reserve: resolving fused Gated Delta Net support:
+sched_reserve: fused Gated Delta Net (autoregressive) enabled
+sched_reserve: fused Gated Delta Net (chunked) enabled
+sched_reserve:      CUDA0 compute buffer size =   300.75 MiB
+sched_reserve:  CUDA_Host compute buffer size =    11.01 MiB
+sched_reserve: graph nodes  = 1302
+sched_reserve: graph splits = 2
+sched_reserve: reserve took 10.58 ms, sched copies = 1
+[1497199.731] contexts ready: ctxP n_ctx 98304 n_batch 512, ctxD n_ctx 98304, 6 EOG tokens
+[1497200.776] selftest rep 0: decode B=4 alone p50 10.38 ms, during prefill p50 25.20 ms (n=21, max 26.1), prefill unit (256 tok) p50 74.0 ms -> PASS
+[1497201.473] selftest rep 1: decode B=4 alone p50 10.37 ms, during prefill p50 25.23 ms (n=21, max 26.0), prefill unit (256 tok) p50 74.4 ms -> PASS
+[1497202.170] selftest rep 2: decode B=4 alone p50 10.39 ms, during prefill p50 25.03 ms (n=21, max 26.1), prefill unit (256 tok) p50 74.1 ms -> PASS
+[1497202.181] listening on 127.0.0.1:18931 (http threads 79)
+[1497212.181] stats 15s: dsteps 585 p50/p99/max 11.0/24.2/37.3 ms (during prefill: n 185 p50/p99 21.4/24.4) stalls>200ms 0 | prefill 22016 tok (1453 tok/s, busy 41%) | chunk-mode 0/8 preempt 0 | moves 5 admit-defer 0 | kv get/set p50 55.8/22.6 ms | queue 0 partial 0 handoff 0 seats 2 dactive 2
+[1497222.182] stats 10s: dsteps 692 p50/p99/max 7.9/23.5/24.4 ms (during prefill: n 120 p50/p99 20.2/23.9) stalls>200ms 0 | prefill 10240 tok (1024 tok/s, busy 28%) | chunk-mode 0/5 preempt 0 | moves 5 admit-defer 0 | kv get/set p50 55.3/22.5 ms | queue 0 partial 0 handoff 0 seats 0 dactive 0
+[1497232.182] stats 10s: dsteps 765 p50/p99/max 6.8/6.9/7.2 ms (during prefill: n 0 p50/p99 nan/nan) stalls>200ms 0 | prefill 6144 tok (614 tok/s, busy 13%) | chunk-mode 0/3 preempt 0 | moves 0 admit-defer 0 | kv get/set p50 57.0/33.5 ms | queue 0 partial 0 handoff 0 seats 0 dactive 0
+[1497242.183] stats 10s: dsteps 506 p50/p99/max 6.8/17.9/18.6 ms (during prefill: n 49 p50/p99 17.4/18.1) stalls>200ms 0 | prefill 6144 tok (614 tok/s, busy 15%) | chunk-mode 0/3 preempt 0 | moves 0 admit-defer 0 | kv get/set p50 57.5/24.7 ms | queue 0 partial 0 handoff 0 seats 2 dactive 2
+[1497252.183] stats 10s: dsteps 769 p50/p99/max 6.8/17.9/18.4 ms (during prefill: n 38 p50/p99 17.3/18.3) stalls>200ms 0 | prefill 6144 tok (614 tok/s, busy 15%) | chunk-mode 0/3 preempt 0 | moves 2 admit-defer 0 | kv get/set p50 56.0/33.6 ms | queue 0 partial 0 handoff 0 seats 0 dactive 0
+[1497262.183] stats 10s: dsteps 872 p50/p99/max 7.8/22.9/23.6 ms (during prefill: n 190 p50/p99 17.6/23.2) stalls>200ms 0 | prefill 14336 tok (1434 tok/s, busy 40%) | chunk-mode 0/7 preempt 0 | moves 4 admit-defer 0 | kv get/set p50 56.1/22.8 ms | queue 0 partial 0 handoff 0 seats 1 dactive 1
+[1497272.184] stats 10s: dsteps 761 p50/p99/max 6.8/6.8/7.2 ms (during prefill: n 0 p50/p99 nan/nan) stalls>200ms 0 | prefill 4096 tok (410 tok/s, busy 9%) | chunk-mode 0/2 preempt 0 | moves 0 admit-defer 0 | kv get/set p50 56.5/24.4 ms | queue 0 partial 0 handoff 0 seats 0 dactive 0
+[1497282.184] stats 10s: dsteps 552 p50/p99/max 6.8/18.0/18.3 ms (during prefill: n 33 p50/p99 17.3/18.3) stalls>200ms 0 | prefill 7936 tok (794 tok/s, busy 18%) | chunk-mode 0/4 preempt 0 | moves 1 admit-defer 0 | kv get/set p50 56.8/22.7 ms | queue 0 partial 1 handoff 0 seats 1 dactive 0
+[1497292.185] stats 10s: dsteps 734 p50/p99/max 6.8/22.9/23.6 ms (during prefill: n 104 p50/p99 17.6/23.4) stalls>200ms 0 | prefill 10752 tok (1075 tok/s, busy 28%) | chunk-mode 0/6 preempt 0 | moves 1 admit-defer 0 | kv get/set p50 56.0/22.8 ms | queue 0 partial 1 handoff 0 seats 3 dactive 2
+[1497302.185] stats 10s: dsteps 836 p50/p99/max 7.8/22.9/23.4 ms (during prefill: n 56 p50/p99 17.9/23.3) stalls>200ms 0 | prefill 7936 tok (794 tok/s, busy 20%) | chunk-mode 0/3 preempt 0 | moves 2 admit-defer 0 | kv get/set p50 55.2/22.7 ms | queue 0 partial 0 handoff 0 seats 0 dactive 0
+[1497312.186] stats 10s: dsteps 880 p50/p99/max 6.8/18.2/22.6 ms (during prefill: n 106 p50/p99 17.5/22.1) stalls>200ms 0 | prefill 10240 tok (1024 tok/s, busy 27%) | chunk-mode 0/5 preempt 0 | moves 3 admit-defer 0 | kv get/set p50 55.4/22.6 ms | queue 0 partial 0 handoff 0 seats 1 dactive 1
+[1497322.186] stats 10s: dsteps 641 p50/p99/max 6.8/17.7/18.2 ms (during prefill: n 38 p50/p99 17.3/18.2) stalls>200ms 0 | prefill 6144 tok (614 tok/s, busy 15%) | chunk-mode 0/3 preempt 0 | moves 1 admit-defer 0 | kv get/set p50 55.7/32.7 ms | queue 0 partial 0 handoff 0 seats 1 dactive 1
+[1497332.186] stats 10s: dsteps 480 p50/p99/max 7.8/23.1/23.6 ms (during prefill: n 65 p50/p99 17.9/23.6) stalls>200ms 0 | prefill 6144 tok (614 tok/s, busy 16%) | chunk-mode 0/3 preempt 0 | moves 1 admit-defer 0 | kv get/set p50 57.8/22.8 ms | queue 0 partial 0 handoff 0 seats 0 dactive 0
+[1497342.187] stats 10s: dsteps 840 p50/p99/max 6.8/17.9/18.4 ms (during prefill: n 75 p50/p99 17.4/18.3) stalls>200ms 0 | prefill 8192 tok (819 tok/s, busy 21%) | chunk-mode 0/4 preempt 0 | moves 2 admit-defer 0 | kv get/set p50 55.6/22.4 ms | queue 0 partial 0 handoff 0 seats 1 dactive 1
+[1497352.187] stats 10s: dsteps 961 p50/p99/max 6.8/17.8/18.3 ms (during prefill: n 45 p50/p99 17.3/18.1) stalls>200ms 0 | prefill 8192 tok (819 tok/s, busy 19%) | chunk-mode 0/4 preempt 0 | moves 1 admit-defer 0 | kv get/set p50 54.9/33.2 ms | queue 0 partial 0 handoff 0 seats 1 dactive 1
+[1497362.187] stats 10s: dsteps 501 p50/p99/max 6.8/18.1/18.4 ms (during prefill: n 37 p50/p99 17.3/18.4) stalls>200ms 0 | prefill 6144 tok (614 tok/s, busy 15%) | chunk-mode 0/3 preempt 0 | moves 1 admit-defer 0 | kv get/set p50 55.2/32.2 ms | queue 0 partial 0 handoff 0 seats 1 dactive 1
+[1497372.188] stats 10s: dsteps 220 p50/p99/max 6.8/6.8/6.8 ms (during prefill: n 0 p50/p99 nan/nan) stalls>200ms 0 | prefill 0 tok (0 tok/s, busy 0%) | chunk-mode 0/0 preempt 0 | moves 0 admit-defer 0 | kv get/set p50 nan/nan ms | queue 0 partial 0 handoff 0 seats 0 dactive 0
+[1497382.188] stats 10s: dsteps 264 p50/p99/max 6.8/17.4/17.9 ms (during prefill: n 9 p50/p99 17.3/17.4) stalls>200ms 0 | prefill 4864 tok (486 tok/s, busy 11%) | chunk-mode 0/3 preempt 0 | moves 0 admit-defer 0 | kv get/set p50 54.8/24.0 ms | queue 0 partial 1 handoff 0 seats 2 dactive 1
+[1497392.188] stats 10s: dsteps 786 p50/p99/max 8.4/23.5/23.7 ms (during prefill: n 188 p50/p99 19.4/23.6) stalls>200ms 0 | prefill 14848 tok (1485 tok/s, busy 41%) | chunk-mode 0/7 preempt 0 | moves 3 admit-defer 1 | kv get/set p50 55.6/22.5 ms | queue 0 partial 1 handoff 0 seats 4 dactive 3
+[1497402.189] stats 10s: dsteps 703 p50/p99/max 8.5/26.3/27.0 ms (during prefill: n 146 p50/p99 22.9/26.7) stalls>200ms 0 | prefill 11008 tok (1101 tok/s, busy 32%) | chunk-mode 0/5 preempt 0 | moves 5 admit-defer 0 | kv get/set p50 55.8/22.6 ms | queue 0 partial 0 handoff 0 seats 0 dactive 0
+[1497412.189] stats 10s: dsteps 508 p50/p99/max 6.8/17.8/18.2 ms (during prefill: n 39 p50/p99 17.4/18.2) stalls>200ms 0 | prefill 4096 tok (410 tok/s, busy 11%) | chunk-mode 0/2 preempt 0 | moves 1 admit-defer 0 | kv get/set p50 55.5/22.1 ms | queue 0 partial 0 handoff 0 seats 0 dactive 0
+[1497422.190] stats 10s: dsteps 702 p50/p99/max 10.2/26.2/27.2 ms (during prefill: n 228 p50/p99 18.3/26.9) stalls>200ms 0 | prefill 18432 tok (1843 tok/s, busy 51%) | chunk-mode 0/9 preempt 0 | moves 3 admit-defer 0 | kv get/set p50 56.3/22.5 ms | queue 0 partial 0 handoff 0 seats 4 dactive 4
+[1497432.190] stats 10s: dsteps 996 p50/p99/max 6.8/17.8/18.5 ms (during prefill: n 40 p50/p99 17.4/18.2) stalls>200ms 0 | prefill 8192 tok (819 tok/s, busy 19%) | chunk-mode 0/4 preempt 0 | moves 2 admit-defer 0 | kv get/set p50 56.4/23.6 ms | queue 0 partial 0 handoff 0 seats 1 dactive 1
+[1497442.191] stats 10s: dsteps 91 p50/p99/max 6.8/6.8/6.8 ms (during prefill: n 0 p50/p99 nan/nan) stalls>200ms 0 | prefill 0 tok (0 tok/s, busy 0%) | chunk-mode 0/0 preempt 0 | moves 0 admit-defer 0 | kv get/set p50 nan/nan ms | queue 0 partial 0 handoff 0 seats 0 dactive 0
+[1497452.191] stats 10s: dsteps 255 p50/p99/max 6.8/6.9/7.4 ms (during prefill: n 0 p50/p99 nan/nan) stalls>200ms 0 | prefill 2048 tok (205 tok/s, busy 4%) | chunk-mode 0/1 preempt 0 | moves 0 admit-defer 0 | kv get/set p50 55.1/33.6 ms | queue 0 partial 0 handoff 0 seats 0 dactive 0
+[1497462.191] stats 10s: dsteps 296 p50/p99/max 7.8/17.9/18.2 ms (during prefill: n 33 p50/p99 17.4/18.1) stalls>200ms 0 | prefill 4096 tok (410 tok/s, busy 10%) | chunk-mode 0/2 preempt 0 | moves 1 admit-defer 0 | kv get/set p50 53.8/22.4 ms | queue 0 partial 0 handoff 0 seats 0 dactive 0
+[1497472.192] stats 10s: dsteps 296 p50/p99/max 7.8/17.9/18.3 ms (during prefill: n 33 p50/p99 17.4/18.2) stalls>200ms 0 | prefill 4096 tok (410 tok/s, busy 10%) | chunk-mode 0/2 preempt 0 | moves 1 admit-defer 0 | kv get/set p50 54.0/22.4 ms | queue 0 partial 0 handoff 0 seats 0 dactive 0
+[1497482.192] stats 10s: dsteps 850 p50/p99/max 6.8/18.1/22.5 ms (during prefill: n 115 p50/p99 17.4/20.6) stalls>200ms 0 | prefill 10240 tok (1024 tok/s, busy 27%) | chunk-mode 0/5 preempt 0 | moves 3 admit-defer 0 | kv get/set p50 56.3/22.3 ms | queue 0 partial 0 handoff 0 seats 1 dactive 1
+[1497492.192] stats 10s: dsteps 443 p50/p99/max 6.8/6.8/7.1 ms (during prefill: n 0 p50/p99 nan/nan) stalls>200ms 0 | prefill 2048 tok (205 tok/s, busy 4%) | chunk-mode 0/1 preempt 0 | moves 0 admit-defer 0 | kv get/set p50 76.6/33.6 ms | queue 0 partial 0 handoff 0 seats 0 dactive 0
+[1497502.193] stats 10s: dsteps 235 p50/p99/max 7.8/23.2/23.6 ms (during prefill: n 66 p50/p99 17.7/23.4) stalls>200ms 0 | prefill 6144 tok (614 tok/s, busy 16%) | chunk-mode 0/3 preempt 0 | moves 0 admit-defer 0 | kv get/set p50 57.5/22.3 ms | queue 0 partial 0 handoff 0 seats 3 dactive 3
+[1497512.193] stats 10s: dsteps 508 p50/p99/max 6.8/8.4/17.5 ms (during prefill: n 6 p50/p99 15.3/17.4) stalls>200ms 0 | prefill 2048 tok (205 tok/s, busy 5%) | chunk-mode 0/1 preempt 0 | moves 1 admit-defer 0 | kv get/set p50 75.7/23.3 ms | queue 0 partial 0 handoff 0 seats 0 dactive 0
+[1497522.193] stats 10s: dsteps 566 p50/p99/max 8.4/26.6/27.2 ms (during prefill: n 178 p50/p99 18.2/26.9) stalls>200ms 0 | prefill 16640 tok (1664 tok/s, busy 44%) | chunk-mode 0/9 preempt 0 | moves 1 admit-defer 0 | kv get/set p50 55.6/22.7 ms | queue 2 partial 1 handoff 0 seats 6 dactive 5
+[1497532.194] stats 10s: dsteps 611 p50/p99/max 12.5/31.1/49.4 ms (during prefill: n 179 p50/p99 26.3/42.4) stalls>200ms 0 | prefill 16128 tok (1613 tok/s, busy 47%) | chunk-mode 0/7 preempt 0 | moves 11 admit-defer 0 | kv get/set p50 57.0/22.3 ms | queue 0 partial 0 handoff 0 seats 2 dactive 2
+[1497542.194] stats 10s: dsteps 747 p50/p99/max 6.8/17.8/18.6 ms (during prefill: n 57 p50/p99 17.2/18.2) stalls>200ms 0 | prefill 8192 tok (819 tok/s, busy 20%) | chunk-mode 0/4 preempt 0 | moves 0 admit-defer 0 | kv get/set p50 76.5/33.1 ms | queue 0 partial 1 handoff 0 seats 2 dactive 1
+[1497552.197] stats 10s: dsteps 781 p50/p99/max 8.4/26.7/30.7 ms (during prefill: n 164 p50/p99 19.7/27.1) stalls>200ms 0 | prefill 12288 tok (1228 tok/s, busy 35%) | chunk-mode 0/6 preempt 0 | moves 5 admit-defer 0 | kv get/set p50 56.4/22.5 ms | queue 0 partial 0 handoff 0 seats 0 dactive 0
+[1497562.197] stats 10s: dsteps 785 p50/p99/max 7.2/23.6/24.3 ms (during prefill: n 118 p50/p99 19.9/24.0) stalls>200ms 0 | prefill 12288 tok (1229 tok/s, busy 32%) | chunk-mode 0/6 preempt 0 | moves 3 admit-defer 0 | kv get/set p50 56.0/22.7 ms | queue 0 partial 0 handoff 0 seats 2 dactive 2
+[1497572.198] stats 10s: dsteps 681 p50/p99/max 6.8/17.9/18.8 ms (during prefill: n 38 p50/p99 17.3/18.3) stalls>200ms 0 | prefill 8192 tok (819 tok/s, busy 19%) | chunk-mode 0/4 preempt 0 | moves 1 admit-defer 0 | kv get/set p50 54.4/22.4 ms | queue 0 partial 0 handoff 0 seats 2 dactive 2
+[1497582.198] stats 10s: dsteps 750 p50/p99/max 7.8/23.4/24.4 ms (during prefill: n 116 p50/p99 17.9/23.7) stalls>200ms 0 | prefill 10240 tok (1024 tok/s, busy 28%) | chunk-mode 0/5 preempt 0 | moves 3 admit-defer 0 | kv get/set p50 56.1/22.3 ms | queue 0 partial 1 handoff 0 seats 1 dactive 0
+[1497592.199] stats 10s: dsteps 551 p50/p99/max 6.8/17.9/18.3 ms (during prefill: n 33 p50/p99 17.4/18.3) stalls>200ms 0 | prefill 4096 tok (410 tok/s, busy 10%) | chunk-mode 0/2 preempt 0 | moves 1 admit-defer 0 | kv get/set p50 55.2/22.9 ms | queue 0 partial 0 handoff 0 seats 0 dactive 0
+[1497602.199] stats 10s: dsteps 678 p50/p99/max 8.4/26.5/27.5 ms (during prefill: n 142 p50/p99 21.6/27.2) stalls>200ms 0 | prefill 12800 tok (1280 tok/s, busy 35%) | chunk-mode 0/7 preempt 0 | moves 4 admit-defer 0 | kv get/set p50 55.6/22.4 ms | queue 0 partial 1 handoff 0 seats 1 dactive 0
+[1497612.200] stats 10s: dsteps 676 p50/p99/max 12.5/29.3/32.9 ms (during prefill: n 232 p50/p99 22.7/29.6) stalls>200ms 0 | prefill 19456 tok (1946 tok/s, busy 55%) | chunk-mode 0/9 preempt 0 | moves 3 admit-defer 0 | kv get/set p50 57.1/22.7 ms | queue 1 partial 1 handoff 0 seats 6 dactive 5
+[1497622.200] stats 10s: dsteps 443 p50/p99/max 7.9/26.8/30.9 ms (during prefill: n 56 p50/p99 23.0/27.6) stalls>200ms 0 | prefill 4608 tok (461 tok/s, busy 13%) | chunk-mode 0/2 preempt 0 | moves 6 admit-defer 0 | kv get/set p50 56.0/22.2 ms | queue 0 partial 0 handoff 0 seats 0 dactive 0
+[1497632.200] stats 10s: dsteps 190 p50/p99/max 7.8/18.0/18.5 ms (during prefill: n 38 p50/p99 17.3/18.3) stalls>200ms 0 | prefill 4096 tok (410 tok/s, busy 11%) | chunk-mode 0/2 preempt 0 | moves 0 admit-defer 0 | kv get/set p50 54.9/22.6 ms | queue 0 partial 0 handoff 0 seats 2 dactive 2
+[1497642.200] stats 10s: dsteps 629 p50/p99/max 7.8/18.1/18.3 ms (during prefill: n 89 p50/p99 17.4/18.2) stalls>200ms 0 | prefill 8192 tok (819 tok/s, busy 22%) | chunk-mode 0/4 preempt 0 | moves 2 admit-defer 0 | kv get/set p50 55.5/22.7 ms | queue 0 partial 0 handoff 0 seats 2 dactive 2
+[1497652.201] stats 10s: dsteps 598 p50/p99/max 6.8/24.3/26.7 ms (during prefill: n 98 p50/p99 19.8/26.4) stalls>200ms 0 | prefill 11008 tok (1101 tok/s, busy 28%) | chunk-mode 0/6 preempt 0 | moves 1 admit-defer 0 | kv get/set p50 55.7/23.2 ms | queue 0 partial 1 handoff 0 seats 5 dactive 4
+[1497662.201] stats 10s: dsteps 842 p50/p99/max 6.8/26.8/28.2 ms (during prefill: n 40 p50/p99 25.9/27.3) stalls>200ms 0 | prefill 7424 tok (742 tok/s, busy 19%) | chunk-mode 0/3 preempt 0 | moves 4 admit-defer 0 | kv get/set p50 56.8/22.6 ms | queue 0 partial 0 handoff 0 seats 1 dactive 1
+[1497672.202] stats 10s: dsteps 303 p50/p99/max 6.8/6.9/7.1 ms (during prefill: n 0 p50/p99 nan/nan) stalls>200ms 0 | prefill 2048 tok (205 tok/s, busy 4%) | chunk-mode 0/1 preempt 0 | moves 0 admit-defer 0 | kv get/set p50 74.1/33.8 ms | queue 0 partial 0 handoff 0 seats 0 dactive 0
+[1497682.202] stats 10s: dsteps 677 p50/p99/max 8.4/23.8/26.5 ms (during prefill: n 145 p50/p99 18.2/24.0) stalls>200ms 0 | prefill 14336 tok (1434 tok/s, busy 38%) | chunk-mode 0/7 preempt 0 | moves 4 admit-defer 0 | kv get/set p50 56.6/22.9 ms | queue 0 partial 0 handoff 0 seats 2 dactive 2
+[1497692.203] stats 10s: dsteps 866 p50/p99/max 7.8/23.3/23.6 ms (during prefill: n 87 p50/p99 18.2/23.5) stalls>200ms 0 | prefill 10240 tok (1024 tok/s, busy 26%) | chunk-mode 0/5 preempt 0 | moves 4 admit-defer 0 | kv get/set p50 56.9/23.0 ms | queue 0 partial 0 handoff 0 seats 1 dactive 1
+[1497702.203] stats 10s: dsteps 621 p50/p99/max 7.8/23.1/23.6 ms (during prefill: n 126 p50/p99 17.5/23.5) stalls>200ms 0 | prefill 9472 tok (947 tok/s, busy 26%) | chunk-mode 0/5 preempt 0 | moves 2 admit-defer 0 | kv get/set p50 56.4/22.7 ms | queue 0 partial 1 handoff 0 seats 2 dactive 1
+[1497712.203] stats 10s: dsteps 502 p50/p99/max 7.8/23.0/23.5 ms (during prefill: n 43 p50/p99 18.0/23.2) stalls>200ms 0 | prefill 4864 tok (486 tok/s, busy 13%) | chunk-mode 0/2 preempt 0 | moves 2 admit-defer 0 | kv get/set p50 55.4/22.4 ms | queue 0 partial 1 handoff 0 seats 1 dactive 0
+[1497722.204] stats 10s: dsteps 977 p50/p99/max 6.8/22.7/23.5 ms (during prefill: n 133 p50/p99 17.6/23.2) stalls>200ms 0 | prefill 10240 tok (1024 tok/s, busy 28%) | chunk-mode 0/5 preempt 0 | moves 2 admit-defer 0 | kv get/set p50 55.8/22.8 ms | queue 0 partial 0 handoff 0 seats 2 dactive 2
+[1497732.204] stats 10s: dsteps 623 p50/p99/max 6.8/7.9/7.9 ms (during prefill: n 0 p50/p99 nan/nan) stalls>200ms 0 | prefill 4096 tok (410 tok/s, busy 9%) | chunk-mode 0/2 preempt 0 | moves 0 admit-defer 0 | kv get/set p50 54.6/31.6 ms | queue 0 partial 0 handoff 0 seats 0 dactive 0
+[1497742.205] stats 10s: dsteps 585 p50/p99/max 6.8/17.8/18.3 ms (during prefill: n 39 p50/p99 17.4/18.2) stalls>200ms 0 | prefill 6144 tok (614 tok/s, busy 15%) | chunk-mode 0/3 preempt 0 | moves 0 admit-defer 0 | kv get/set p50 73.8/23.6 ms | queue 0 partial 0 handoff 0 seats 1 dactive 1
+[1497752.205] stats 10s: dsteps 435 p50/p99/max 6.8/6.8/7.2 ms (during prefill: n 0 p50/p99 nan/nan) stalls>200ms 0 | prefill 2048 tok (205 tok/s, busy 4%) | chunk-mode 0/1 preempt 0 | moves 0 admit-defer 0 | kv get/set p50 54.7/33.6 ms | queue 0 partial 0 handoff 0 seats 0 dactive 0
+[1497762.206] stats 10s: dsteps 598 p50/p99/max 8.4/23.8/24.1 ms (during prefill: n 118 p50/p99 20.4/24.0) stalls>200ms 0 | prefill 12288 tok (1229 tok/s, busy 32%) | chunk-mode 0/6 preempt 0 | moves 3 admit-defer 0 | kv get/set p50 55.0/22.4 ms | queue 0 partial 0 handoff 0 seats 1 dactive 0
+[1497772.206] stats 10s: dsteps 800 p50/p99/max 7.8/23.5/24.1 ms (during prefill: n 127 p50/p99 17.8/23.8) stalls>200ms 0 | prefill 12288 tok (1229 tok/s, busy 32%) | chunk-mode 0/6 preempt 0 | moves 2 admit-defer 0 | kv get/set p50 56.0/22.5 ms | queue 0 partial 0 handoff 0 seats 2 dactive 2
+[1497782.206] stats 10s: dsteps 801 p50/p99/max 7.3/23.4/24.1 ms (during prefill: n 113 p50/p99 17.8/23.7) stalls>200ms 0 | prefill 10240 tok (1024 tok/s, busy 28%) | chunk-mode 0/5 preempt 0 | moves 3 admit-defer 0 | kv get/set p50 56.6/22.6 ms | queue 0 partial 0 handoff 0 seats 2 dactive 2
+[1497792.207] stats 10s: dsteps 357 p50/p99/max 7.8/23.2/23.9 ms (during prefill: n 65 p50/p99 17.8/23.8) stalls>200ms 0 | prefill 6400 tok (640 tok/s, busy 17%) | chunk-mode 0/4 preempt 0 | moves 0 admit-defer 0 | kv get/set p50 56.7/22.5 ms | queue 0 partial 1 handoff 0 seats 4 dactive 3
+[1497802.207] stats 10s: dsteps 862 p50/p99/max 7.8/23.6/24.4 ms (during prefill: n 118 p50/p99 17.9/24.2) stalls>200ms 0 | prefill 11520 tok (1152 tok/s, busy 30%) | chunk-mode 0/5 preempt 0 | moves 5 admit-defer 0 | kv get/set p50 57.3/22.5 ms | queue 1 partial 1 handoff 0 seats 1 dactive 0
+[1497812.208] stats 10s: dsteps 592 p50/p99/max 7.8/18.1/18.8 ms (during prefill: n 66 p50/p99 17.4/18.3) stalls>200ms 0 | prefill 6656 tok (666 tok/s, busy 17%) | chunk-mode 0/3 preempt 0 | moves 2 admit-defer 0 | kv get/set p50 56.2/22.5 ms | queue 0 partial 0 handoff 0 seats 0 dactive 0
+[1497822.208] stats 10s: dsteps 603 p50/p99/max 8.4/24.0/24.3 ms (during prefill: n 110 p50/p99 21.2/24.1) stalls>200ms 0 | prefill 12288 tok (1229 tok/s, busy 32%) | chunk-mode 0/6 preempt 0 | moves 4 admit-defer 0 | kv get/set p50 56.2/22.6 ms | queue 0 partial 0 handoff 0 seats 1 dactive 1
+[1497832.208] stats 10s: dsteps 879 p50/p99/max 6.8/18.0/18.4 ms (during prefill: n 78 p50/p99 17.4/18.3) stalls>200ms 0 | prefill 8192 tok (819 tok/s, busy 21%) | chunk-mode 0/5 preempt 0 | moves 2 admit-defer 0 | kv get/set p50 56.8/22.4 ms | queue 0 partial 1 handoff 0 seats 2 dactive 0
+[1497842.209] stats 10s: dsteps 616 p50/p99/max 11.0/28.7/29.9 ms (during prefill: n 181 p50/p99 23.2/29.8) stalls>200ms 0 | prefill 14336 tok (1434 tok/s, busy 42%) | chunk-mode 0/6 preempt 0 | moves 6 admit-defer 0 | kv get/set p50 56.1/22.6 ms | queue 0 partial 0 handoff 0 seats 0 dactive 0
+[1497852.209] stats 10s: dsteps 831 p50/p99/max 7.8/23.8/24.3 ms (during prefill: n 162 p50/p99 18.0/24.1) stalls>200ms 0 | prefill 12288 tok (1229 tok/s, busy 34%) | chunk-mode 0/6 preempt 0 | moves 4 admit-defer 0 | kv get/set p50 56.5/22.4 ms | queue 0 partial 0 handoff 0 seats 0 dactive 0
+[1497862.209] stats 10s: dsteps 255 p50/p99/max 6.8/6.8/6.9 ms (during prefill: n 0 p50/p99 nan/nan) stalls>200ms 0 | prefill 2304 tok (230 tok/s, busy 5%) | chunk-mode 0/2 preempt 0 | moves 0 admit-defer 0 | kv get/set p50 71.4/23.4 ms | queue 0 partial 1 handoff 0 seats 1 dactive 0
+[1497872.210] stats 10s: dsteps 726 p50/p99/max 7.8/22.5/23.3 ms (during prefill: n 142 p50/p99 17.5/22.8) stalls>200ms 0 | prefill 12032 tok (1203 tok/s, busy 32%) | chunk-mode 0/5 preempt 0 | moves 3 admit-defer 0 | kv get/set p50 56.9/22.5 ms | queue 0 partial 0 handoff 0 seats 2 dactive 2
+[1497882.210] stats 10s: dsteps 827 p50/p99/max 8.4/23.0/23.7 ms (during prefill: n 167 p50/p99 17.8/23.4) stalls>200ms 0 | prefill 12800 tok (1280 tok/s, busy 35%) | chunk-mode 0/7 preempt 0 | moves 3 admit-defer 0 | kv get/set p50 55.8/22.6 ms | queue 0 partial 1 handoff 0 seats 3 dactive 2
+[1497892.210] stats 10s: dsteps 787 p50/p99/max 6.8/22.8/23.3 ms (during prefill: n 101 p50/p99 17.4/23.3) stalls>200ms 0 | prefill 10240 tok (1024 tok/s, busy 27%) | chunk-mode 0/5 preempt 0 | moves 2 admit-defer 0 | kv get/set p50 56.1/22.8 ms | queue 0 partial 1 handoff 0 seats 3 dactive 2
+[1497902.211] stats 10s: dsteps 595 p50/p99/max 6.8/23.6/26.8 ms (during prefill: n 47 p50/p99 22.4/23.8) stalls>200ms 0 | prefill 5632 tok (563 tok/s, busy 14%) | chunk-mode 0/2 preempt 0 | moves 3 admit-defer 0 | kv get/set p50 55.4/22.4 ms | queue 0 partial 0 handoff 0 seats 0 dactive 0
+[1497912.211] stats 10s: dsteps 559 p50/p99/max 7.8/22.9/23.5 ms (during prefill: n 102 p50/p99 17.6/23.2) stalls>200ms 0 | prefill 10224 tok (1022 tok/s, busy 27%) | chunk-mode 0/5 preempt 0 | moves 1 admit-defer 0 | kv get/set p50 56.0/22.9 ms | queue 0 partial 1 handoff 0 seats 3 dactive 2
+[1497922.212] stats 10s: dsteps 752 p50/p99/max 7.9/23.2/23.6 ms (during prefill: n 107 p50/p99 17.8/23.4) stalls>200ms 0 | prefill 8976 tok (898 tok/s, busy 24%) | chunk-mode 0/5 preempt 0 | moves 3 admit-defer 0 | kv get/set p50 55.9/22.7 ms | queue 0 partial 1 handoff 0 seats 2 dactive 1
+[1497932.212] stats 10s: dsteps 502 p50/p99/max 7.8/23.7/24.1 ms (during prefill: n 114 p50/p99 17.9/23.9) stalls>200ms 0 | prefill 9472 tok (947 tok/s, busy 26%) | chunk-mode 0/4 preempt 0 | moves 1 admit-defer 0 | kv get/set p50 57.7/22.6 ms | queue 0 partial 0 handoff 0 seats 4 dactive 4
+[1497942.213] stats 10s: dsteps 506 p50/p99/max 7.9/17.9/18.8 ms (during prefill: n 38 p50/p99 17.4/18.4) stalls>200ms 0 | prefill 4096 tok (410 tok/s, busy 10%) | chunk-mode 0/2 preempt 0 | moves 3 admit-defer 0 | kv get/set p50 56.3/22.8 ms | queue 0 partial 0 handoff 0 seats 0 dactive 0
+[1497952.213] stats 10s: dsteps 436 p50/p99/max 6.8/26.6/27.4 ms (during prefill: n 112 p50/p99 21.0/26.9) stalls>200ms 0 | prefill 12288 tok (1229 tok/s, busy 32%) | chunk-mode 0/6 preempt 0 | moves 0 admit-defer 0 | kv get/set p50 56.5/23.0 ms | queue 0 partial 1 handoff 0 seats 5 dactive 4
+[1497962.213] stats 10s: dsteps 950 p50/p99/max 6.8/18.0/18.4 ms (during prefill: n 77 p50/p99 17.4/18.3) stalls>200ms 0 | prefill 6144 tok (614 tok/s, busy 17%) | chunk-mode 0/3 preempt 0 | moves 4 admit-defer 0 | kv get/set p50 55.9/22.7 ms | queue 0 partial 0 handoff 0 seats 0 dactive 0
+[1497972.214] stats 10s: dsteps 625 p50/p99/max 7.8/22.8/23.4 ms (during prefill: n 100 p50/p99 17.6/23.3) stalls>200ms 0 | prefill 10240 tok (1024 tok/s, busy 27%) | chunk-mode 0/5 preempt 0 | moves 2 admit-defer 0 | kv get/set p50 56.9/22.7 ms | queue 0 partial 0 handoff 0 seats 2 dactive 2
+[1497982.214] stats 10s: dsteps 822 p50/p99/max 8.4/26.7/27.5 ms (during prefill: n 235 p50/p99 19.8/27.1) stalls>200ms 0 | prefill 16384 tok (1638 tok/s, busy 48%) | chunk-mode 0/8 preempt 0 | moves 6 admit-defer 0 | kv get/set p50 55.9/22.8 ms | queue 0 partial 0 handoff 0 seats 4 dactive 4
+[1497992.215] stats 10s: dsteps 846 p50/p99/max 6.8/26.1/27.9 ms (during prefill: n 26 p50/p99 24.0/27.3) stalls>200ms 0 | prefill 6912 tok (691 tok/s, busy 16%) | chunk-mode 0/4 preempt 0 | moves 3 admit-defer 0 | kv get/set p50 55.1/23.4 ms | queue 0 partial 1 handoff 0 seats 1 dactive 0
+[1498002.215] stats 10s: dsteps 810 p50/p99/max 7.8/23.7/26.7 ms (during prefill: n 187 p50/p99 19.3/24.1) stalls>200ms 0 | prefill 16384 tok (1638 tok/s, busy 44%) | chunk-mode 0/8 preempt 0 | moves 3 admit-defer 0 | kv get/set p50 55.8/22.4 ms | queue 0 partial 1 handoff 0 seats 4 dactive 3
+[1498012.216] stats 10s: dsteps 896 p50/p99/max 8.4/23.8/24.3 ms (during prefill: n 209 p50/p99 17.9/24.0) stalls>200ms 0 | prefill 13568 tok (1357 tok/s, busy 40%) | chunk-mode 0/6 preempt 0 | moves 4 admit-defer 0 | kv get/set p50 56.4/22.3 ms | queue 0 partial 0 handoff 0 seats 3 dactive 3
+[1498022.216] stats 10s: dsteps 890 p50/p99/max 7.8/23.5/24.0 ms (during prefill: n 91 p50/p99 20.3/23.9) stalls>200ms 0 | prefill 10240 tok (1024 tok/s, busy 26%) | chunk-mode 0/5 preempt 0 | moves 4 admit-defer 0 | kv get/set p50 56.6/23.0 ms | queue 0 partial 0 handoff 0 seats 2 dactive 2
+[1498032.217] stats 10s: dsteps 648 p50/p99/max 7.8/23.2/23.7 ms (during prefill: n 115 p50/p99 17.7/23.5) stalls>200ms 0 | prefill 11008 tok (1101 tok/s, busy 29%) | chunk-mode 0/6 preempt 0 | moves 2 admit-defer 0 | kv get/set p50 57.7/23.3 ms | queue 0 partial 1 handoff 0 seats 3 dactive 2
+[1498042.217] stats 10s: dsteps 1028 p50/p99/max 7.8/23.0/23.6 ms (during prefill: n 200 p50/p99 17.5/23.4) stalls>200ms 0 | prefill 11520 tok (1152 tok/s, busy 34%) | chunk-mode 0/5 preempt 0 | moves 6 admit-defer 0 | kv get/set p50 55.9/22.7 ms | queue 0 partial 0 handoff 0 seats 1 dactive 1
+[1498052.218] stats 10s: dsteps 690 p50/p99/max 6.8/18.1/22.5 ms (during prefill: n 71 p50/p99 17.4/22.4) stalls>200ms 0 | prefill 6144 tok (614 tok/s, busy 16%) | chunk-mode 0/3 preempt 0 | moves 1 admit-defer 0 | kv get/set p50 55.9/22.8 ms | queue 0 partial 0 handoff 0 seats 0 dactive 0
+[1498062.218] stats 10s: dsteps 295 p50/p99/max 6.8/18.1/18.2 ms (during prefill: n 33 p50/p99 17.5/18.1) stalls>200ms 0 | prefill 6144 tok (614 tok/s, busy 15%) | chunk-mode 0/3 preempt 0 | moves 0 admit-defer 0 | kv get/set p50 75.5/25.4 ms | queue 1 partial 1 handoff 0 seats 2 dactive 1
+[1498072.218] stats 10s: dsteps 545 p50/p99/max 14.7/31.8/33.5 ms (during prefill: n 262 p50/p99 23.8/32.2) stalls>200ms 0 | prefill 22784 tok (2278 tok/s, busy 67%) | chunk-mode 0/12 preempt 0 | moves 4 admit-defer 0 | kv get/set p50 56.3/22.8 ms | queue 0 partial 1 handoff 0 seats 9 dactive 8
+[1498082.219] stats 10s: dsteps 598 p50/p99/max 7.9/31.4/33.8 ms (during prefill: n 85 p50/p99 18.1/33.7) stalls>200ms 0 | prefill 7936 tok (794 tok/s, busy 22%) | chunk-mode 0/3 preempt 0 | moves 7 admit-defer 0 | kv get/set p50 59.8/22.8 ms | queue 0 partial 0 handoff 0 seats 1 dactive 1
+[1498092.219] stats 10s: dsteps 567 p50/p99/max 12.5/30.2/33.3 ms (during prefill: n 248 p50/p99 23.8/30.7) stalls>200ms 0 | prefill 20480 tok (2048 tok/s, busy 59%) | chunk-mode 0/10 preempt 0 | moves 7 admit-defer 0 | kv get/set p50 56.5/22.8 ms | queue 0 partial 0 handoff 0 seats 3 dactive 3
+[1498102.219] stats 10s: dsteps 397 p50/p99/max 7.9/23.5/23.9 ms (during prefill: n 56 p50/p99 22.4/23.6) stalls>200ms 0 | prefill 6144 tok (614 tok/s, busy 16%) | chunk-mode 0/3 preempt 0 | moves 3 admit-defer 0 | kv get/set p50 55.6/22.5 ms | queue 0 partial 1 handoff 0 seats 1 dactive 0
+[1498112.220] stats 10s: dsteps 464 p50/p99/max 6.8/17.9/18.4 ms (during prefill: n 33 p50/p99 17.5/18.3) stalls>200ms 0 | prefill 4096 tok (410 tok/s, busy 10%) | chunk-mode 0/2 preempt 0 | moves 0 admit-defer 0 | kv get/set p50 73.1/33.7 ms | queue 0 partial 0 handoff 0 seats 2 dactive 2
+[1498122.220] stats 10s: dsteps 383 p50/p99/max 7.8/18.0/18.1 ms (during prefill: n 33 p50/p99 17.6/18.0) stalls>200ms 0 | prefill 4096 tok (410 tok/s, busy 10%) | chunk-mode 0/2 preempt 0 | moves 2 admit-defer 0 | kv get/set p50 57.0/22.5 ms | queue 0 partial 0 handoff 0 seats 0 dactive 0
+[1498132.220] stats 10s: dsteps 883 p50/p99/max 7.8/23.2/23.6 ms (during prefill: n 129 p50/p99 17.9/23.5) stalls>200ms 0 | prefill 12288 tok (1229 tok/s, busy 33%) | chunk-mode 0/6 preempt 0 | moves 3 admit-defer 0 | kv get/set p50 57.7/22.5 ms | queue 0 partial 0 handoff 0 seats 1 dactive 1
+[1498142.221] stats 10s: dsteps 252 p50/p99/max 7.9/23.1/23.5 ms (during prefill: n 62 p50/p99 17.8/23.4) stalls>200ms 0 | prefill 6144 tok (614 tok/s, busy 16%) | chunk-mode 0/3 preempt 0 | moves 0 admit-defer 0 | kv get/set p50 55.6/22.5 ms | queue 0 partial 0 handoff 0 seats 3 dactive 3
+[1498152.221] stats 10s: dsteps 630 p50/p99/max 8.4/23.3/23.9 ms (during prefill: n 90 p50/p99 19.0/23.5) stalls>200ms 0 | prefill 8192 tok (819 tok/s, busy 22%) | chunk-mode 0/4 preempt 0 | moves 4 admit-defer 0 | kv get/set p50 55.6/22.4 ms | queue 0 partial 0 handoff 0 seats 2 dactive 2
+[1498162.221] stats 10s: dsteps 416 p50/p99/max 17.9/48.4/49.4 ms (during prefill: n 255 p50/p99 24.0/48.8) stalls>200ms 0 | prefill 26624 tok (2662 tok/s, busy 74%) | chunk-mode 0/13 preempt 0 | moves 4 admit-defer 0 | kv get/set p50 56.0/22.6 ms | queue 0 partial 0 handoff 0 seats 9 dactive 9
+[1498172.222] stats 10s: dsteps 710 p50/p99/max 10.2/28.1/29.5 ms (during prefill: n 235 p50/p99 22.5/28.7) stalls>200ms 0 | prefill 17408 tok (1741 tok/s, busy 50%) | chunk-mode 0/9 preempt 0 | moves 7 admit-defer 0 | kv get/set p50 55.7/22.6 ms | queue 1 partial 1 handoff 0 seats 6 dactive 5
+[1498182.222] stats 10s: dsteps 703 p50/p99/max 11.0/27.1/27.5 ms (during prefill: n 199 p50/p99 22.9/27.5) stalls>200ms 0 | prefill 15360 tok (1536 tok/s, busy 45%) | chunk-mode 0/7 preempt 0 | moves 7 admit-defer 0 | kv get/set p50 55.8/22.6 ms | queue 0 partial 0 handoff 0 seats 4 dactive 4
+[1498192.222] stats 10s: dsteps 882 p50/p99/max 7.8/23.7/27.1 ms (during prefill: n 139 p50/p99 17.9/26.0) stalls>200ms 0 | prefill 13312 tok (1331 tok/s, busy 35%) | chunk-mode 0/7 preempt 0 | moves 6 admit-defer 0 | kv get/set p50 55.5/22.7 ms | queue 0 partial 1 handoff 0 seats 3 dactive 2
+[1498202.223] stats 10s: dsteps 682 p50/p99/max 8.4/26.4/27.3 ms (during prefill: n 132 p50/p99 20.7/26.6) stalls>200ms 0 | prefill 10752 tok (1075 tok/s, busy 30%) | chunk-mode 0/5 preempt 0 | moves 3 admit-defer 0 | kv get/set p50 56.2/22.3 ms | queue 0 partial 1 handoff 0 seats 1 dactive 0
+[1498212.223] stats 10s: dsteps 652 p50/p99/max 10.9/26.9/27.4 ms (during prefill: n 282 p50/p99 22.5/27.2) stalls>200ms 0 | prefill 21504 tok (2150 tok/s, busy 62%) | chunk-mode 0/11 preempt 0 | moves 6 admit-defer 0 | kv get/set p50 56.3/22.5 ms | queue 3 partial 1 handoff 0 seats 6 dactive 5
+[1498222.224] stats 10s: dsteps 411 p50/p99/max 14.9/46.2/47.9 ms (during prefill: n 126 p50/p99 28.9/47.5) stalls>200ms 0 | prefill 13824 tok (1382 tok/s, busy 40%) | chunk-mode 0/6 preempt 0 | moves 10 admit-defer 0 | kv get/set p50 56.1/22.5 ms | queue 0 partial 0 handoff 0 seats 0 dactive 0
+[1498232.224] stats 10s: dsteps 478 p50/p99/max 7.8/23.6/24.1 ms (during prefill: n 91 p50/p99 18.0/24.1) stalls>200ms 0 | prefill 8192 tok (819 tok/s, busy 22%) | chunk-mode 0/4 preempt 0 | moves 2 admit-defer 0 | kv get/set p50 55.9/22.8 ms | queue 0 partial 0 handoff 0 seats 1 dactive 1
+[1498242.224] stats 10s: dsteps 627 p50/p99/max 7.8/24.0/26.7 ms (during prefill: n 160 p50/p99 17.9/26.3) stalls>200ms 0 | prefill 15104 tok (1510 tok/s, busy 40%) | chunk-mode 0/8 preempt 0 | moves 1 admit-defer 0 | kv get/set p50 56.5/22.8 ms | queue 0 partial 1 handoff 0 seats 5 dactive 4
+[1498252.225] stats 10s: dsteps 634 p50/p99/max 7.9/27.0/27.4 ms (during prefill: n 100 p50/p99 22.4/27.3) stalls>200ms 0 | prefill 7424 tok (742 tok/s, busy 22%) | chunk-mode 0/3 preempt 0 | moves 5 admit-defer 0 | kv get/set p50 56.3/22.6 ms | queue 0 partial 0 handoff 0 seats 0 dactive 0
+[1498262.225] stats 10s: dsteps 610 p50/p99/max 10.2/26.9/27.5 ms (during prefill: n 164 p50/p99 22.9/27.1) stalls>200ms 0 | prefill 16640 tok (1664 tok/s, busy 45%) | chunk-mode 0/9 preempt 0 | moves 3 admit-defer 0 | kv get/set p50 56.3/22.7 ms | queue 0 partial 1 handoff 0 seats 5 dactive 4
+[1498272.225] stats 10s: dsteps 728 p50/p99/max 10.7/26.9/27.3 ms (during prefill: n 204 p50/p99 23.0/27.1) stalls>200ms 0 | prefill 16128 tok (1613 tok/s, busy 47%) | chunk-mode 0/7 preempt 0 | moves 9 admit-defer 0 | kv get/set p50 56.0/22.6 ms | queue 0 partial 0 handoff 0 seats 2 dactive 2
+[1498282.226] stats 10s: dsteps 600 p50/p99/max 7.8/22.9/23.5 ms (during prefill: n 60 p50/p99 18.0/23.4) stalls>200ms 0 | prefill 8192 tok (819 tok/s, busy 20%) | chunk-mode 0/4 preempt 0 | moves 1 admit-defer 0 | kv get/set p50 56.4/22.7 ms | queue 0 partial 0 handoff 0 seats 1 dactive 1
+[1498292.226] stats 10s: dsteps 910 p50/p99/max 7.9/23.6/24.2 ms (during prefill: n 224 p50/p99 17.8/23.8) stalls>200ms 0 | prefill 14336 tok (1434 tok/s, busy 42%) | chunk-mode 0/7 preempt 0 | moves 6 admit-defer 0 | kv get/set p50 55.9/22.8 ms | queue 0 partial 0 handoff 0 seats 1 dactive 1
+[1498302.227] stats 10s: dsteps 781 p50/p99/max 6.8/17.9/18.3 ms (during prefill: n 38 p50/p99 17.3/18.2) stalls>200ms 0 | prefill 6144 tok (614 tok/s, busy 15%) | chunk-mode 0/3 preempt 0 | moves 1 admit-defer 0 | kv get/set p50 72.3/32.1 ms | queue 0 partial 0 handoff 0 seats 1 dactive 1
+[1498312.227] stats 10s: dsteps 483 p50/p99/max 6.9/24.2/26.4 ms (during prefill: n 131 p50/p99 17.8/24.8) stalls>200ms 0 | prefill 10496 tok (1050 tok/s, busy 29%) | chunk-mode 0/6 preempt 0 | moves 1 admit-defer 0 | kv get/set p50 55.6/22.9 ms | queue 0 partial 1 handoff 0 seats 5 dactive 4
+[1498322.228] stats 10s: dsteps 702 p50/p99/max 10.9/26.8/27.6 ms (during prefill: n 201 p50/p99 22.9/27.2) stalls>200ms 0 | prefill 16128 tok (1613 tok/s, busy 46%) | chunk-mode 0/7 preempt 0 | moves 7 admit-defer 0 | kv get/set p50 56.3/22.7 ms | queue 0 partial 0 handoff 0 seats 3 dactive 3
+[1498332.228] stats 10s: dsteps 677 p50/p99/max 8.4/23.5/24.5 ms (during prefill: n 117 p50/p99 20.2/23.7) stalls>200ms 0 | prefill 10240 tok (1024 tok/s, busy 28%) | chunk-mode 0/5 preempt 0 | moves 5 admit-defer 0 | kv get/set p50 55.9/22.8 ms | queue 0 partial 0 handoff 0 seats 0 dactive 0
+[1498342.228] stats 10s: dsteps 590 p50/p99/max 11.0/26.8/27.4 ms (during prefill: n 225 p50/p99 22.9/27.0) stalls>200ms 0 | prefill 19200 tok (1920 tok/s, busy 54%) | chunk-mode 0/10 preempt 0 | moves 5 admit-defer 0 | kv get/set p50 56.5/22.6 ms | queue 0 partial 1 handoff 0 seats 5 dactive 4
+[1498352.229] stats 10s: dsteps 646 p50/p99/max 8.4/26.4/27.4 ms (during prefill: n 162 p50/p99 22.3/27.1) stalls>200ms 0 | prefill 14336 tok (1434 tok/s, busy 39%) | chunk-mode 0/7 preempt 0 | moves 4 admit-defer 0 | kv get/set p50 55.7/22.6 ms | queue 0 partial 1 handoff 0 seats 5 dactive 4
+[1498362.229] stats 10s: dsteps 898 p50/p99/max 7.9/26.1/27.0 ms (during prefill: n 198 p50/p99 17.7/26.5) stalls>200ms 0 | prefill 13056 tok (1306 tok/s, busy 38%) | chunk-mode 0/6 preempt 0 | moves 6 admit-defer 0 | kv get/set p50 55.6/22.5 ms | queue 2 partial 1 handoff 0 seats 2 dactive 1
+[1498372.230] stats 10s: dsteps 553 p50/p99/max 14.7/30.0/30.7 ms (during prefill: n 271 p50/p99 23.1/30.3) stalls>200ms 0 | prefill 22016 tok (2201 tok/s, busy 64%) | chunk-mode 0/11 preempt 0 | moves 7 admit-defer 0 | kv get/set p50 55.8/22.6 ms | queue 0 partial 1 handoff 0 seats 5 dactive 4
+[1498382.230] stats 10s: dsteps 609 p50/p99/max 6.8/26.9/27.4 ms (during prefill: n 41 p50/p99 25.5/27.3) stalls>200ms 0 | prefill 7168 tok (717 tok/s, busy 18%) | chunk-mode 0/4 preempt 0 | moves 3 admit-defer 0 | kv get/set p50 56.0/22.5 ms | queue 0 partial 1 handoff 0 seats 2 dactive 1
+[1498392.231] stats 10s: dsteps 788 p50/p99/max 8.4/26.1/27.1 ms (during prefill: n 200 p50/p99 19.9/26.8) stalls>200ms 0 | prefill 16384 tok (1638 tok/s, busy 46%) | chunk-mode 0/7 preempt 0 | moves 4 admit-defer 0 | kv get/set p50 56.0/22.6 ms | queue 0 partial 0 handoff 0 seats 3 dactive 3
+[1498402.231] stats 10s: dsteps 705 p50/p99/max 10.9/27.1/30.1 ms (during prefill: n 244 p50/p99 23.0/27.4) stalls>200ms 0 | prefill 18432 tok (1843 tok/s, busy 54%) | chunk-mode 0/9 preempt 0 | moves 9 admit-defer 0 | kv get/set p50 56.3/22.6 ms | queue 1 partial 1 handoff 0 seats 3 dactive 2
+[1498412.232] stats 10s: dsteps 782 p50/p99/max 7.8/23.9/24.3 ms (during prefill: n 85 p50/p99 20.2/24.1) stalls>200ms 0 | prefill 8192 tok (819 tok/s, busy 22%) | chunk-mode 0/4 preempt 0 | moves 5 admit-defer 0 | kv get/set p50 56.0/22.6 ms | queue 0 partial 0 handoff 0 seats 0 dactive 0
+[1498422.232] stats 10s: dsteps 675 p50/p99/max 8.4/26.6/27.2 ms (during prefill: n 175 p50/p99 18.6/27.0) stalls>200ms 0 | prefill 16384 tok (1638 tok/s, busy 44%) | chunk-mode 0/8 preempt 0 | moves 2 admit-defer 0 | kv get/set p50 56.6/22.4 ms | queue 0 partial 0 handoff 0 seats 4 dactive 4
+[1498432.232] stats 10s: dsteps 655 p50/p99/max 10.9/26.9/28.0 ms (during prefill: n 135 p50/p99 22.6/27.2) stalls>200ms 0 | prefill 12288 tok (1229 tok/s, busy 34%) | chunk-mode 0/6 preempt 0 | moves 5 admit-defer 0 | kv get/set p50 56.6/22.6 ms | queue 0 partial 0 handoff 0 seats 2 dactive 2
+[1498442.233] stats 10s: dsteps 486 p50/p99/max 6.8/23.7/24.2 ms (during prefill: n 82 p50/p99 19.5/24.2) stalls>200ms 0 | prefill 10224 tok (1022 tok/s, busy 26%) | chunk-mode 0/5 preempt 0 | moves 1 admit-defer 0 | kv get/set p50 55.5/22.5 ms | queue 1 partial 1 handoff 0 seats 4 dactive 3
+[1498452.233] stats 10s: dsteps 732 p50/p99/max 7.9/26.6/27.4 ms (during prefill: n 119 p50/p99 21.4/27.3) stalls>200ms 0 | prefill 8464 tok (846 tok/s, busy 25%) | chunk-mode 0/5 preempt 0 | moves 6 admit-defer 0 | kv get/set p50 57.8/22.3 ms | queue 0 partial 1 handoff 0 seats 1 dactive 0
+[1498462.233] stats 10s: dsteps 791 p50/p99/max 8.4/23.6/27.4 ms (during prefill: n 232 p50/p99 20.9/23.9) stalls>200ms 0 | prefill 18176 tok (1818 tok/s, busy 50%) | chunk-mode 0/8 preempt 0 | moves 4 admit-defer 0 | kv get/set p50 56.5/22.6 ms | queue 0 partial 0 handoff 0 seats 4 dactive 4
+[1498472.234] stats 10s: dsteps 772 p50/p99/max 8.4/29.1/29.8 ms (during prefill: n 168 p50/p99 24.5/29.8) stalls>200ms 0 | prefill 14336 tok (1434 tok/s, busy 42%) | chunk-mode 0/7 preempt 0 | moves 8 admit-defer 0 | kv get/set p50 57.7/22.8 ms | queue 0 partial 0 handoff 0 seats 1 dactive 1
+[1498482.234] stats 10s: dsteps 711 p50/p99/max 8.4/29.0/29.7 ms (during prefill: n 283 p50/p99 21.1/29.6) stalls>200ms 0 | prefill 20480 tok (2048 tok/s, busy 59%) | chunk-mode 0/10 preempt 0 | moves 4 admit-defer 0 | kv get/set p50 55.8/22.4 ms | queue 0 partial 0 handoff 0 seats 6 dactive 6
+[1498492.234] stats 10s: dsteps 653 p50/p99/max 11.0/27.1/27.8 ms (during prefill: n 203 p50/p99 23.9/27.3) stalls>200ms 0 | prefill 16384 tok (1638 tok/s, busy 48%) | chunk-mode 0/8 preempt 0 | moves 11 admit-defer 0 | kv get/set p50 55.6/22.2 ms | queue 0 partial 0 handoff 0 seats 2 dactive 2
+[1498502.235] stats 10s: dsteps 874 p50/p99/max 7.8/23.1/23.6 ms (during prefill: n 171 p50/p99 17.6/23.5) stalls>200ms 0 | prefill 14336 tok (1434 tok/s, busy 39%) | chunk-mode 0/7 preempt 0 | moves 2 admit-defer 0 | kv get/set p50 55.6/22.6 ms | queue 0 partial 0 handoff 0 seats 2 dactive 2
+[1498512.235] stats 10s: dsteps 850 p50/p99/max 8.4/23.9/28.1 ms (during prefill: n 168 p50/p99 22.5/24.3) stalls>200ms 0 | prefill 12800 tok (1280 tok/s, busy 36%) | chunk-mode 0/7 preempt 0 | moves 6 admit-defer 0 | kv get/set p50 56.1/22.4 ms | queue 0 partial 1 handoff 0 seats 1 dactive 0
+[1498522.236] stats 10s: dsteps 453 p50/p99/max 7.8/23.1/23.6 ms (during prefill: n 61 p50/p99 17.8/23.4) stalls>200ms 0 | prefill 5632 tok (563 tok/s, busy 15%) | chunk-mode 0/2 preempt 0 | moves 1 admit-defer 0 | kv get/set p50 57.9/22.6 ms | queue 0 partial 0 handoff 0 seats 0 dactive 0
+[1498532.236] stats 10s: dsteps 516 p50/p99/max 13.5/43.6/47.7 ms (during prefill: n 266 p50/p99 23.6/46.7) stalls>200ms 0 | prefill 25600 tok (2560 tok/s, busy 73%) | chunk-mode 0/13 preempt 0 | moves 3 admit-defer 0 | kv get/set p50 56.8/22.8 ms | queue 1 partial 1 handoff 0 seats 10 dactive 9
+[1498542.236] stats 10s: dsteps 502 p50/p99/max 16.4/48.1/49.4 ms (during prefill: n 145 p50/p99 23.0/48.5) stalls>200ms 0 | prefill 17408 tok (1741 tok/s, busy 46%) | chunk-mode 0/8 preempt 0 | moves 12 admit-defer 0 | kv get/set p50 56.9/22.7 ms | queue 0 partial 0 handoff 0 seats 4 dactive 4
+[1498552.237] stats 10s: dsteps 495 p50/p99/max 16.3/47.2/48.8 ms (during prefill: n 171 p50/p99 29.3/47.7) stalls>200ms 0 | prefill 18432 tok (1843 tok/s, busy 54%) | chunk-mode 0/9 preempt 0 | moves 9 admit-defer 0 | kv get/set p50 55.8/22.7 ms | queue 0 partial 0 handoff 0 seats 2 dactive 2
+[1498562.237] stats 10s: dsteps 360 p50/p99/max 6.8/18.2/18.4 ms (during prefill: n 33 p50/p99 17.4/18.3) stalls>200ms 0 | prefill 6144 tok (614 tok/s, busy 15%) | chunk-mode 0/3 preempt 0 | moves 0 admit-defer 0 | kv get/set p50 56.0/31.1 ms | queue 0 partial 0 handoff 0 seats 2 dactive 2
+[1498572.237] stats 10s: dsteps 608 p50/p99/max 7.8/22.5/23.1 ms (during prefill: n 83 p50/p99 17.6/23.1) stalls>200ms 0 | prefill 9472 tok (947 tok/s, busy 24%) | chunk-mode 0/5 preempt 0 | moves 2 admit-defer 0 | kv get/set p50 56.1/22.5 ms | queue 0 partial 1 handoff 0 seats 3 dactive 2
+[1498582.237] stats 10s: dsteps 621 p50/p99/max 7.9/26.4/28.0 ms (during prefill: n 89 p50/p99 23.0/27.1) stalls>200ms 0 | prefill 6912 tok (691 tok/s, busy 20%) | chunk-mode 0/3 preempt 0 | moves 3 admit-defer 0 | kv get/set p50 56.3/22.3 ms | queue 0 partial 0 handoff 0 seats 0 dactive 0
+[1498592.238] stats 10s: dsteps 568 p50/p99/max 8.4/23.5/24.0 ms (during prefill: n 146 p50/p99 18.2/23.9) stalls>200ms 0 | prefill 14336 tok (1434 tok/s, busy 38%) | chunk-mode 0/7 preempt 0 | moves 2 admit-defer 0 | kv get/set p50 57.9/22.5 ms | queue 0 partial 0 handoff 0 seats 3 dactive 3
+[1498602.238] stats 10s: dsteps 405 p50/p99/max 23.7/48.4/49.2 ms (during prefill: n 264 p50/p99 26.7/48.4) stalls>200ms 0 | prefill 28672 tok (2867 tok/s, busy 81%) | chunk-mode 0/14 preempt 0 | moves 5 admit-defer 1 | kv get/set p50 56.5/22.5 ms | queue 0 partial 0 handoff 0 seats 12 dactive 12
+[1498612.238] stats 10s: dsteps 327 p50/p99/max 17.0/49.0/51.5 ms (during prefill: n 143 p50/p99 44.2/49.5) stalls>200ms 0 | prefill 23040 tok (2304 tok/s, busy 61%) | chunk-mode 0/12 preempt 0 | moves 14 admit-defer 1 | kv get/set p50 56.7/22.3 ms | queue 0 partial 1 handoff 0 seats 10 dactive 9
+[1498622.239] stats 10s: dsteps 551 p50/p99/max 13.4/48.1/49.1 ms (during prefill: n 171 p50/p99 23.9/48.6) stalls>200ms 0 | prefill 17920 tok (1792 tok/s, busy 50%) | chunk-mode 0/8 preempt 0 | moves 11 admit-defer 0 | kv get/set p50 56.2/22.3 ms | queue 2 partial 1 handoff 0 seats 3 dactive 2
+[1498632.239] stats 10s: dsteps 651 p50/p99/max 10.2/27.0/29.5 ms (during prefill: n 221 p50/p99 23.0/28.6) stalls>200ms 0 | prefill 19200 tok (1920 tok/s, busy 53%) | chunk-mode 0/10 preempt 0 | moves 5 admit-defer 0 | kv get/set p50 56.9/22.3 ms | queue 1 partial 1 handoff 0 seats 4 dactive 3
+[1498642.239] stats 10s: dsteps 390 p50/p99/max 26.1/46.8/48.8 ms (during prefill: n 274 p50/p99 28.6/47.7) stalls>200ms 0 | prefill 27888 tok (2789 tok/s, busy 82%) | chunk-mode 0/13 preempt 0 | moves 6 admit-defer 0 | kv get/set p50 56.4/22.4 ms | queue 1 partial 1 handoff 0 seats 11 dactive 10
+[1498652.239] stats 10s: dsteps 507 p50/p99/max 12.5/44.9/48.4 ms (during prefill: n 99 p50/p99 20.2/48.2) stalls>200ms 0 | prefill 10256 tok (1026 tok/s, busy 27%) | chunk-mode 0/5 preempt 0 | moves 9 admit-defer 1 | kv get/set p50 56.5/22.4 ms | queue 0 partial 0 handoff 0 seats 4 dactive 4
+[1498662.240] stats 10s: dsteps 738 p50/p99/max 8.4/27.9/29.5 ms (during prefill: n 246 p50/p99 20.1/28.8) stalls>200ms 0 | prefill 19456 tok (1946 tok/s, busy 54%) | chunk-mode 0/10 preempt 0 | moves 4 admit-defer 0 | kv get/set p50 56.0/22.5 ms | queue 0 partial 1 handoff 0 seats 7 dactive 6
+[1498672.240] stats 10s: dsteps 685 p50/p99/max 7.9/29.1/30.3 ms (during prefill: n 128 p50/p99 18.4/29.6) stalls>200ms 0 | prefill 11264 tok (1126 tok/s, busy 32%) | chunk-mode 0/5 preempt 0 | moves 6 admit-defer 0 | kv get/set p50 55.8/22.3 ms | queue 1 partial 1 handoff 0 seats 3 dactive 2
+[1498682.240] stats 10s: dsteps 410 p50/p99/max 23.9/32.9/33.5 ms (during prefill: n 260 p50/p99 28.5/33.0) stalls>200ms 0 | prefill 24576 tok (2458 tok/s, busy 75%) | chunk-mode 0/12 preempt 0 | moves 7 admit-defer 0 | kv get/set p50 56.2/22.4 ms | queue 0 partial 0 handoff 0 seats 8 dactive 8
+[1498692.240] stats 10s: dsteps 705 p50/p99/max 8.4/26.2/27.1 ms (during prefill: n 145 p50/p99 20.9/26.8) stalls>200ms 0 | prefill 12288 tok (1229 tok/s, busy 34%) | chunk-mode 0/6 preempt 0 | moves 10 admit-defer 1 | kv get/set p50 56.4/22.4 ms | queue 0 partial 0 handoff 0 seats 3 dactive 3
+[1498702.240] stats 10s: dsteps 688 p50/p99/max 8.4/26.9/27.4 ms (during prefill: n 138 p50/p99 23.2/27.2) stalls>200ms 0 | prefill 12544 tok (1254 tok/s, busy 35%) | chunk-mode 0/7 preempt 0 | moves 7 admit-defer 1 | kv get/set p50 56.4/22.5 ms | queue 0 partial 1 handoff 0 seats 2 dactive 1
+[1498712.241] stats 10s: dsteps 688 p50/p99/max 7.8/23.1/23.6 ms (during prefill: n 165 p50/p99 17.5/23.4) stalls>200ms 0 | prefill 12288 tok (1229 tok/s, busy 34%) | chunk-mode 0/6 preempt 0 | moves 3 admit-defer 0 | kv get/set p50 55.7/22.5 ms | queue 0 partial 1 handoff 0 seats 4 dactive 3
+[1498722.241] stats 10s: dsteps 525 p50/p99/max 13.4/30.3/31.2 ms (during prefill: n 225 p50/p99 26.6/30.6) stalls>200ms 0 | prefill 20224 tok (2022 tok/s, busy 60%) | chunk-mode 0/9 preempt 0 | moves 9 admit-defer 0 | kv get/set p50 56.7/22.5 ms | queue 0 partial 0 handoff 0 seats 4 dactive 4
+[1498732.241] stats 10s: dsteps 584 p50/p99/max 11.0/27.0/27.6 ms (during prefill: n 214 p50/p99 23.3/27.2) stalls>200ms 0 | prefill 19200 tok (1920 tok/s, busy 54%) | chunk-mode 0/10 preempt 0 | moves 6 admit-defer 0 | kv get/set p50 56.2/22.8 ms | queue 1 partial 1 handoff 0 seats 6 dactive 5
+[1498742.242] stats 10s: dsteps 574 p50/p99/max 12.5/30.6/31.7 ms (during prefill: n 237 p50/p99 24.9/30.6) stalls>200ms 0 | prefill 19696 tok (1970 tok/s, busy 58%) | chunk-mode 0/9 preempt 0 | moves 9 admit-defer 1 | kv get/set p50 56.4/22.8 ms | queue 1 partial 1 handoff 0 seats 3 dactive 2
+[1498752.242] stats 10s: dsteps 571 p50/p99/max 12.5/27.5/28.7 ms (during prefill: n 253 p50/p99 24.2/27.7) stalls>200ms 0 | prefill 21008 tok (2101 tok/s, busy 61%) | chunk-mode 0/11 preempt 0 | moves 8 admit-defer 0 | kv get/set p50 56.1/22.8 ms | queue 2 partial 1 handoff 0 seats 6 dactive 5
+[1498762.242] stats 10s: dsteps 430 p50/p99/max 16.4/48.4/49.3 ms (during prefill: n 164 p50/p99 29.3/48.7) stalls>200ms 0 | prefill 19968 tok (1997 tok/s, busy 56%) | chunk-mode 0/9 preempt 0 | moves 9 admit-defer 0 | kv get/set p50 56.2/22.7 ms | queue 0 partial 0 handoff 0 seats 4 dactive 4
+[1498772.242] stats 10s: dsteps 676 p50/p99/max 10.9/27.0/27.8 ms (during prefill: n 234 p50/p99 22.9/27.3) stalls>200ms 0 | prefill 19968 tok (1997 tok/s, busy 56%) | chunk-mode 0/10 preempt 0 | moves 7 admit-defer 1 | kv get/set p50 55.8/22.6 ms | queue 0 partial 1 handoff 0 seats 5 dactive 4
+[1498782.243] stats 10s: dsteps 456 p50/p99/max 14.8/32.6/33.8 ms (during prefill: n 227 p50/p99 28.5/32.7) stalls>200ms 0 | prefill 21504 tok (2150 tok/s, busy 65%) | chunk-mode 0/11 preempt 0 | moves 9 admit-defer 1 | kv get/set p50 56.0/22.5 ms | queue 0 partial 1 handoff 0 seats 7 dactive 6
+[1498792.243] stats 10s: dsteps 861 p50/p99/max 8.4/24.6/30.7 ms (during prefill: n 166 p50/p99 17.7/27.4) stalls>200ms 0 | prefill 13056 tok (1306 tok/s, busy 36%) | chunk-mode 0/6 preempt 0 | moves 7 admit-defer 0 | kv get/set p50 57.3/22.4 ms | queue 2 partial 1 handoff 0 seats 3 dactive 2
+[1498802.244] stats 10s: dsteps 617 p50/p99/max 11.0/26.9/27.4 ms (during prefill: n 241 p50/p99 23.1/27.0) stalls>200ms 0 | prefill 21248 tok (2125 tok/s, busy 59%) | chunk-mode 0/10 preempt 0 | moves 5 admit-defer 0 | kv get/set p50 56.4/22.5 ms | queue 0 partial 0 handoff 0 seats 6 dactive 6
+[1498812.244] stats 10s: dsteps 635 p50/p99/max 7.8/26.7/27.1 ms (during prefill: n 108 p50/p99 20.3/27.0) stalls>200ms 0 | prefill 12288 tok (1229 tok/s, busy 32%) | chunk-mode 0/6 preempt 0 | moves 3 admit-defer 0 | kv get/set p50 55.4/22.9 ms | queue 0 partial 1 handoff 0 seats 5 dactive 4
+[1498822.244] stats 10s: dsteps 731 p50/p99/max 8.4/26.8/27.3 ms (during prefill: n 137 p50/p99 22.8/27.1) stalls>200ms 0 | prefill 12288 tok (1229 tok/s, busy 34%) | chunk-mode 0/6 preempt 0 | moves 6 admit-defer 0 | kv get/set p50 56.0/22.7 ms | queue 0 partial 0 handoff 0 seats 3 dactive 3
+[1498832.245] stats 10s: dsteps 498 p50/p99/max 17.0/31.8/33.2 ms (during prefill: n 271 p50/p99 24.2/32.1) stalls>200ms 0 | prefill 23808 tok (2381 tok/s, busy 70%) | chunk-mode 0/12 preempt 0 | moves 7 admit-defer 1 | kv get/set p50 56.0/22.8 ms | queue 0 partial 1 handoff 0 seats 8 dactive 7
+[1498842.245] stats 10s: dsteps 607 p50/p99/max 12.5/29.0/31.0 ms (during prefill: n 248 p50/p99 23.6/30.1) stalls>200ms 0 | prefill 20736 tok (2074 tok/s, busy 60%) | chunk-mode 0/10 preempt 0 | moves 12 admit-defer 0 | kv get/set p50 55.9/22.9 ms | queue 1 partial 1 handoff 0 seats 6 dactive 5
+[1498852.246] stats 10s: dsteps 428 p50/p99/max 16.4/33.2/34.2 ms (during prefill: n 216 p50/p99 29.8/33.3) stalls>200ms 0 | prefill 20976 tok (2098 tok/s, busy 65%) | chunk-mode 0/10 preempt 0 | moves 10 admit-defer 0 | kv get/set p50 56.5/22.8 ms | queue 1 partial 1 handoff 0 seats 6 dactive 5
+[1498862.246] stats 10s: dsteps 656 p50/p99/max 10.3/28.8/29.8 ms (during prefill: n 235 p50/p99 23.6/29.4) stalls>200ms 0 | prefill 18960 tok (1896 tok/s, busy 55%) | chunk-mode 0/10 preempt 0 | moves 10 admit-defer 0 | kv get/set p50 55.8/22.7 ms | queue 0 partial 1 handoff 0 seats 6 dactive 5
+[1498872.246] stats 10s: dsteps 765 p50/p99/max 8.4/26.9/27.5 ms (during prefill: n 161 p50/p99 22.6/27.1) stalls>200ms 0 | prefill 11776 tok (1178 tok/s, busy 35%) | chunk-mode 0/5 preempt 0 | moves 8 admit-defer 0 | kv get/set p50 55.9/22.6 ms | queue 0 partial 0 handoff 0 seats 0 dactive 0
+[1498882.247] stats 10s: dsteps 363 p50/p99/max 16.8/31.6/32.7 ms (during prefill: n 208 p50/p99 23.7/31.9) stalls>200ms 0 | prefill 19200 tok (1920 tok/s, busy 54%) | chunk-mode 0/10 preempt 0 | moves 1 admit-defer 0 | kv get/set p50 56.3/22.9 ms | queue 3 partial 1 handoff 0 seats 9 dactive 8
+[1498892.247] stats 10s: dsteps 302 p50/p99/max 20.9/49.2/51.5 ms (during prefill: n 159 p50/p99 44.6/49.4) stalls>200ms 0 | prefill 26624 tok (2662 tok/s, busy 71%) | chunk-mode 0/13 preempt 0 | moves 11 admit-defer 2 | kv get/set p50 56.1/22.8 ms | queue 3 partial 1 handoff 0 seats 11 dactive 10
+[1498902.247] stats 10s: dsteps 452 p50/p99/max 16.4/48.4/49.3 ms (during prefill: n 93 p50/p99 44.6/48.9) stalls>200ms 0 | prefill 17664 tok (1766 tok/s, busy 45%) | chunk-mode 0/8 preempt 0 | moves 15 admit-defer 3 | kv get/set p50 56.0/23.0 ms | queue 0 partial 0 handoff 0 seats 1 dactive 1
+[1498912.247] stats 10s: dsteps 701 p50/p99/max 7.8/18.1/18.4 ms (during prefill: n 66 p50/p99 17.5/18.4) stalls>200ms 0 | prefill 8192 tok (819 tok/s, busy 21%) | chunk-mode 0/4 preempt 0 | moves 1 admit-defer 0 | kv get/set p50 55.5/22.8 ms | queue 0 partial 0 handoff 0 seats 2 dactive 2
+[1498922.248] stats 10s: dsteps 628 p50/p99/max 8.4/26.8/28.2 ms (during prefill: n 136 p50/p99 22.6/27.5) stalls>200ms 0 | prefill 12288 tok (1229 tok/s, busy 34%) | chunk-mode 0/6 preempt 0 | moves 6 admit-defer 0 | kv get/set p50 57.7/22.5 ms | queue 0 partial 0 handoff 0 seats 0 dactive 0
+[1498932.248] stats 10s: dsteps 557 p50/p99/max 10.9/23.8/24.1 ms (during prefill: n 172 p50/p99 19.4/24.0) stalls>200ms 0 | prefill 16384 tok (1638 tok/s, busy 43%) | chunk-mode 0/8 preempt 0 | moves 2 admit-defer 0 | kv get/set p50 56.6/22.9 ms | queue 2 partial 1 handoff 0 seats 4 dactive 3
+[1498942.248] stats 10s: dsteps 302 p50/p99/max 29.1/49.1/52.5 ms (during prefill: n 263 p50/p99 29.9/49.1) stalls>200ms 0 | prefill 32512 tok (3251 tok/s, busy 91%) | chunk-mode 0/16 preempt 0 | moves 5 admit-defer 0 | kv get/set p50 56.7/22.6 ms | queue 3 partial 1 handoff 0 seats 15 dactive 14
+[1498952.249] stats 10s: dsteps 239 p50/p99/max 45.1/55.0/65.2 ms (during prefill: n 153 p50/p99 49.4/55.1) stalls>200ms 0 | prefill 28928 tok (2893 tok/s, busy 77%) | chunk-mode 0/14 preempt 0 | moves 13 admit-defer 0 | kv get/set p50 57.1/22.7 ms | queue 0 partial 0 handoff 0 seats 16 dactive 16
+[1498962.249] stats 10s: dsteps 356 p50/p99/max 17.6/49.5/53.0 ms (during prefill: n 146 p50/p99 43.2/49.8) stalls>200ms 0 | prefill 21504 tok (2150 tok/s, busy 59%) | chunk-mode 0/11 preempt 0 | moves 18 admit-defer 1 | kv get/set p50 56.8/22.8 ms | queue 1 partial 1 handoff 0 seats 8 dactive 7
+[1498972.249] stats 10s: dsteps 295 p50/p99/max 29.3/49.7/51.3 ms (during prefill: n 254 p50/p99 30.0/49.7) stalls>200ms 0 | prefill 32256 tok (3226 tok/s, busy 91%) | chunk-mode 0/16 preempt 0 | moves 9 admit-defer 1 | kv get/set p50 56.9/22.7 ms | queue 0 partial 1 handoff 0 seats 15 dactive 14
+[1498982.250] stats 10s: dsteps 524 p50/p99/max 16.7/45.2/49.6 ms (during prefill: n 178 p50/p99 23.9/47.6) stalls>200ms 0 | prefill 15872 tok (1587 tok/s, busy 46%) | chunk-mode 0/7 preempt 0 | moves 12 admit-defer 0 | kv get/set p50 56.4/22.6 ms | queue 0 partial 0 handoff 0 seats 5 dactive 5
+[1498992.250] stats 10s: dsteps 619 p50/p99/max 12.5/30.3/31.2 ms (during prefill: n 207 p50/p99 24.1/30.7) stalls>200ms 0 | prefill 17408 tok (1741 tok/s, busy 51%) | chunk-mode 0/9 preempt 0 | moves 8 admit-defer 0 | kv get/set p50 56.8/22.7 ms | queue 0 partial 1 handoff 0 seats 2 dactive 1
+[1499002.251] stats 10s: dsteps 471 p50/p99/max 17.8/48.0/50.1 ms (during prefill: n 281 p50/p99 24.4/48.8) stalls>200ms 0 | prefill 28928 tok (2893 tok/s, busy 81%) | chunk-mode 0/14 preempt 0 | moves 2 admit-defer 0 | kv get/set p50 56.8/22.6 ms | queue 1 partial 1 handoff 0 seats 13 dactive 12
+[1499012.251] stats 10s: dsteps 508 p50/p99/max 16.5/48.4/50.0 ms (during prefill: n 161 p50/p99 23.8/49.2) stalls>200ms 0 | prefill 17152 tok (1715 tok/s, busy 48%) | chunk-mode 0/8 preempt 0 | moves 16 admit-defer 0 | kv get/set p50 57.3/22.5 ms | queue 2 partial 1 handoff 0 seats 4 dactive 3
+[1499022.251] stats 10s: dsteps 719 p50/p99/max 10.2/28.5/29.8 ms (during prefill: n 187 p50/p99 22.9/29.3) stalls>200ms 0 | prefill 16384 tok (1638 tok/s, busy 46%) | chunk-mode 0/8 preempt 0 | moves 8 admit-defer 2 | kv get/set p50 56.6/22.6 ms | queue 0 partial 0 handoff 0 seats 3 dactive 3
+[1499032.252] stats 10s: dsteps 513 p50/p99/max 8.4/44.6/48.1 ms (during prefill: n 206 p50/p99 23.7/46.2) stalls>200ms 0 | prefill 20992 tok (2099 tok/s, busy 59%) | chunk-mode 0/11 preempt 0 | moves 3 admit-defer 0 | kv get/set p50 56.0/22.6 ms | queue 0 partial 1 handoff 0 seats 10 dactive 9
+[1499042.252] stats 10s: dsteps 387 p50/p99/max 16.6/48.6/52.9 ms (during prefill: n 169 p50/p99 29.0/49.5) stalls>200ms 0 | prefill 21760 tok (2176 tok/s, busy 60%) | chunk-mode 0/10 preempt 0 | moves 13 admit-defer 0 | kv get/set p50 56.6/22.5 ms | queue 0 partial 1 handoff 0 seats 7 dactive 6
+[1499052.252] stats 10s: dsteps 377 p50/p99/max 24.8/47.9/48.5 ms (during prefill: n 229 p50/p99 29.3/48.0) stalls>200ms 0 | prefill 24832 tok (2483 tok/s, busy 73%) | chunk-mode 0/12 preempt 0 | moves 11 admit-defer 0 | kv get/set p50 56.8/22.6 ms | queue 1 partial 1 handoff 0 seats 8 dactive 7
+[1499062.252] stats 10s: dsteps 312 p50/p99/max 29.1/48.6/49.2 ms (during prefill: n 219 p50/p99 31.4/48.7) stalls>200ms 0 | prefill 28672 tok (2867 tok/s, busy 80%) | chunk-mode 0/15 preempt 0 | moves 10 admit-defer 2 | kv get/set p50 56.6/22.6 ms | queue 0 partial 1 handoff 0 seats 13 dactive 12
+[1499072.253] stats 10s: dsteps 401 p50/p99/max 17.6/49.2/51.4 ms (during prefill: n 160 p50/p99 28.7/49.4) stalls>200ms 0 | prefill 20480 tok (2048 tok/s, busy 57%) | chunk-mode 0/9 preempt 0 | moves 17 admit-defer 1 | kv get/set p50 55.9/22.6 ms | queue 0 partial 0 handoff 0 seats 5 dactive 5
+[1499082.253] stats 10s: dsteps 330 p50/p99/max 28.6/48.7/50.0 ms (during prefill: n 257 p50/p99 30.0/48.8) stalls>200ms 0 | prefill 29952 tok (2995 tok/s, busy 86%) | chunk-mode 0/15 preempt 0 | moves 7 admit-defer 0 | kv get/set p50 56.5/22.7 ms | queue 0 partial 1 handoff 0 seats 13 dactive 12
+[1499092.253] stats 10s: dsteps 503 p50/p99/max 16.6/46.2/48.7 ms (during prefill: n 193 p50/p99 24.0/48.2) stalls>200ms 0 | prefill 17664 tok (1766 tok/s, busy 52%) | chunk-mode 0/9 preempt 0 | moves 13 admit-defer 1 | kv get/set p50 56.2/22.6 ms | queue 1 partial 1 handoff 0 seats 6 dactive 5
+[1499102.254] stats 10s: dsteps 589 p50/p99/max 12.5/29.9/31.3 ms (during prefill: n 191 p50/p99 26.3/30.6) stalls>200ms 0 | prefill 17920 tok (1792 tok/s, busy 52%) | chunk-mode 0/8 preempt 0 | moves 11 admit-defer 0 | kv get/set p50 55.9/22.7 ms | queue 0 partial 0 handoff 0 seats 1 dactive 1
+[1499112.254] stats 10s: dsteps 625 p50/p99/max 10.2/29.9/31.5 ms (during prefill: n 178 p50/p99 23.5/30.8) stalls>200ms 0 | prefill 18432 tok (1843 tok/s, busy 50%) | chunk-mode 0/9 preempt 0 | moves 3 admit-defer 0 | kv get/set p50 56.7/22.9 ms | queue 0 partial 0 handoff 0 seats 5 dactive 5
+[1499122.254] stats 10s: dsteps 570 p50/p99/max 12.6/32.1/32.6 ms (during prefill: n 293 p50/p99 23.4/32.5) stalls>200ms 0 | prefill 24320 tok (2432 tok/s, busy 70%) | chunk-mode 0/12 preempt 0 | moves 6 admit-defer 0 | kv get/set p50 56.7/22.8 ms | queue 1 partial 1 handoff 0 seats 9 dactive 8
+[1499132.255] stats 10s: dsteps 387 p50/p99/max 18.4/48.0/48.9 ms (during prefill: n 205 p50/p99 29.6/48.1) stalls>200ms 0 | prefill 23040 tok (2304 tok/s, busy 67%) | chunk-mode 0/12 preempt 0 | moves 12 admit-defer 0 | kv get/set p50 56.5/22.7 ms | queue 1 partial 1 handoff 0 seats 9 dactive 8
+[1499142.255] stats 10s: dsteps 301 p50/p99/max 28.9/49.3/51.3 ms (during prefill: n 170 p50/p99 44.0/49.7) stalls>200ms 0 | prefill 26368 tok (2637 tok/s, busy 71%) | chunk-mode 0/12 preempt 0 | moves 10 admit-defer 0 | kv get/set p50 57.0/22.8 ms | queue 0 partial 0 handoff 0 seats 11 dactive 11
+[1499152.256] stats 10s: dsteps 392 p50/p99/max 20.3/47.4/48.6 ms (during prefill: n 209 p50/p99 29.7/47.6) stalls>200ms 0 | prefill 22528 tok (2253 tok/s, busy 67%) | chunk-mode 0/11 preempt 0 | moves 13 admit-defer 0 | kv get/set p50 56.6/22.8 ms | queue 0 partial 0 handoff 0 seats 8 dactive 8
+[1499162.256] stats 10s: dsteps 553 p50/p99/max 10.2/28.8/30.4 ms (during prefill: n 114 p50/p99 22.9/29.2) stalls>200ms 0 | prefill 10752 tok (1075 tok/s, busy 30%) | chunk-mode 0/6 preempt 0 | moves 8 admit-defer 0 | kv get/set p50 57.7/23.0 ms | queue 1 partial 1 handoff 0 seats 3 dactive 2
+[1499172.256] stats 10s: dsteps 326 p50/p99/max 26.3/49.2/52.1 ms (during prefill: n 271 p50/p99 28.0/49.3) stalls>200ms 0 | prefill 32256 tok (3225 tok/s, busy 89%) | chunk-mode 0/15 preempt 0 | moves 4 admit-defer 1 | kv get/set p50 56.1/22.9 ms | queue 2 partial 1 handoff 0 seats 14 dactive 13
+[1499182.257] stats 10s: dsteps 268 p50/p99/max 24.3/54.4/54.7 ms (during prefill: n 145 p50/p99 47.2/54.5) stalls>200ms 0 | prefill 26368 tok (2637 tok/s, busy 69%) | chunk-mode 0/13 preempt 0 | moves 14 admit-defer 0 | kv get/set p50 56.4/22.8 ms | queue 0 partial 1 handoff 0 seats 13 dactive 12
+[1499192.257] stats 10s: dsteps 852 p50/p99/max 7.8/18.2/31.6 ms (during prefill: n 105 p50/p99 17.5/18.4) stalls>200ms 0 | prefill 9216 tok (922 tok/s, busy 25%) | chunk-mode 0/5 preempt 0 | moves 11 admit-defer 0 | kv get/set p50 58.3/22.5 ms | queue 0 partial 1 handoff 0 seats 1 dactive 0
+[1499202.258] stats 10s: dsteps 553 p50/p99/max 10.2/26.7/27.2 ms (during prefill: n 193 p50/p99 20.4/27.0) stalls>200ms 0 | prefill 17664 tok (1766 tok/s, busy 48%) | chunk-mode 0/8 preempt 0 | moves 3 admit-defer 0 | kv get/set p50 55.9/22.7 ms | queue 1 partial 1 handoff 0 seats 3 dactive 2
+[1499212.258] stats 10s: dsteps 521 p50/p99/max 13.5/45.5/49.3 ms (during prefill: n 264 p50/p99 23.6/47.8) stalls>200ms 0 | prefill 24576 tok (2458 tok/s, busy 70%) | chunk-mode 0/12 preempt 0 | moves 4 admit-defer 0 | kv get/set p50 56.4/22.7 ms | queue 5 partial 1 handoff 0 seats 10 dactive 9
+[1499222.258] stats 10s: dsteps 219 p50/p99/max 45.4/53.9/55.4 ms (during prefill: n 188 p50/p99 46.5/54.4) stalls>200ms 0 | prefill 34304 tok (3430 tok/s, busy 90%) | chunk-mode 0/17 preempt 0 | moves 7 admit-defer 0 | kv get/set p50 57.2/22.7 ms | queue 5 partial 1 handoff 0 seats 20 dactive 19
+[1499232.259] stats 10s: dsteps 202 p50/p99/max 50.5/55.9/57.5 ms (during prefill: n 166 p50/p99 51.1/56.7) stalls>200ms 0 | prefill 32768 tok (3277 tok/s, busy 87%) | chunk-mode 0/16 preempt 0 | moves 15 admit-defer 1 | kv get/set p50 57.5/22.6 ms | queue 0 partial 1 handoff 0 seats 21 dactive 20
+[1499242.259] stats 10s: dsteps 196 p50/p99/max 51.0/58.4/59.0 ms (during prefill: n 170 p50/p99 51.2/58.4) stalls>200ms 0 | prefill 34048 tok (3405 tok/s, busy 90%) | chunk-mode 0/17 preempt 0 | moves 16 admit-defer 0 | kv get/set p50 57.6/22.7 ms | queue 0 partial 1 handoff 0 seats 22 dactive 21
+[1499252.259] stats 10s: dsteps 331 p50/p99/max 20.2/53.3/54.9 ms (during prefill: n 137 p50/p99 44.0/53.5) stalls>200ms 0 | prefill 20992 tok (2099 tok/s, busy 57%) | chunk-mode 0/10 preempt 0 | moves 21 admit-defer 1 | kv get/set p50 57.0/22.8 ms | queue 3 partial 1 handoff 0 seats 10 dactive 9
+[1499262.260] stats 10s: dsteps 381 p50/p99/max 19.1/48.2/53.1 ms (during prefill: n 204 p50/p99 28.9/48.3) stalls>200ms 0 | prefill 24064 tok (2406 tok/s, busy 68%) | chunk-mode 0/12 preempt 0 | moves 15 admit-defer 2 | kv get/set p50 56.6/22.8 ms | queue 3 partial 1 handoff 0 seats 7 dactive 6
+[1499272.260] stats 10s: dsteps 292 p50/p99/max 29.5/49.5/51.4 ms (during prefill: n 185 p50/p99 43.5/49.8) stalls>200ms 0 | prefill 28160 tok (2816 tok/s, busy 77%) | chunk-mode 0/14 preempt 0 | moves 7 admit-defer 0 | kv get/set p50 57.2/22.5 ms | queue 0 partial 1 handoff 0 seats 14 dactive 13
+[1499282.260] stats 10s: dsteps 413 p50/p99/max 16.6/48.9/52.0 ms (during prefill: n 163 p50/p99 29.5/49.8) stalls>200ms 0 | prefill 20736 tok (2074 tok/s, busy 57%) | chunk-mode 0/10 preempt 0 | moves 19 admit-defer 1 | kv get/set p50 57.2/22.5 ms | queue 0 partial 1 handoff 0 seats 4 dactive 3
+[1499292.261] stats 10s: dsteps 531 p50/p99/max 11.0/45.8/48.9 ms (during prefill: n 232 p50/p99 23.7/47.3) stalls>200ms 0 | prefill 23808 tok (2381 tok/s, busy 66%) | chunk-mode 0/11 preempt 0 | moves 2 admit-defer 0 | kv get/set p50 56.6/22.6 ms | queue 2 partial 1 handoff 0 seats 11 dactive 10
+[1499302.261] stats 10s: dsteps 267 p50/p99/max 42.0/50.1/53.2 ms (during prefill: n 172 p50/p99 45.1/50.2) stalls>200ms 0 | prefill 29696 tok (2969 tok/s, busy 78%) | chunk-mode 0/15 preempt 0 | moves 11 admit-defer 1 | kv get/set p50 57.3/22.6 ms | queue 1 partial 1 handoff 0 seats 15 dactive 14
+[1499312.262] stats 10s: dsteps 267 p50/p99/max 39.8/51.0/52.4 ms (during prefill: n 162 p50/p99 45.9/51.0) stalls>200ms 0 | prefill 28672 tok (2867 tok/s, busy 76%) | chunk-mode 0/14 preempt 0 | moves 15 admit-defer 1 | kv get/set p50 56.9/22.6 ms | queue 3 partial 1 handoff 0 seats 14 dactive 13
+[1499322.262] stats 10s: dsteps 245 p50/p99/max 44.9/54.0/56.6 ms (during prefill: n 167 p50/p99 46.8/54.1) stalls>200ms 0 | prefill 29952 tok (2995 tok/s, busy 79%) | chunk-mode 0/15 preempt 0 | moves 12 admit-defer 2 | kv get/set p50 56.7/22.6 ms | queue 0 partial 1 handoff 0 seats 17 dactive 15
+[1499332.262] stats 10s: dsteps 234 p50/p99/max 45.3/52.2/53.4 ms (during prefill: n 183 p50/p99 46.1/52.2) stalls>200ms 0 | prefill 32768 tok (3277 tok/s, busy 86%) | chunk-mode 0/16 preempt 0 | moves 15 admit-defer 1 | kv get/set p50 56.6/22.7 ms | queue 1 partial 1 handoff 1 seats 18 dactive 16
+[1499342.262] stats 10s: dsteps 290 p50/p99/max 20.2/54.0/54.4 ms (during prefill: n 145 p50/p99 45.7/54.0) stalls>200ms 0 | prefill 25088 tok (2509 tok/s, busy 66%) | chunk-mode 0/12 preempt 0 | moves 19 admit-defer 0 | kv get/set p50 56.7/22.7 ms | queue 0 partial 1 handoff 0 seats 11 dactive 10
+[1499352.263] stats 10s: dsteps 506 p50/p99/max 16.3/48.7/50.7 ms (during prefill: n 108 p50/p99 43.6/49.5) stalls>200ms 0 | prefill 15872 tok (1587 tok/s, busy 43%) | chunk-mode 0/7 preempt 0 | moves 16 admit-defer 0 | kv get/set p50 56.6/22.6 ms | queue 0 partial 0 handoff 0 seats 1 dactive 1
+[1499362.263] stats 10s: dsteps 498 p50/p99/max 14.7/30.3/31.0 ms (during prefill: n 240 p50/p99 23.7/30.3) stalls>200ms 0 | prefill 22528 tok (2253 tok/s, busy 63%) | chunk-mode 0/11 preempt 0 | moves 7 admit-defer 0 | kv get/set p50 56.3/22.6 ms | queue 0 partial 0 handoff 0 seats 4 dactive 4
+[1499372.264] stats 10s: dsteps 331 p50/p99/max 26.3/48.8/51.6 ms (during prefill: n 239 p50/p99 29.2/49.3) stalls>200ms 0 | prefill 28928 tok (2893 tok/s, busy 81%) | chunk-mode 0/15 preempt 0 | moves 6 admit-defer 0 | kv get/set p50 56.5/22.5 ms | queue 0 partial 1 handoff 0 seats 13 dactive 12
+[1499382.264] stats 10s: dsteps 240 p50/p99/max 44.6/51.0/51.4 ms (during prefill: n 186 p50/p99 45.4/51.3) stalls>200ms 0 | prefill 32768 tok (3277 tok/s, busy 86%) | chunk-mode 0/16 preempt 0 | moves 11 admit-defer 5 | kv get/set p50 57.1/22.5 ms | queue 0 partial 1 handoff 0 seats 18 dactive 17
+[1499392.264] stats 10s: dsteps 274 p50/p99/max 26.0/52.7/54.1 ms (during prefill: n 154 p50/p99 45.6/53.0) stalls>200ms 0 | prefill 26368 tok (2637 tok/s, busy 70%) | chunk-mode 0/12 preempt 0 | moves 18 admit-defer 0 | kv get/set p50 57.0/22.6 ms | queue 0 partial 0 handoff 0 seats 12 dactive 12
+[1499402.265] stats 10s: dsteps 509 p50/p99/max 13.4/48.0/48.6 ms (during prefill: n 110 p50/p99 22.7/48.5) stalls>200ms 0 | prefill 14080 tok (1408 tok/s, busy 37%) | chunk-mode 0/7 preempt 0 | moves 14 admit-defer 1 | kv get/set p50 56.5/22.5 ms | queue 1 partial 1 handoff 0 seats 3 dactive 2
+[1499412.265] stats 10s: dsteps 310 p50/p99/max 27.4/48.9/51.9 ms (during prefill: n 262 p50/p99 29.2/49.2) stalls>200ms 0 | prefill 32512 tok (3251 tok/s, busy 90%) | chunk-mode 0/16 preempt 0 | moves 4 admit-defer 0 | kv get/set p50 56.5/22.6 ms | queue 7 partial 1 handoff 0 seats 15 dactive 14
+[1499422.265] stats 10s: dsteps 266 p50/p99/max 22.5/54.3/57.7 ms (during prefill: n 142 p50/p99 48.9/54.4) stalls>200ms 0 | prefill 26112 tok (2611 tok/s, busy 69%) | chunk-mode 0/13 preempt 0 | moves 14 admit-defer 0 | kv get/set p50 56.4/22.5 ms | queue 1 partial 1 handoff 0 seats 13 dactive 12
+[1499432.266] stats 10s: dsteps 538 p50/p99/max 14.7/45.1/49.9 ms (during prefill: n 214 p50/p99 24.2/48.1) stalls>200ms 0 | prefill 19456 tok (1946 tok/s, busy 56%) | chunk-mode 0/9 preempt 0 | moves 16 admit-defer 0 | kv get/set p50 56.2/22.6 ms | queue 0 partial 0 handoff 0 seats 6 dactive 6
+[1499442.266] stats 10s: dsteps 581 p50/p99/max 11.0/27.4/30.9 ms (during prefill: n 214 p50/p99 23.4/27.6) stalls>200ms 0 | prefill 19712 tok (1971 tok/s, busy 55%) | chunk-mode 0/10 preempt 0 | moves 9 admit-defer 0 | kv get/set p50 56.2/22.6 ms | queue 6 partial 1 handoff 0 seats 6 dactive 5
+[1499452.266] stats 10s: dsteps 259 p50/p99/max 33.0/50.3/51.5 ms (during prefill: n 223 p50/p99 44.1/50.3) stalls>200ms 0 | prefill 33520 tok (3352 tok/s, busy 91%) | chunk-mode 0/16 preempt 0 | moves 5 admit-defer 0 | kv get/set p50 56.8/22.5 ms | queue 10 partial 1 handoff 0 seats 17 dactive 16
+[1499462.267] stats 10s: dsteps 200 p50/p99/max 50.3/56.3/58.3 ms (during prefill: n 175 p50/p99 50.7/56.3) stalls>200ms 0 | prefill 34064 tok (3406 tok/s, busy 90%) | chunk-mode 0/17 preempt 0 | moves 12 admit-defer 1 | kv get/set p50 57.0/22.4 ms | queue 7 partial 1 handoff 0 seats 22 dactive 21
+[1499472.267] stats 10s: dsteps 192 p50/p99/max 51.6/56.5/58.5 ms (during prefill: n 169 p50/p99 51.8/56.5) stalls>200ms 0 | prefill 34048 tok (3405 tok/s, busy 90%) | chunk-mode 0/17 preempt 0 | moves 16 admit-defer 3 | kv get/set p50 57.6/22.6 ms | queue 6 partial 1 handoff 0 seats 23 dactive 22
+[1499482.267] stats 10s: dsteps 190 p50/p99/max 51.6/57.8/58.0 ms (during prefill: n 167 p50/p99 51.9/57.8) stalls>200ms 0 | prefill 34304 tok (3430 tok/s, busy 91%) | chunk-mode 0/16 preempt 0 | moves 16 admit-defer 0 | kv get/set p50 57.5/22.6 ms | queue 4 partial 1 handoff 0 seats 23 dactive 22
+[1499492.268] stats 10s: dsteps 191 p50/p99/max 51.6/59.0/59.6 ms (during prefill: n 166 p50/p99 52.0/59.0) stalls>200ms 0 | prefill 34048 tok (3405 tok/s, busy 90%) | chunk-mode 0/17 preempt 0 | moves 17 admit-defer 0 | kv get/set p50 57.8/22.5 ms | queue 3 partial 1 handoff 0 seats 23 dactive 22
+[1499502.268] stats 10s: dsteps 216 p50/p99/max 50.5/57.6/58.9 ms (during prefill: n 148 p50/p99 51.7/57.7) stalls>200ms 0 | prefill 29952 tok (2995 tok/s, busy 79%) | chunk-mode 0/15 preempt 0 | moves 18 admit-defer 0 | kv get/set p50 57.8/22.5 ms | queue 0 partial 1 handoff 0 seats 19 dactive 18
+[1499512.268] stats 10s: dsteps 383 p50/p99/max 20.4/53.8/56.9 ms (during prefill: n 204 p50/p99 27.1/54.4) stalls>200ms 0 | prefill 23040 tok (2304 tok/s, busy 65%) | chunk-mode 0/11 preempt 0 | moves 22 admit-defer 1 | kv get/set p50 56.2/22.6 ms | queue 3 partial 1 handoff 0 seats 8 dactive 7
+[1499522.269] stats 10s: dsteps 238 p50/p99/max 44.2/53.0/53.7 ms (during prefill: n 203 p50/p99 44.9/53.0) stalls>200ms 0 | prefill 33792 tok (3379 tok/s, busy 90%) | chunk-mode 0/16 preempt 0 | moves 6 admit-defer 0 | kv get/set p50 56.3/22.6 ms | queue 3 partial 1 handoff 0 seats 18 dactive 17
+[1499532.269] stats 10s: dsteps 196 p50/p99/max 50.8/56.6/56.9 ms (during prefill: n 173 p50/p99 51.0/56.6) stalls>200ms 0 | prefill 34304 tok (3430 tok/s, busy 90%) | chunk-mode 0/17 preempt 0 | moves 13 admit-defer 0 | kv get/set p50 56.9/22.5 ms | queue 5 partial 1 handoff 0 seats 22 dactive 21
+[1499542.269] stats 10s: dsteps 192 p50/p99/max 51.4/56.2/59.1 ms (during prefill: n 173 p50/p99 51.6/56.2) stalls>200ms 0 | prefill 34048 tok (3405 tok/s, busy 90%) | chunk-mode 0/17 preempt 0 | moves 16 admit-defer 3 | kv get/set p50 56.7/22.5 ms | queue 4 partial 1 handoff 0 seats 23 dactive 22
+[1499552.270] stats 10s: dsteps 192 p50/p99/max 51.6/57.9/58.9 ms (during prefill: n 167 p50/p99 51.9/57.9) stalls>200ms 0 | prefill 34048 tok (3405 tok/s, busy 90%) | chunk-mode 0/17 preempt 0 | moves 16 admit-defer 0 | kv get/set p50 56.9/22.6 ms | queue 1 partial 1 handoff 1 seats 24 dactive 22
+[1499562.270] stats 10s: dsteps 211 p50/p99/max 51.0/57.9/58.8 ms (during prefill: n 150 p50/p99 51.8/58.2) stalls>200ms 0 | prefill 30720 tok (3072 tok/s, busy 81%) | chunk-mode 0/14 preempt 0 | moves 19 admit-defer 0 | kv get/set p50 56.9/22.6 ms | queue 0 partial 0 handoff 0 seats 19 dactive 19

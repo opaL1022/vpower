@@ -8,6 +8,8 @@ mini 上的檔案：`~/vpower/pd/`（umask 077）；本機副本：本目錄，�
 
 > **階段 1（2026-12-01）**：同卡 PD 移植到 llama.cpp 的結果在文末「階段 1：移植最終設計」——(b) goodput +47%（其中約 19 個百分點來自 P/D 分開，其餘來自 decode id 壓實）、(a) −59%、(d) −48%，P99 TBT ≤5·T_iter 只有 PD 做得到。
 
+> **階段 2（2026-12-01）**：同一套 PD 原封搬到 NVIDIA V100（art）的結果在文末「階段 2：移植到 V100（art）」——decode 並行時 prefill 的慢化從 APU 的 ×2.18 降到 ×1.43（B=1），(a) −23%、(b) +43%、(d) −5%（APU −59%／+47%／−48%），(a)(d) 回到 H200 的量級；但干擾轉到 decode（×2.2–2.9），(b) 的 P99 TBT ≤5·T_iter 兩者都做不到。
+
 ## 摘要（2026-11-24）
 
 **最強 baseline（llama-server 連續批次＝時間多工 chunked prefill；SCOREBOARD v1，k=7.5、90% 達標，req/s；rep1 / rep2）**
@@ -629,3 +631,199 @@ random-token prompt 的 logits 常常接近平手，所以除了「完全相同�
 - 程式：`pdserver.cpp`、`build_pdserver.sh`、`mb.sh`／`mbsweep.sh`／`mbdiag.sh`／`mbfix.sh`／`mbtail.sh`／`mbsmallb.sh`（microbench）、`campaign_pd.sh`、`pdlib_pd.sh`、`pdguard.sh`、`chain.sh`、`mkplan_pd.py`、`s1tables.py`、`pdcmp.py`；`pdbench.py` 加了 `mix:` 與 `--save_tokens`。
 - 參數：`PD_PARAMS.md`（＋`.sha256`）。plan：`plan_cor*.txt`、`plan_smoke_d.txt`、`plan_scr_d.txt`、`plan_p2r1.txt`、`plan_p2d.txt`、`plan_p3r2.txt`、`plan_p3d.txt`。
 - 資料：`data/mb*`（microbench）、`data/cor_*`（正確性，含 token id）、`data/s1scr_*`（(d) baseline 篩選）、`data/s1solo_*`、`data/s1grid_*`（計分）、`data/srv_srv_s1*`／`srv_srv_cor*`（server log，PD 的每 10 s stats）、`data/s1score_*.json`、`data/s1table_*.md`。
+
+## 階段 2：移植到 V100（art）（2026-12-01）
+
+**問題**：階段 1 推論「decode 並行時 prefill 慢約一半（×2.18）是因為 APU 共用 DRAM 頻寬被 decode 每步重讀權重搶走」。V100 是獨立 GPU（HBM2 ~900 GB/s），若推論對，慢化應明顯變小，PD 在 (a)(d) 的劣勢也應縮小。
+做法：把階段 1 的 pdserver、harness、計分規則原封搬到 V100，在本平台重新搜最強 llama-server、重新導出 PD 參數（`PD_PARAMS_s2.md`，規則在任何 V100 資料之前寫定），先量機制，再計分。
+
+**摘要**
+（Qwen2.5-3B Q8_0；SCOREBOARD v1；每臂 2 次重複，兩次 goodput 差 ≤3%；% 是 PD 相對同一指標的最強 llama-server baseline，正值＝PD 較好；括號內是 APU 階段 1）
+| 負載 | goodput v1 tight @90% | good output tok/s（goodput×輸出長度）baseline → PD | P99 TBT 容量 m=5（≤5·T_iter≈35 ms） | m=25（≈175 ms） |
+|--|--|--|--|--|
+| (a) 2048/256 | **−24.4% / −22.5%**（APU −59%） | 271 → 205／268 → 208 | 只有 PD 可達（0.42／0.43 req/s）（APU 同） | PD 1.38／1.39 對 TBT 最強的 np16-b1024 1.01／1.02：**+37% / +36%**（APU −42%） |
+| (b) 512/512 | **+43.3% / +43.7%**（APU +47%）；不壓實 id 的消融：<1.2（1.2 時達標 0.87 對 PD 1.00、baseline 0.65；loose k10 +17% 對 PD +41%） | 517 → 740／515 → 740 | 兩者皆不可達（APU：只有 PD 可達） | **+37.5% / +37.5%**（APU +70%） |
+| (d) 80%×512＋20%×4096 / 256 | **−5.0% / −5.4%**（APU −48%）；對網格裡實際最強的 np16-b1024：−10.3% / −7.8% | 261 → 248／262 → 248 | 只有 PD 可達（0.66／0.65）（APU 同） | PD ≥2.0（最高 rate 仍達標）對 0.90 / 對 np16-b1024 1.14／1.02：≥+75%（APU +4～14%） |
+
+- **核心問題的答案：部分成立。** decode 並行時 prefill 的慢化從 APU 的 ×2.18（B=1）降到 V100 的 ×1.43（B=1）／×1.28–1.52（B=1–32），PD 在 prefill 重的負載的劣勢大幅縮小：(a) −59% → −23%、(d) −48% → −5%，接近 H200 的 −17%／−6%。
+  但慢化沒有消失，而且干擾轉到 decode（並行時 decode 一步 ×2.2–2.9，APU ×1.2–1.6）；V100 上 B=1 decode 只用 ~54% 的 HBM 頻寬，剩下的干擾來自兩條 stream 搶 SM（推論）。(a) 剩下的 −23% 主要是送出量控制本身的成本：pu=256 的 prefill 只有整個 prompt 一次送的 56–60%（APU 92%），再加 KV 取出每個 2,048 prompt ~55 ms。
+- **機制 A（帶 output 的 prefill 單元擋住 decode）在 CUDA 上不存在**；KV 取出在並行時也不會變慢（APU ×8），但絕對值慢（1.3 GB/s）。
+- **TBT 尾巴的結論仍成立**：(a)(d) 只有 PD 做得到 P99 TBT ≤5·T_iter；(b) 在 V100 上兩者都做不到（PD 的 decode 在 prefill 並行時本身就 ×2.6，P99 TBT 46–67 ms > 35 ms）。m=25 三種負載 PD 都贏。
+- **(b) 的勝利照舊大部分來自 llama-server 的實作損失**：不壓實 id 的 PD 只剩 loose +17%／m=25 +17%（壓實版 +41%／+38%）。另外 baseline 的 32 個 slot 在穩態下會被填滿（TPOT ~46 ms × 512 token），np48 的敏感度檢查更差（−18%），所以 np32-b1024 確實是最強可用的 baseline。
+- 正確性：分段相同時 PD 與 llama-server 逐 token 相同（16／16，兩種分段）；所有計分 run integrity 全 0、guard 0 次、自我測試全 PASS。
+
+### 平台差異
+| 項目 | mini（階段 0／1） | art（階段 2） |
+|--|--|--|
+| GPU | Radeon 8060S（gfx1151，40 CU），與 CPU 共用 LPDDR5X ~200 GB/s | Tesla V100-PCIE-32GB（sm70，80 SM），HBM2 ~900 GB/s，獨立 |
+| 時脈 | `vp-gpuclk reset`（auto，600–2900 MHz） | 沒有 root、不鎖頻；application clock 1230 MHz（max 1380），每個 job 開頭／結尾記錄 SM／mem 時脈、功耗、溫度、throttle reasons（`data/s2/jobs.log`，全部 0x0）、每個 run 200 ms 監看（`*.mon`） |
+| 軟體 | llama.cpp `5157172`，HIP（ROCm 7.11），GGML_HIP_GRAPHS=ON | 同一個 commit（從 mini `git archive`），CUDA 12.9，`-DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=70 -DGGML_CUDA_GRAPHS=ON`，Release，`GGML_CUDA_NCCL=OFF`，`LLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=OFF`（見偏離 1） |
+| 模型 | Qwen2.5-3B-Instruct Q8_0（sha256 `6dcc2269…`） | 同一個檔案（從 mini 串流複製，sha256 兩端相同） |
+| 執行 | 直接在 mini 上 | 全部走 Slurm（`-p gpu -w art1 --gres=gpu:1 -c 16`），同一張 GPU（UUID `GPU-0c44f222…`，PCI 3B:00.0）跑完所有 job |
+| T_iter（decode 一步，solo） | 17.3 ms | 7.06 ms |
+| TTFT_solo(2048)／(512) | 1,250／329 ms | 241／77 ms |
+
+### 移植改動
+- **pdserver.cpp 本身沒有改任何排程或計算路徑**。只在 `--bench` 模式加了兩項量測（階段 1 的 server 行為完全不變）：(1) 平台無關的停頓指標：門檻 `PD_BENCH_THR`（預設 87 ms＝mini 的 5·T_iter；V100 設 35.3）、decode 期間完成的 prompt 數、「decode step > 0.5×單獨 prefill 單元時間」的次數；(2) `PD_BENCH_KV=1`：KV 取出（`llama_state_seq_get_data`）在 decode 不跑／在跑時的時間，以及 `set_data` 的時間。
+- **HIP 專屬設定的 CUDA 對應**：`GPU_MAX_HW_QUEUES=16` 是 ROCclr 的設定，CUDA 沒有對應物也不需要：ggml-cuda 的每個 backend 實例（＝每個 llama_context）用自己的 `cudaStreamCreateWithFlags(..., cudaStreamNonBlocking)` stream（`ggml-cuda/common.cuh`），CUDA graph capture 用 `cudaStreamCaptureModeRelaxed`（另一條執行緒的 API 呼叫不會讓 capture 失敗）。`CUDA_DEVICE_MAX_CONNECTIONS` 維持預設（8）。
+  **自我測試確認兩個 context 真的並行**：每次啟動 3 次全部 PASS（decode B=4 單獨 10.4 ms、prefill 單元（256 token）進行中 25.1–25.4 ms、單元本身 74–75 ms；序列化的話會是 ~85 ms）。
+- harness：`pdlib_art.sh`／`campaign_art.sh`（= `pdlib.sh`＋`pdlib_pd.sh`／`campaign_pd.sh` 的 art 版）：不調時脈、GPU 監看改 `nvidia-smi -lms 200`、PORT 用空閒的高位埠（art1 同時是登入節點）、guard 觸發時**停 server 並結束 job**（不在 batch job 裡無限等 PAUSE）。`job.sh`：每個 Slurm job 開頭記 job id／GPU UUID／時脈／throttle，有 HW slowdown／thermal／power brake 位元就不量。`pdbench.py`、`pdscore.py`、`pdguard.sh`、`pdcmp.py`、SCOREBOARD v1 都沒改。`mkplan_s2.py`／`s2tables.py`／`s2scr.py`／`s2mbsum.py`／`mkcor_s2.py`／`mkgrid_s2.sh` 是 s2 前綴的對應版本。
+
+### 偏離與已知問題（先讀）
+1. **建置時意外從網路下載了 llama.cpp 的 Web UI 靜態檔（~15 MB）**：第二次建置（job 15384）時 `-DLLAMA_BUILD_UI=OFF` 不夠，`LLAMA_USE_PREBUILT_UI` 預設 ON，CMake 從 Hugging Face 抓了 `dist.tar.gz`。發現後整個 build 目錄刪掉，改用 `-DLLAMA_USE_PREBUILT_UI=OFF` 重建（job 15385，log 確認「no assets available - building without an embedded UI」）；最後使用的 binary 不含這些檔案。除了經使用者同意的 `pip install --user cmake`（裝在 `~/vpower/pyuser`，`PYTHONUSERBASE`，沒有動到共用的 `~/.local`）外沒有其他下載。
+2. **送出量控制的規則在 V100 上沒有任何 pu 滿足**（照規則取 p99 最大值最低者）；budget 的第一次 sweep 沒有 budget 0 對照、差異 0.02 ms，在任何計分之前修訂成有對照的 3 次重複 sweep（`PD_PARAMS_s2.md` 第 1 節有完整紀錄）。最後凍結值與 APU 相同。
+3. **篩選（60 request）在穩態下會誤判**：(b) baseline 在篩選時 1.3 req/s 全部達標，300 request 的網格在 1.2 就只有 0.65（32 個 slot 被填滿）；(d) 的 np16-b1024 在網格裡比凍結選的 np32-b2048 高 3–6%。照凍結規則不換 baseline，主表另列對 np16-b1024 的數字；(b) 另做 np48 敏感度檢查（更差）。
+4. **網格往下／往上延伸**：rep1 跑到一半（09:25）發現 (b) baseline 在最低 rate 就不達標，於是 (b) baseline 加 0.8／1.0、(d) 兩個 baseline 臂加 0.6／0.8（附加在 rep1 與 rep2 的最後）；rep1 結束後又為 (b) PD 的 m=5 加 0.8／1.0、為 (d) PD 的 m=25 加 1.8／2.0（rep2 附在最後；rep1 的這四點在 rep2 之後的 job 15410 才跑——這幾點違反「rep1 全跑完再跑 rep2」的順序）。只加 rate、沒改任何規則或參數。
+5. **沒有鎖頻**（沒有 root）：application clock 1230 MHz（max 1380）、mem 877 MHz；每個 job 開頭與結尾的 throttle reasons 都是 0x0（`jobs.log`）。所有量測都在同一張 GPU（PCI 3B:00.0）。
+6. pdguard 的 >200 ms 規則在 V100 上幾乎不會觸發；PD server log（17 次啟動，含 smoke／正確性／計分）的 decode step 最大值是 119 ms，>200 ms 0 次；51 次自我測試全部 PASS。
+7. 消融與敏感度只有 1 次重複，且是看過主結果後追加的。
+
+### 機制（microbench，`pdserver --bench`，與 server 同一個程式路徑；`data/s2/s2mb*`，彙整 `data/s2/s2mb_summary.md`；皆 2 次重複，兩次差 ≤1%）
+
+**C. decode 並行時 prefill 慢多少（核心問題）**（ctx 2048、prefill 2048、`--tail 16`，與階段 1 `mbs_*` 同組態；APU 欄取自階段 1）
+| decode B | decode 單獨 ms/step V100 ／ APU | **prefill 變慢 pu256：V100 ／ APU** | decode 變慢 pu256：V100 ／ APU | V100 prefill 變慢 pu512 ／ 1024 |
+|--:|--|--|--|--|
+| 1 | 6.76 ／ 17.2 | **×1.43 ／ ×2.18** | ×2.58 ／ — | ×1.34 ／ ×1.23 |
+| 2 | 7.89 ／ 18.5 | ×1.35 ／ ×2.08 | ×2.88 ／ — | ×1.28 ／ ×1.19 |
+| 4 | 11.00 ／ 19.9 | ×1.45 ／ ×2.02 | ×2.38 ／ — | ×1.34 ／ ×1.24 |
+| 8 | 14.73 ／ 24.0 | ×1.52 ／ ×1.96 | ×2.16 ／ ×1.19 | ×1.41 ／ ×1.28 |
+| 16 | 17.73 ／ 30.5 | ×1.28 ／ ×1.51 | ×2.63 ／ ×1.55 | ×1.24 ／ ×1.17 |
+| 32 | 24.49 ／ — | ×1.30 ／ — | ×2.34 ／ — | ×1.28 ／ ×1.19 |
+（prefill 單獨：pu256 4,870 tok/s、pu512 6,560、pu1024 7,575、整個 prompt 一次（pu2048）8,070–8,670；APU pu256 1,406、pu1024 1,533。）
+
+- **慢化變小了，但沒有消失**：B=1 從 ×2.18 降到 ×1.43、B=8 從 ×1.96 降到 ×1.52；B≥16 兩平台都比較小（×1.28–1.30 對 ×1.51）。
+- **代價轉到 decode**：V100 上 decode 在 prefill 並行時一步變成 ×2.2–2.9（APU 同組態 ×1.2–1.6）。兩邊加總的重疊收益 G＝decode 單獨/並行 ＋ prefill 並行/單獨 只有 1.06–1.20（APU 階段 0 是 1.30–1.36）。
+- 頻寬解讀：B=1 decode 6.76 ms 讀 ~3.3 GB 權重 ≈ 490 GB/s，約 V100 峰值的 54%（APU 的 17.2 ms ≈ 194 GB/s，約共用頻寬的 97%）。⇒ APU 上 decode 幾乎吃滿頻寬，與「頻寬被搶」的推論一致；V100 上 decode 只用一半頻寬，prefill（compute 綁，~8k tok/s）仍慢 ×1.3–1.5，剩下的干擾不是頻寬，而是兩條 stream 的 kernel 搶 SM：prefill 的 GEMM 佔滿 SM 時 decode 的小 kernel 要等 block 空出來（decode ×2.2–2.9），decode kernel 佔著 SM 的時間 prefill 也做不了（推論：沒有 nsys trace；「SM 時間分享」是由 B=1 decode 只用一半頻寬、prefill 卻仍慢 ×1.43 推出）。
+- **送出量控制本身在 V100 上貴很多**：pu=256 的 prefill 單獨只有整個 prompt 一次送的 56–60%（4,870 對 8,070–8,670 tok/s；APU 是 92%）。V100 的 GEMM 需要大 batch 才吃得滿；tail 16 另外再扣 (b) 型 −18%（pu512：7,236 → 5,954；APU −5～−7%）。這對 prefill 綁的 (a)(d) 直接是吞吐損失，與並行干擾無關。
+
+**A. 帶 output 的 prefill 單元是否擋住 decode（APU 的機制 A）**——**在 CUDA 上不存在**
+| 條件（V100） | decode 並行 p99 ／ max ms（r1；r2） | 一個 prefill 單元（單獨） | APU 同條件 |
+|--|--|--|--|
+| (b) 型 B=16、ctx 512、prefill 512、pu=512（整個 prompt 一個單元）、tail 0 | 56.3／57.6；56.4／56.9 | 71 ms | 346／346（每一步都等整個 prompt，×13.7） |
+| 同上，pu=256、tail 0 | 48.5／48.6 | 49 ms | 197／198（每個 prompt 一次） |
+| 同上，最後一個 token 不要 logits（診斷） | 48.5／48.9（pu256） | 49 ms | 44／45 |
+| 同上，tail 16 | 47.8／49.0（pu256） | 57 ms | 44.8／44.9 |
+| (b) 型 B=32、pu=512、tail 0 | 65.2／66.5 | 71 ms | — |
+| (a) 型 B=16、ctx 2048、prefill 2048、pu=2048（整個 prompt）、tail 0 | 124.2／124.4 | 236 ms | 1,248（×55） |
+- tail 0、tail 16、no-logits 三者的 decode p99／max 在每個 B 都相同（差 <1 ms），沒有「每個 prompt 一次、長度≈一個單元」的停頓；就算整個 2048 prompt 一個單元，decode 最長也只等 124 ms（單元 236 ms），沒有被整個擋住。
+- ⇒ APU 上的機制 A 是 HIP runtime／gfx1151 特有的（推論：輸出複製或其同步在 ROCclr 裡與另一條 stream 串在一起）。V100 上 `--tail 16` 沒有必要，但照 v1.1「原封搬」保留，代價是 prefill −7～−18%（見 C）。
+
+**K. KV 取出（`llama_state_seq_get_data`）**
+| LP | 大小 | get：decode 不跑 ／ decode 在跑（B=1／16） | set（decode 不跑） | APU（階段 1） |
+|--:|--:|--|--:|--|
+| 2,048 | 72 MiB | 54.9–55.7 ／ 55.1–56.3 ms | 22.4 ms | get 單獨 ~20 ms、並行時常到 ~160 ms |
+| 512 | 18 MiB | 7.2–7.4 ／ 8.2–8.4 ms | 6.0 ms | 3 ms ／ 30–80 ms |
+- **並行時不變慢**（APU 慢 ~8 倍的現象在 CUDA 上不存在）；serving 的 server log 也一樣（每 10 s 的 `kv get p50` 在負載下 54.6–55.9 ms）。
+- 但**絕對值很慢**：72 MiB／55 ms ≈ 1.3 GB/s（PCIe 3.0 x16 的 ~10%）；512 token 2.4 GB/s。推論：逐層逐 tensor、每段一次 `cudaMemcpyAsync`＋`cudaStreamSynchronize` 到 pageable 的 host buffer（`ggml-cuda.cu` 的 `get_tensor` 走 `cudaStreamPerThread` 並同步），沒有讀 `llama-kv-cache` 的 state 寫出碼確認段數。這段時間 prefill 執行緒不能做下一個 prompt：(a) 每個 2,048 prompt 多 ~55 ms（pu256 的 prefill 本身 ~420 ms，+13%）。
+
+**R. 送出量控制參數（`PD_PARAMS_s2.md` 第 1 節，`s2mbR_*`、`s2mbU_*`、`s2mbV_*`）**
+- 門檻 5·T_iter＝35.3 ms：(b) 型 B=16／20 在任何 pu、gate、budget 下 decode 並行 p99 都 ≥47 ms ⇒ 沒有 pu 滿足（APU 是靠 tail 16 才滿足）；照規則取 p99 最大值最低者 ⇒ pu=256、gate=0。
+  budget 照規則要掃：第一次 sweep 沒有對照、差異 0.02 ms 在雜訊內，修訂後再跑有 budget 0 對照的 3 次重複 sweep，沒有任何 budget 比 0 好 ⇒ budget=0。最後凍結值與 APU 相同（pu 256、tail 16、gate 0、budget 0），只有 window／aging 依 τ 換算成 20 s／2 s。
+
+### 正確性（greedy、禁用清單同 harness；`data/s2/s2cor_*`，`pdcmp.py` 逐 request 比 token id）
+| 比較 | 相同／總數 | 第一個分歧位置 | 說明 |
+|--|--|--|--|
+| **PD（pu512, tail 0）vs llama-server `-b 512 -ub 512`**，(b) solo | **16／16** | — | prefill 分段相同 ⇒ 逐 token 相同（KV 交接、id 壓實、取樣、logit_bias 在 CUDA 上也沒有誤差） |
+| **PD（pu256, tail 0）vs llama-server `-b 512 -ub 256`**，(b) solo | **16／16** | — | 同上，另一種分段 |
+| llama-server ub512 vs ub1024（(b) 最強 baseline），(b) solo | 16／16 | — | 512 token 的 prompt 在兩者都是一個 ubatch |
+| PD（凍結：pu256、tail16）vs PD（pu256, tail 0），(b) solo | 11／16 | 0, 0, 1, 3, 6 | 只差最後 16 token 另外送 ⇒ 分歧全部來自 prefill 分段的數值差 |
+| llama-server ub512 vs ub256，(b) solo（參考） | 13／16 | 3, 7, 8 | llama-server 自己換分段的差 |
+| PD（凍結）vs llama-server ub512／ub1024，(b) solo | 10／16 | 0, 0, 1, 3, 3, 6 | |
+| PD（凍結）vs llama-server ub2048（(a) 最強 baseline），(a) solo | 7／8 | 5 | |
+| llama-server ub2048 vs ub256，(a) solo（參考） | 7／8 | 5 | |
+| PD solo vs PD 2.0 req/s 負載，(b) | 14／16 | 3, 3 | decode batch 組成改變的數值差 |
+| llama-server（ub1024）solo vs 2.0 req/s 負載，(b) | 15／16 | 3 | |
+| PD solo vs PD 1.0 req/s 負載，(a) | 7／8 | 5 | |
+| llama-server ub2048 solo vs 1.2 req/s 負載，(a) | 6／8 | 4, 5 | |
+| PD solo vs PD 1.2 req/s 負載，(d)（切 chunk＋SJF 搶先都有發生） | 11／12 | 3 | 第 0 個 token 12／12 相同 ⇒ 被搶先、暫停在 ctxP slot 的 prompt 續做沒有錯 |
+| PD vs llama-server `-ub 256`，(d) solo | 11／12 | 0 | 長 prompt 分段不同（chunk＋tail） |
+
+- 結論與 APU 相同：分段相同時 PD 與 llama-server 逐位元相同；凍結組態的差異只來自 prefill 分段（tail、chunk）與 decode batch 組成，和 llama-server 自己換 ub、換負載時同量級。
+- harness integrity（err／中途 0 長度 chunk／cache 命中／輸出不足）：stage 2 所有計分資料都是 0（各表 integrity 欄）。`pdguard.sh` 照用、0 次觸發（注意：它的 >200 ms 停頓規則在 V100 上幾乎不會綁住——server log 的 decode step 最大值見下）。
+- 自我測試：17 次啟動、51 次全部 PASS。所有計分 run 的 integrity 欄全是 0/0/0/0。
+
+### 比較（SCOREBOARD v1，凍結未改；同機（art1）、同一張 GPU（UUID `GPU-0c44f222…`）、同一天、application clock 1230 MHz、throttle 全程 0x0；每點 300 request、計分 240；rep1 全部跑完才跑 rep2（job 15394 → 15409），臂交錯）
+門檻（當天量的最強 baseline solo，`s2solo_*`）：(a) TTFT_solo(2048)＝240.7 ms、TPOT_solo＝7.07 ms ⇒ k7.5：TTFT ≤ 1.81 s、TPOT ≤ 53.0 ms；m=5／25 ⇒ P99 TBT ≤ 35.3／176 ms。
+(b) TTFT_solo(512)＝77.0 ms、TPOT_solo 6.98 ms ⇒ TTFT ≤ 578 ms、TPOT ≤ 52.3 ms；m=5／25 ⇒ 34.8／174 ms。(d) 另加 TTFT_solo(4096)＝490.3 ms（依輸入長度內插），T_iter 取 L=512（7.01 ms）。
+完整每個 rate 的表在 `data/s2/s2table_{a,b,d}.md`（`s2tables.py` 產生，含 TTFT／TPOT／ITL 分布與 integrity 欄）。
+
+**主表（每格 rep1 / rep2；% 是 PD 相對同一指標的最強 baseline，正值＝PD 較好）**
+| 負載 | 指標 | 最強 baseline | 值 | PD | PD 相對 baseline |
+|--|--|--|--|--|--|
+| (a) 2048/256 | goodput v1 tight @90%（req/s） | `np16 -b 2048 -ub 2048` | 1.058 / 1.048 | 0.800 / 0.812 | **−24.4% / −22.5%** |
+| | goodput v1 tight @99% | 同上 | <1.0 / <1.0 | <0.4 / <0.4 | 兩者皆不可達 |
+| | goodput loose（k10）@90% | 同上 | 1.105 / 1.095 | 1.028 / 1.030 | −7.0% / −5.9% |
+| | P99 TBT 容量 m=5（≤35.3 ms） | 所有 baseline | 不可達（<1.0） | 0.420 / 0.434 | 只有 PD 可達 |
+| | P99 TBT 容量 m=25（≤176 ms） | `np16 -b 1024 -ub 1024` | 1.010 / 1.023 | 1.379 / 1.394 | **+36.5% / +36.3%** |
+| (b) 512/512 | goodput v1 tight @90% | `np32 -b 1024 -ub 1024` | 1.009 / 1.006 | 1.446 / 1.446 | **+43.3% / +43.7%** |
+| | goodput v1 tight @99% | 同上 | 0.823 / 0.822 | 1.225 / 1.225 | +48.8% / +49.0% |
+| | goodput loose @90% | 同上 | 1.029 / 1.030 | 1.453 / 1.453 | +41.2% / +41.1% |
+| | P99 TBT 容量 m=5（≤34.8 ms） | 同上 | 不可達（<0.8） | 不可達（<0.8） | 兩者皆不可達 |
+| | P99 TBT 容量 m=25（≤174 ms） | 同上 | 1.268 / 1.267 | 1.743 / 1.742 | **+37.5% / +37.5%** |
+| (d) 80% 512＋20% 4096 / 256 | goodput v1 tight @90% | `np32 -b 2048 -ub 2048`（凍結選法） | 1.021 / 1.022 | 0.969 / 0.967 | **−5.0% / −5.4%** |
+| | 同上，對網格裡實際較強的 `np16 -b 1024 -ub 1024` | | 1.080 / 1.049 | | −10.3% / −7.8% |
+| | goodput v1 tight @99% | `np32 -b 2048` | 0.670 / 0.627 | <0.4 / <0.4 | PD 不可達 |
+| | goodput loose @90% | 同上 | 1.051 / 1.054 | 1.520 / 1.550 | +44.6% / +47.1% |
+| | P99 TBT 容量 m=5（≤35 ms） | 所有 baseline | 不可達（<0.6） | 0.663 / 0.650 | 只有 PD 可達 |
+| | P99 TBT 容量 m=25 | `np16 -b 1024 -ub 1024` | 1.143 / 1.019 | ≥2.0 / ≥2.0 | ≥+75% / ≥+96% |
+
+- good output tok/s（goodput × 輸出長度）：(a) baseline 271／268、PD 205／208；(b) baseline 517／515、PD 740／740；(d) baseline 261／262（np16-b1024 276／269）、PD 248／248。實測的每個 rate 的 good tok/s 與 output tok/s 在 `data/s2/s2table_*.md`。
+- 兩次重複的差：goodput ≤3%（(d) np16-b1024 的 1.080 對 1.049 最大），所有正負號兩次一致。
+- **容量的哪個條件綁住**：PD 的 P99 TBT 在所有 rate 都只有 28–97 ms，所以 PD 的 m=25 容量是被「排隊中位數 < 2 s」綁住（(a) 1.4 req/s 時 2.1 s）；(d) 到 2.0 req/s 都還沒綁住。baseline 的 m=25 在 (a)(b) 是被 TBT（一個 `-b` chunk）或排隊綁住。排隊用 server 回報的 `prompt_ms` 扣除，兩種 server 定義不同（同階段 1 的說明）。
+- **(b) 的 m=5**：PD 在 0.8 req/s 的 P99 TBT 就是 46 ms（> 34.8 ms）——V100 上 decode 在 prefill 並行時本身 ×2.6（microbench C），比 5·T_iter 鬆不了；APU 上同一個比值是 ×1.2–1.6，所以 APU 的 PD 在 (b) 做得到 m=5。
+- **(d) 的 baseline 選法**：凍結的篩選（60 request）選了 `np32 -b 2048`（1.7 req/s 時與 np16-b2048 平手，以 1.2 的 0.979 對 0.969 決定），但 300 request 的網格裡 m=25 對照臂 `np16 -b 1024` 的 goodput 反而高 3–6%（TPOT 較低：b1024 的 chunk 讓 decode 等得少）。主表照凍結規則用 np32-b2048，另列對 np16-b1024 的數字（−10.3%／−7.8%）。
+- 過載吞吐（各臂量到的最大 output tok/s）：(a) baseline 345、PD 337（PD 在最高 rate 1.4 仍在上升）；(b) baseline 608、PD 827（+36%）；(d) baseline 418（1.8 req/s，仍在上升）、np16-b1024 382、PD 474（2.0，仍在上升）。
+
+**同 rate 下的分布（rep1 / rep2）**
+| 負載 | rate | 臂 | att k7.5 | good tok/s | out tok/s | TTFT p50/p90/p99 ms | TPOT p50/p90 ms | ITL p50/p99 ms | P99 TBT ms |
+|--|--:|--|--|--|--|--|--|--|--:|
+| (a) | 1.0 | np16_b2048_ub2048 | 0.95 / 0.95 | 240 / 238 | 252 / 252 | 466/1345/2830 ／ 448/1385/2941 | 42/47 | 30.3/275 | 275 |
+| (a) | 1.0 | np16_b1024_ub1024 | 0.92 / — | 232 | 252 | 515/1619/3220 | 43/48 | 29.8/176 | 176 |
+| (a) | 1.0 | pd | 0.83 / — | 210 | 254 | 1006/2284/3882 | 27/37 | 20.3/77 | 77 |
+| (a) | 0.8 | pd | 0.90 / — | 185 | 206 | 683/1763/3377 | 18/30 | 16.1/58 | 58 |
+| (b) | 1.2 | np32_b1024_ub1024 | 0.65 / — | 365 | 565 | 169/3080/4200 | 46/48 | 39.6/124 | 124 |
+| (b) | 1.2 | pd | 1.00 / 1.00 | 593 / 593 | 593 / 593 | 165/269/412 ／ 166/271/413 | 23/27 | 21.8/55 | 55 |
+| (b) | 1.2 | pd 不壓實（消融） | 0.87 | 485 | 560 | 171/445/5869 | 36/48 | 29.4/87 | 87 |
+| (b) | 1.2 | np48_b512（敏感度） | 0.00 | 0 | 535 | 428/6176/8902 | 72/80 | 61.4/168 | 168 |
+| (d) | 1.0 | np32_b2048_ub2048 | 0.97 | 244 | 251 | 131/694/1402 | 35/49 | 28.8/240 | 240 |
+| (d) | 1.0 | np16_b1024_ub1024 | 0.97 | 244 | 252 | 132/819/1728 | 36/41 | 29.8/170 | 170 |
+| (d) | 1.0 | pd | 0.89 / 0.89 | 229 / 229 | 257 / 257 | 191/1316/2919 ／ 191/1313/2921 | 17/25 | 15.2/51 | 51 |
+（未列 rep2 的格與 rep1 相差 ≤2%；完整見 `data/s2/s2table_*.md`。）
+- PD 的 TPOT／TBT 全面大幅較好（(b) 1.2：TPOT p50 23 對 46 ms、P99 TBT 55 對 124 ms），TTFT 在 (a) 較差（1.0 req/s：p50 1.0 s 對 0.47 s）——與 APU 方向相同，但 APU 的 (a) TTFT 差了一個數量級（22 s 對 1.9 s），V100 只差 2 倍。
+- (d) PD 不達標的主要是短 prompt 的 TTFT（短 prompt 門檻 571 ms、長 prompt 3.7 s）：chunk 2,048 在並行下約 2048/3,300 tok/s ≈ 0.6 s，正好在短 prompt 門檻附近（APU 是 ~3 s ≫ 2.5 s）。⇒ APU 上「chunk 換算沒算並行變慢」的問題在 V100 上變小，SJF 能救回大部分短 prompt。
+
+**消融：decode context 不壓實序列 id（`--no-compact`，(b)，只跑 rep1 的 1.2／1.4／1.6；看過主結果後追加）**
+| | goodput v1 @90% | loose k10 @90% | m=25 容量 | 1.2：att ／ TPOT p50 ／ P99 TBT |
+|--|--|--|--|--|
+| baseline `np32 -b 1024` | 1.009 | 1.029 | 1.268 | 0.65 ／ 46 ms ／ 124 ms |
+| PD 不壓實 | <1.2（1.2 時 0.87） | 1.203（+16.9%） | 1.478（+16.6%） | 0.87 ／ 36 ms ／ 87 ms |
+| PD（凍結，壓實） | 1.446（+43.3%） | 1.453（+41.2%） | 1.743（+37.5%） | 1.00 ／ 23 ms ／ 55 ms |
+- ⇒ (b) 的優勢裡，大約 4 成來自「prefill 與 decode 分開、同時跑」，6 成來自 decode context 的 id 壓實（以 loose 與 m=25 估；tight goodput 因為消融臂最低 rate 就不到 90% 無法內插）。APU 是 19／47 個百分點，比例相近。
+
+**敏感度：(b) baseline 加開 slot（`np48 -b 512 -ub 512`，rep1，0.8–1.4；看過主結果後追加）**：goodput 0.829（對凍結 baseline −17.9%）、m=25 1.278（+0.8%）。48 個 slot 讓 decode batch 變大、TPOT 在 1.0 req/s 就 73 ms（> 52 ms 門檻）⇒ slot 數不是 baseline 的瓶頸，np32-b1024 仍是最強。
+
+### 和 H200、APU 結論的對照
+| 結論（H200：REPORT 第 0、1 節；APU：階段 1） | V100（階段 2） | 成立？ | 原因（量到的／推論） |
+|--|--|--|--|
+| H200 v1 goodput：(a) −16.8%、(b) −14.6%、(d) −5.5%；APU (a) −59%、(b) +47%、(d) −48% | (a) −23%、(b) +43%、(d) −5% | (a)(d)：**回到 H200 的量級**；(b)：與 APU 相同（翻盤） | (a)(d)：prefill 並行慢化 ×1.3–1.5（APU ×2.0–2.2），剩下的 (a) 劣勢主要是 pu=256 的小 batch 在 V100 上只有 56–60% 效率、KV 取出 ~55 ms。(b)：llama-server 的 id 不連續與 chunk 停頓（消融：分開本身 +17%、壓實再 +24 個百分點）。 |
+| 階段 1 推論：APU 上 prefill ×2.18 是共用 DRAM 頻寬被 decode 搶走 | B=1：×1.43；decode 只用 ~54% HBM 頻寬 | **部分成立** | 頻寬比 4.5 倍、decode 佔頻寬比例從 ~97% 降到 ~54% 時，慢化降了約 6 成（×2.18 → ×1.43），與頻寬推論一致；但剩下的 ×1.3–1.5 與 decode 端 ×2.2–2.9 不是頻寬（prefill 是 compute 綁），是 SM 時間分享（推論，沒有 nsys trace）。 |
+| TBT 尾巴類（Sarathi P99 ≤5·T_iter）PD 全勝（H200 四種、APU 三種） | m=5：(a)(d) 只有 PD 可達、(b) 兩者皆不可達；m=25：三種 PD 都贏（+36～+122%） | **大致成立**，(b) m=5 不成立 | V100 的 T_iter 只有 7 ms，5·T_iter＝35 ms；PD 的 decode 在 prefill 並行時一步 46–67 ms（×2.6），APU 上同比值小得多。 |
+| 帶 output 的 prefill 單元擋住 decode（APU 機制 A） | 不存在 | **不成立（平台特有）** | tail 0／tail 16／no-logits 三者相同；整個 2048 prompt 一個單元時 decode 最長 124 ms（單元 236 ms）。 |
+| KV get 在並行時慢 ~8 倍（APU） | 不變慢；但 2,048 token 要 55 ms（1.3 GB/s） | **不成立**（慢化），**新問題**（絕對值） | 推論：逐 tensor 同步 D2H 到 pageable 記憶體。 |
+| 送出量控制的代價小（APU：pu256 prefill −8%） | pu256 −40～−44%、tail16 再 −7～−18% | **不成立** | V100 的 GEMM 要大 batch 才吃滿；同一套凍結規則在 V100 上選出的 pu 對 prefill 吞吐很不利，但規則（decode p99）本身在 V100 上沒有任何 pu 滿足。 |
+| 切 chunk＋SJF 救短 prompt（H200 +43%；APU 只多 3–5 個百分點） | (d) PD −5%（APU −48%），PD 短 prompt 的 TTFT p50 ~0.19 s | 方向成立（沒做 V100 的不切 chunk 消融） | 並行下一個 2,048 chunk ~0.6 s，接近短 prompt 門檻 0.57 s（APU 3 s ≫ 2.5 s）。 |
+| H200：容量與能量幾乎相同，差在延遲怎麼分配；APU：不成立 | 過載吞吐 (a) −2%、(b) +36%、(d) ≥+13% | (a) 成立；(b)(d) 不成立 | (b) 是 baseline 自己的 decode 低效；(d) 的 baseline 在 1.8 req/s 以上 TPOT 爆掉（b2048 chunk 讓 decode 等）。功耗沒有量（nvidia-smi 的 power.draw 在 `*.mon`，未分析）。 |
+
+### 未解問題
+1. **V100 上 decode 端 ×2.2–2.9 的機制**：推論是 SM 時間分享（prefill GEMM 佔滿 SM，decode 的小 kernel 等 block 空出來）；要 nsys 的 kernel 重疊 trace 確認。若是這樣，stream priority（CUDA 有效，HIP 無效）或 CUDA MPS／green context 切 SM 可能直接解決，這是 V100 上最值得試的下一步（會改設計，超出「原封搬」）。
+2. **送出量控制在 V100 上的代價**：pu 256 的 prefill 只有 56–60% 效率。凍結規則是 decode p99 導向的；在 V100 上 p99 本來就超標，等於白付代價。若改用 priority 保護 decode，pu 可以放大（pu=2048 時 prefill 並行 6,830 tok/s 對 pu=256 的 3,190）。
+3. **KV 取出 1.3 GB/s**：應該能用 pinned buffer、一次性大複製或裝置內 `seq_cp`（兩個 context 不能共用 KV 池）改善；2,048 token 現在佔 prefill 時間 ~13%。
+4. **(b) 的大部分優勢仍是 llama-server 的實作損失**（id 不連續）；「壓實過的 llama-server」對照照舊沒做。
+5. (d) 的 baseline 選法受 60 request 篩選的雜訊影響（見偏離 3）；PD (d) 的 m=25 是下界（2.0 仍達標）。
+6. 只有 Qwen2.5-3B；功耗／能量沒分析。
+
+### 檔案（階段 2）
+- 參數：`PD_PARAMS_s2.md`（＋`.sha256`，在任何 `s2cor_*`／`s2grid_*` 之前 commit，e3089a4）。
+- art 用的程式：`s2/`（`pdlib_art.sh`、`campaign_art.sh`、`job.sh`、`chain_art.sh`、`build_cuda.sh`、`build_pdserver_art.sh`、`mb_art.sh`、`mbmech.sh`、`mbbudget.sh`、`mbbudget2.sh`、`smoke.sh`、`mkplan_s2.py`、`mkgrid_s2.sh`、`mkcor_s2.py`、`s2tables.py`、`s2scr.py`、`s2mbsum.py`、`plan_s2*.txt`）。`pdserver.cpp` 只多了 bench 模式的兩項量測。
+- 資料：`data/s2/`——`s2mb*`（microbench，彙整 `s2mb_summary.md`）、`s2sat_*`（飽和探測）、`s2scr_*`＋`s2scr_table_{a,b,d}.md`（篩選）、`s2psolo_*`／`s2solo_*`、`s2cor_*`（正確性，含 token id）、`s2grid_*`（計分）＋`s2table_{a,b,d}.md`＋`s2score_*.json`、`srv_srv_s2*.log`（server log，PD 的每 10 s stats）、`jobs.log`（每個 Slurm job 的 GPU UUID／時脈／throttle）、`campaign.log`／`campaign.sum`、`j_*.out`。
+- Slurm job（全部在 art1、1 張 V100）：15383／15384（建置失敗，CPU）、15385（建置，CPU）、15386（smoke）、15387（機制 microbench）、15388（飽和探測）、15389（篩選）、15390（solo）、15391／15392（budget sweep）、15393（正確性）、15394（rep1）、15409（rep2）、15410（消融／敏感度／延伸點）。GPU 時數合計約 13.4 h。

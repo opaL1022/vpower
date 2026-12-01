@@ -18,3 +18,5 @@ $M grid d 0.6,0.8 300 $rep np32_b2048_ub2048
 $M grid d 0.6,0.8 300 $rep np16_b1024_ub1024
 # PD (b) low rates for the m=5 capacity (added 12:00 after rep1 showed PD (b) fails m=5 at its lowest rate 1.2)
 $M grid b 0.8,1.0 300 $rep pd
+# PD (d) high rates to bracket the m=25 capacity (added 12:10)
+$M grid d 1.8,2.0 300 $rep pd

@@ -4751,7 +4751,7 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 
 ### 結果（job 961238，2026-12-03）
 
-- 節點 25a-hgpn002，H200，compute mode Default，開頭 clocks_event_reasons 0x1（idle），health2 GEMM 1.384 ms（參考 1.389）。
+- 節點 25a-hgpn002，H200，driver 580.65.06，compute mode Default，開頭 clocks_event_reasons 0x1（idle），health2 GEMM 1.384 ms（參考 1.389）。
 - 4 分 31 秒，`billing=4` → **1.51 SU**（4 × 271/3600 × 5）。預估 6～8 分，實際 worker 起得比預估快。
 - session 順序 one0、mps0、mps1、one1、one2、mps2，每臂 3 個 rep，共 89 臂，沒有 SESSION ERROR。
 - 原始資料：`results/yld/yk6_961238/`（mb.log、mb_an.txt、slurm.out、worker log、MPS log）。`mb.jsonl`（9 MB，逐呼叫原始值）不進 repo，留在本機與 nano4 `/work/$USER/vp/yk6_961238/`。
@@ -4760,10 +4760,10 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 - 兩個 process 的臂 overlap 0.985～0.995（≥ 0.8）。T1 0.965～0.993。
 - 所有臂 n_bad＝0、decode 逐位元相同；參考輸出 hash（3 種 prefill＋decode）在 one 與 mps 兩種 session 完全一致 → MPS 沒有改變數值。
 - 三個 MPS session 的 `get_client_list` 都含三個 worker 的 pid。
-- 每個 worker 的 `priority_range` 在 MPS 下仍是 [0, −3]（沒有塌掉）；每臂記錄的 decode stream priority：C1／C1m／M1／M1lo／T1／soloD＝−1，C0／M0＝0，prefill＝0。
+- 每個 worker 的 `priority_range` 在 MPS 下仍是 [0, −3]（沒有塌掉）；每臂記錄的 decode stream priority：C1／C1m／M1／M1lo／T1／soloD＝−1，C0／M0＝0。prefill stream 的 priority 不是逐臂記錄，而是每個 worker ready 時記一筆 `prio_pre: 0`（全部 worker 都是 0）。
 - soloD lat p50 one 173.1 µs、mps 174.2 µs（差 0.6%，≤ 10%）。
 - 時脈：fused_moe 的 M1 對 C1m in-kernel 時脈 p50 1,683.9 對 1,692.0 MHz（差 0.5%，≤ 3%），不混淆。FA3 兩種差 < 0.1%。
-- MPS daemon 每個 session 結束都 `quit`，control.log「Exit with status 0」；job 結尾沒有 leftover MPS process。
+- MPS daemon 每個 session 結束都 `quit`，三個 session 的 control.log 都有「Exit with status 0」；job 結尾沒有 leftover MPS process。
 
 **主表（decode p99，µs；3 個 rep 的中位數）。**
 
@@ -4771,13 +4771,13 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 |--|--|--|--|--|--|--|--|--|--|
 | **fused_moe（判定）** | react p99 | 12.4 | 175.8 | 12.3 | **13.6** | 197.4 | 12.4 | 5.2 | 8.4／8.2 |
 | | lat p99 | 196.6 | 473.3 | 196.9 | **199.3** | 401.8 | 197.2 | 162.3 | 178.4／179.2 |
-| | prefill µs/call | 559.2 | 548.3 | 561.1 | **568.0** | 551.3 | — | 547.2 | soloP 448.1／447.6 |
+| | prefill µs/call | 559.2 | 548.3 | 561.1 | **568.0** | 551.3 | 568.7 | 547.2 | soloP 448.1／447.6 |
 | FA3 c4096+n2048 | react p99 | 245.3 | 243.7 | 244.9 | 242.2 | 244.1 | 244.5 | 5.2 | |
 | | lat p99 | 708.0 | 725.3 | 727.9 | 721.0 | 721.9 | 721.2 | 163.3 | |
-| | prefill µs/call | 362.8 | 362.8 | 365.0 | 364.5 | 363.8 | — | 383.8 | soloP 316.9／318.1 |
+| | prefill µs/call | 362.8 | 362.8 | 365.0 | 364.5 | 363.8 | 367.7 | 383.8 | soloP 316.9／318.1 |
 | FA3 c16384+n2048 | react p99 | 786.3 | 798.9 | 785.2 | 799.4 | 831.8 | 806.0 | 5.2 | |
 | | lat p99 | 2,077.2 | 2,115.5 | 2,030.3 | 2,058.7 | 2,159.5 | 2,040.5 | 164.2 | |
-| | prefill µs/call | 1,078.6 | 1,077.4 | 1,081.2 | 1,078.8 | 1,077.8 | — | 1,221.9 | soloP 1,006.7／1,005.2 |
+| | prefill µs/call | 1,078.6 | 1,077.4 | 1,081.2 | 1,078.8 | 1,077.8 | 1,078.6 | 1,221.9 | soloP 1,006.7／1,005.2 |
 
 **依預先登記的判準。**
 1. **P0（priority 在一個 process 內有作用）。【已證】**
@@ -4817,7 +4817,9 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 - `cpus-per-task` 用 4（job script 原樣），不是一般規則的 2。原因：預先登記的量法要求 worker 各綁一顆 core、coordinator 與 nvidia-smi 取樣綁第 4 顆（`mps_bench.py` 只在 ≥ 4 顆時綁 coordinator；2 顆時 W3 會和 W1 共用 core，直接污染 M1lo 與所有臂的 decode p99）。代價約多 0.75 SU。
 - 登入節點乾跑：第一次沒帶 `MPS_BASE` 在 mps session 失敗（環境問題，不是 harness 的 bug）；第二次帶 `MPS_BASE` 並用假的 `nvidia-cuda-mps-control`（不在登入節點起真 daemon），2 rep 跑完 rc 0。venv 的 Python 3.11.15、torch 2.13.0+cu130，`torch.cuda.Stream(priority=…)` 與 `priority_range()`（[0, −3]）都存在。
 - `mps help` 回「Unknown command」（只是記錄用的指令，無影響）。
+- `mb.jsonl`（9 MB 逐呼叫原始值）沒有 commit，留在本機與 nano4；repo 裡有 `mb_an.txt` 摘要與所有 log。
 - 判準、臂、門檻都沒有改動。
+- 【已證】的適用範圍：H200、driver 580.65.06、單卡、n＝3 rep。
 
 > [!superseded] 被上方「結果（job 961238）」與「更新後的判斷」取代：因素 1 已判 P1、因素 2 已判可忽略；下面的分支保留作稽核軌跡。
 

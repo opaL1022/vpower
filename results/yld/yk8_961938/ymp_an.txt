@@ -1,0 +1,153 @@
+## Q1: consistent 0.9995, gap A 174 cyc (near 540.0, far 714.0), sides 66/66, mask 171, pages linear>=0.99 1.000
+## tables: {"p000": {"n": 262144, "color0_frac": 0.0, "agreed": 1.0, "span": 576716}, "p025": {"n": 262144, "color0_frac": 0.25, "agreed": 1.0, "span": 576716}, "p050": {"n": 262144, "color0_frac": 0.5, "agreed": 1.0, "span": 576716}, "p100": {"n": 262144, "color0_frac": 1.0, "agreed": 1.0, "span": 576714}, "pI": {"n": 262144, "color0_frac": 0.4996, "agreed": 0.9995, "span": 262144}, "vI": {"n": 65536, "color0_frac": 0.4994}}
+## partition: {"part": "M", "groups_decode": [0, 1, 2, 3, 4], "ND": 40, "NP": 92, "decode_side0": 16, "decode_side1": 24, "prefill_side0": 50, "prefill_side1": 42}
+## loadcal: {"part": "M", "lo": [2, 1], "hi": [3, 1], "cal": {"(1, 1)": 608, "(2, 1)": 1197, "(3, 1)": 1764, "(4, 1)": 2151, "(1, 4)": 1721, "(2, 4)": 3085, "(3, 4)": 3961}, "alone_GBs": {"lo_p000": 1082, "lo_p025": 1186, "lo_p050": 1195, "lo_p100": 1081, "lo_pI": 1190, "hi_p000": 1627, "hi_p025": 1734, "hi_p050": 1762, "hi_p100": 1630, "hi_pI": 1754}}
+## gate: {"a8x4_GBs": 4045, "vI_GBs": 3877, "anchor": 4044.0, "ok": true, "smoke": false}
+
+## victim alone (median over reps; per rep)
+  a8x4: 4,045 GB/s  (4,039, 4,045, 4,046)
+  vI: 3,877 GB/s  (3,874, 3,877, 3,878)
+  spin: us 194.3
+  clk: MHz 1,980
+
+## level lo: victim GB/s on/alone raw (/spin); spin = time on/alone; clk = in-burst MHz
+| victim | lo_p000 | lo_p025 | lo_p050 | lo_p100 | lo_pI |
+|--|--:|--:|--:|--:|--:|
+| spin | 1.003 | 1.003 | 1.003 | 1.003 | 1.003 |
+| clk | 1,979 | 1,979 | 1,979 | 1,979 | 1,979 |
+| vI | 0.846 (0.849) | 0.871 (0.873) | 0.877 (0.879) | 0.813 (0.815) | 0.877 (0.880) |
+| a8x4 | 0.874 (0.877) | 0.891 (0.893) | 0.907 (0.909) | 0.847 (0.849) | 0.909 (0.911) |
+| load GB/s alone | 1,085 | 1,184 | 1,195 | 1,084 | 1,189 |
+| load GB/s in vI arm | 634 | 769 | 825 | 600 | 819 |
+| load GB/s in a8x4 arm | 533 | 586 | 526 | 444 | 536 |
+| load GB/s in spin arm | 1,084 | 1,188 | 1,198 | 1,086 | 1,193 |
+
+## level hi: victim GB/s on/alone raw (/spin); spin = time on/alone; clk = in-burst MHz
+| victim | hi_p000 | hi_p025 | hi_p050 | hi_p100 | hi_pI |
+|--|--:|--:|--:|--:|--:|
+| spin | 1.003 | 1.003 | 1.003 | 1.003 | 1.003 |
+| clk | 1,979 | 1,979 | 1,979 | 1,979 | 1,979 |
+| vI | 0.758 (0.760) | 0.810 (0.813) | 0.821 (0.824) | 0.731 (0.733) | 0.821 (0.824) |
+| a8x4 | 0.788 (0.791) | 0.821 (0.824) | 0.854 (0.856) | 0.780 (0.783) | 0.864 (0.867) |
+| load GB/s alone | 1,636 | 1,740 | 1,767 | 1,639 | 1,763 |
+| load GB/s in vI arm | 860 | 947 | 1,155 | 816 | 1,159 |
+| load GB/s in a8x4 arm | 755 | 815 | 801 | 631 | 779 |
+| load GB/s in spin arm | 1,635 | 1,742 | 1,768 | 1,638 | 1,764 |
+
+## per-rep raw (spread), off/alone, n_on, 0x4 cap, smi min MHz, reasons
+  a8x4|hi_p000: raw 0.789 0.788 0.788 off 0.998 1.000 1.000 n_on [306, 307, 308] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  a8x4|hi_p025: raw 0.823 0.821 0.821 off 0.998 1.000 1.002 n_on [321, 322, 322] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  a8x4|hi_p050: raw 0.855 0.854 0.854 off 0.999 1.000 1.000 n_on [342, 340, 341] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  a8x4|hi_p100: raw 0.781 0.780 0.780 off 0.998 1.000 1.000 n_on [328, 333, 331] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  a8x4|hi_pI: raw 0.865 0.864 0.863 off 0.999 1.000 1.002 n_on [354, 355, 353] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  a8x4|lo_p000: raw 0.875 0.874 0.874 off 0.998 1.000 1.000 n_on [329, 330, 330] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  a8x4|lo_p025: raw 0.892 0.891 0.891 off 0.999 1.002 1.002 n_on [340, 337, 337] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  a8x4|lo_p050: raw 0.908 0.906 0.907 off 0.998 1.000 1.000 n_on [380, 381, 382] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  a8x4|lo_p100: raw 0.848 0.847 0.847 off 0.998 1.000 1.000 n_on [355, 355, 355] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  a8x4|lo_pI: raw 0.910 0.909 0.909 off 0.998 1.000 1.000 n_on [376, 375, 374] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  spin|hi_p000: raw 0.997 0.997 0.997 off 1.000 1.000 1.000 n_on [244, 242, 237] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  spin|hi_p025: raw 0.997 0.997 0.997 off 1.000 1.000 1.000 n_on [240, 240, 239] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  spin|hi_p050: raw 0.997 0.997 0.997 off 1.000 1.000 1.000 n_on [240, 234, 234] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  spin|hi_p100: raw 0.997 0.997 0.997 off 1.000 1.000 1.000 n_on [241, 242, 241] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  spin|hi_pI: raw 0.997 0.997 0.997 off 1.000 1.000 1.000 n_on [238, 237, 239] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  spin|lo_p000: raw 0.997 0.997 0.997 off 1.000 1.000 1.000 n_on [238, 237, 238] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  spin|lo_p025: raw 0.997 0.997 0.997 off 1.000 1.000 1.000 n_on [244, 233, 244] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  spin|lo_p050: raw 0.997 0.998 0.997 off 1.000 1.000 1.000 n_on [242, 241, 242] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  spin|lo_p100: raw 0.997 0.997 0.997 off 1.000 1.000 1.000 n_on [238, 238, 238] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  spin|lo_pI: raw 0.998 0.997 0.997 off 1.000 1.000 1.000 n_on [242, 243, 242] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  vI|hi_p000: raw 0.758 0.758 0.758 off 0.999 1.000 1.000 n_on [287, 288, 286] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  vI|hi_p025: raw 0.812 0.809 0.810 off 0.999 1.000 1.001 n_on [307, 308, 308] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  vI|hi_p050: raw 0.821 0.822 0.820 off 1.000 1.000 1.001 n_on [278, 278, 279] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  vI|hi_p100: raw 0.731 0.731 0.731 off 0.999 1.000 1.000 n_on [278, 278, 278] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  vI|hi_pI: raw 0.822 0.821 0.821 off 0.999 1.000 1.000 n_on [278, 278, 277] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  vI|lo_p000: raw 0.847 0.846 0.846 off 1.000 1.001 1.001 n_on [298, 299, 299] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  vI|lo_p025: raw 0.871 0.871 0.871 off 1.000 1.001 1.001 n_on [295, 295, 297] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  vI|lo_p050: raw 0.877 0.876 0.877 off 1.000 1.001 1.000 n_on [296, 296, 297] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  vI|lo_p100: raw 0.814 0.813 0.812 off 0.999 1.000 1.001 n_on [304, 304, 304] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  vI|lo_pI: raw 0.878 0.877 0.877 off 0.999 1.000 1.000 n_on [297, 297, 297] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+
+## decision (pre-registered; primary level lo, raw decides, /spin shown)
+{
+ "level": "lo",
+ "R_shared": 0.8768,
+ "R_shared_norm": 0.879,
+ "p000": {
+  "R": 0.8464,
+  "R_norm": 0.8486,
+  "improvement": -0.2464,
+  "improvement_norm": -0.2507,
+  "load_alone": 1085,
+  "load_drop": 0.0921,
+  "inarm_ratio": 0.7685
+ },
+ "p025": {
+  "R": 0.8707,
+  "R_norm": 0.873,
+  "improvement": -0.0489,
+  "improvement_norm": -0.0495,
+  "load_alone": 1184,
+  "load_drop": 0.0092,
+  "inarm_ratio": 0.9321
+ },
+ "p100": {
+  "R": 0.8128,
+  "R_norm": 0.8149,
+  "improvement": -0.519,
+  "improvement_norm": -0.5297,
+  "load_alone": 1084,
+  "load_drop": 0.0929,
+  "inarm_ratio": 0.7273
+ },
+ "pI": {
+  "R": 0.8775,
+  "R_norm": 0.8797,
+  "improvement": 0.0058,
+  "improvement_norm": 0.0059,
+  "load_alone": 1189,
+  "load_drop": 0.005,
+  "inarm_ratio": 0.9927
+ },
+ "verdict_f0": "FAIL"
+}
+{
+ "level": "hi",
+ "R_shared": 0.8214,
+ "R_shared_norm": 0.8239,
+ "p000": {
+  "R": 0.7578,
+  "R_norm": 0.7602,
+  "improvement": -0.3565,
+  "improvement_norm": -0.3616,
+  "load_alone": 1636,
+  "load_drop": 0.0741,
+  "inarm_ratio": 0.7446
+ },
+ "p025": {
+  "R": 0.8105,
+  "R_norm": 0.8129,
+  "improvement": -0.0615,
+  "improvement_norm": -0.062,
+  "load_alone": 1740,
+  "load_drop": 0.0153,
+  "inarm_ratio": 0.8199
+ },
+ "p100": {
+  "R": 0.731,
+  "R_norm": 0.7333,
+  "improvement": -0.5063,
+  "improvement_norm": -0.5139,
+  "load_alone": 1639,
+  "load_drop": 0.0724,
+  "inarm_ratio": 0.7065
+ },
+ "pI": {
+  "R": 0.8212,
+  "R_norm": 0.8237,
+  "improvement": -0.0013,
+  "improvement_norm": -0.0007,
+  "load_alone": 1763,
+  "load_drop": 0.0023,
+  "inarm_ratio": 1.0035
+ },
+ "verdict_f0": "FAIL"
+}

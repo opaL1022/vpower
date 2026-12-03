@@ -1,0 +1,153 @@
+## Q1: consistent 0.9993, gap A 175 cyc (near 518.0, far 693.0), sides 66/66, mask 171, pages linear>=0.99 1.000
+## tables: {"p000": {"n": 65536, "color0_frac": 0.0, "agreed": 1.0, "span": 144179}, "p025": {"n": 65536, "color0_frac": 0.25, "agreed": 1.0, "span": 144179}, "p050": {"n": 65536, "color0_frac": 0.5, "agreed": 1.0, "span": 144179}, "p100": {"n": 65536, "color0_frac": 1.0, "agreed": 1.0, "span": 144176}, "pI": {"n": 65536, "color0_frac": 0.4996, "agreed": 0.9993, "span": 65536}, "vI": {"n": 16384, "color0_frac": 0.4993}}
+## partition: {"part": "M", "groups_decode": [0, 1, 2, 3, 4], "ND": 40, "NP": 92, "decode_side0": 16, "decode_side1": 24, "prefill_side0": 50, "prefill_side1": 42}
+## loadcal: {"part": "M", "lo": [2, 1], "hi": [3, 1], "cal": {"(1, 1)": 617, "(2, 1)": 1210, "(3, 1)": 1769, "(4, 1)": 2142, "(1, 4)": 1725, "(2, 4)": 2982, "(3, 4)": 3717}, "alone_GBs": {"lo_p000": 1085, "lo_p025": 1196, "lo_p050": 1209, "lo_p100": 1090, "lo_pI": 1192, "hi_p000": 1595, "hi_p025": 1739, "hi_p050": 1762, "hi_p100": 1615, "hi_pI": 1763}}
+## gate: {"a8x4_GBs": 3588, "vI_GBs": 3445, "anchor": 4044.0, "ok": true, "smoke": true}
+
+## victim alone (median over reps; per rep)
+  a8x4: 3,590 GB/s  (3,590)
+  vI: 3,449 GB/s  (3,449)
+  spin: us 194.0
+  clk: MHz 1,980
+
+## level lo: victim GB/s on/alone raw (/spin); spin = time on/alone; clk = in-burst MHz
+| victim | lo_p000 | lo_p025 | lo_p050 | lo_p100 | lo_pI |
+|--|--:|--:|--:|--:|--:|
+| spin | 1.004 | 1.004 | 1.005 | 1.004 | 1.004 |
+| clk | 1,979 | 1,980 | 1,980 | 1,979 | 1,979 |
+| vI | 0.857 (0.860) | 0.881 (0.884) | 0.893 (0.897) | 0.836 (0.839) | 0.892 (0.895) |
+| a8x4 | 0.879 (0.882) | 0.902 (0.905) | 0.911 (0.916) | 0.849 (0.852) | 0.913 (0.917) |
+| load GB/s alone | 1,098 | 1,212 | 1,224 | 1,100 | 1,208 |
+| load GB/s in vI arm | 760 | 876 | 892 | 736 | 885 |
+| load GB/s in a8x4 arm | 713 | 799 | 787 | 677 | 777 |
+| load GB/s in spin arm | 1,097 | 1,211 | 1,224 | 1,098 | 1,210 |
+
+## level hi: victim GB/s on/alone raw (/spin); spin = time on/alone; clk = in-burst MHz
+| victim | hi_p000 | hi_p025 | hi_p050 | hi_p100 | hi_pI |
+|--|--:|--:|--:|--:|--:|
+| spin | 1.004 | 1.004 | 1.004 | 1.004 | 1.006 |
+| clk | 1,979 | 1,980 | 1,979 | 1,979 | 1,979 |
+| vI | 0.767 (0.771) | 0.806 (0.810) | 0.844 (0.847) | 0.758 (0.762) | 0.843 (0.848) |
+| a8x4 | 0.809 (0.812) | 0.828 (0.832) | 0.865 (0.869) | 0.784 (0.788) | 0.870 (0.875) |
+| load GB/s alone | 1,631 | 1,764 | 1,798 | 1,647 | 1,790 |
+| load GB/s in vI arm | 1,087 | 1,222 | 1,279 | 1,066 | 1,278 |
+| load GB/s in a8x4 arm | 1,035 | 1,155 | 1,152 | 997 | 1,146 |
+| load GB/s in spin arm | 1,629 | 1,762 | 1,798 | 1,644 | 1,787 |
+
+## per-rep raw (spread), off/alone, n_on, 0x4 cap, smi min MHz, reasons
+  a8x4|hi_p000: raw 0.809 off 1.001 n_on [53] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  a8x4|hi_p025: raw 0.828 off 1.000 n_on [55] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  a8x4|hi_p050: raw 0.865 off 1.000 n_on [57] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  a8x4|hi_p100: raw 0.784 off 1.000 n_on [52] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  a8x4|hi_pI: raw 0.870 off 1.002 n_on [57] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  a8x4|lo_p000: raw 0.879 off 1.000 n_on [57] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  a8x4|lo_p025: raw 0.902 off 1.002 n_on [59] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  a8x4|lo_p050: raw 0.911 off 1.000 n_on [59] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  a8x4|lo_p100: raw 0.849 off 1.000 n_on [55] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  a8x4|lo_pI: raw 0.913 off 1.003 n_on [60] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  spin|hi_p000: raw 0.996 off 1.000 n_on [47] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  spin|hi_p025: raw 0.996 off 1.000 n_on [47] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  spin|hi_p050: raw 0.996 off 1.000 n_on [47] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  spin|hi_p100: raw 0.996 off 1.000 n_on [48] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  spin|hi_pI: raw 0.994 off 1.004 n_on [47] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  spin|lo_p000: raw 0.996 off 1.000 n_on [48] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  spin|lo_p025: raw 0.996 off 1.000 n_on [48] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  spin|lo_p050: raw 0.995 off 1.003 n_on [48] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  spin|lo_p100: raw 0.996 off 1.000 n_on [48] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  spin|lo_pI: raw 0.996 off 1.000 n_on [48] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  vI|hi_p000: raw 0.767 off 1.002 n_on [50] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  vI|hi_p025: raw 0.806 off 1.002 n_on [52] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  vI|hi_p050: raw 0.844 off 1.001 n_on [55] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  vI|hi_p100: raw 0.758 off 1.001 n_on [49] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  vI|hi_pI: raw 0.843 off 1.001 n_on [55] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  vI|lo_p000: raw 0.857 off 1.000 n_on [56] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  vI|lo_p025: raw 0.881 off 1.002 n_on [57] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  vI|lo_p050: raw 0.893 off 1.001 n_on [58] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  vI|lo_p100: raw 0.836 off 1.000 n_on [54] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+  vI|lo_pI: raw 0.892 off 1.002 n_on [58] cap False smi_min 1980.0 reasons ['0x0000000000000000']
+
+## decision (pre-registered; primary level lo, raw decides, /spin shown)
+{
+ "level": "lo",
+ "R_shared": 0.8927468528772923,
+ "R_shared_norm": 0.8970074188942824,
+ "p000": {
+  "R": 0.856861546871194,
+  "R_norm": 0.8602707606612424,
+  "improvement": -0.3345851097967514,
+  "improvement_norm": -0.3566922766537067,
+  "load_alone": 1098,
+  "load_drop": 0.1029411764705882,
+  "inarm_ratio": 0.852017937219731
+ },
+ "p025": {
+  "R": 0.8806901639159537,
+  "R_norm": 0.88393095069148,
+  "improvement": -0.11241338165624745,
+  "improvement_norm": -0.12696514702724015,
+  "load_alone": 1212,
+  "load_drop": 0.009803921568627416,
+  "inarm_ratio": 0.9820627802690582
+ },
+ "p100": {
+  "R": 0.8363981761142655,
+  "R_norm": 0.8393897429453011,
+  "improvement": -0.5253801708826183,
+  "improvement_norm": -0.5594352071809823,
+  "load_alone": 1100,
+  "load_drop": 0.10130718954248363,
+  "inarm_ratio": 0.8251121076233184
+ },
+ "pI": {
+  "R": 0.8917262985094139,
+  "R_norm": 0.8953201810724145,
+  "improvement": -0.009515379224357778,
+  "improvement_norm": -0.016382129700545905,
+  "load_alone": 1208,
+  "load_drop": 0.013071895424836555,
+  "inarm_ratio": 0.992152466367713
+ },
+ "verdict_f0": "FAIL"
+}
+{
+ "level": "hi",
+ "R_shared": 0.8437550866369501,
+ "R_shared_norm": 0.8472339093456986,
+ "p000": {
+  "R": 0.7673917612351374,
+  "R_norm": 0.7708088564456063,
+  "improvement": -0.48874119328528304,
+  "improvement_norm": -0.5002749796945237,
+  "load_alone": 1631,
+  "load_drop": 0.09288097886540603,
+  "inarm_ratio": 0.8498827208756842
+ },
+ "p025": {
+  "R": 0.8061223107498967,
+  "R_norm": 0.8095124619432463,
+  "improvement": -0.24085760667043318,
+  "improvement_norm": -0.2469229083554493,
+  "load_alone": 1764,
+  "load_drop": 0.018909899888765347,
+  "inarm_ratio": 0.9554339327599687
+ },
+ "p100": {
+  "R": 0.7582715429406932,
+  "R_norm": 0.7615698779024263,
+  "improvement": -0.547112490616752,
+  "improvement_norm": -0.5607529202087387,
+  "load_alone": 1647,
+  "load_drop": 0.08398220244716348,
+  "inarm_ratio": 0.8334636434714621
+ },
+ "pI": {
+  "R": 0.8429465118896815,
+  "R_norm": 0.8478469726515673,
+  "improvement": -0.005175046853460032,
+  "improvement_norm": 0.004013084993160891,
+  "load_alone": 1790,
+  "load_drop": 0.004449388209121219,
+  "inarm_ratio": 0.9992181391712275
+ },
+ "verdict_f0": "FAIL"
+}

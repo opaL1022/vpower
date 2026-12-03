@@ -1,0 +1,135 @@
+== node 25a-hgpn018 2026-12-04T00:22:36+08:00 smoke=1
+   2a34c15ab7a7ad061aed7b110bb3461a  /work/<user>/vp/rl/yld_rl.py
+   0c9451eacca2c80a2f5125a4b696f919  /work/<user>/vp/rl/yld_rl_k.cu
+   570329973dfb63aa59d31109bc0aff07  /work/<user>/vp/rl/x3_v6.cu
+   4fbf5b5395a9db16db5d249b5a50435a  /work/<user>/vp/rl/x3_v6py.py
+   8332596953ddf3f848bc2d50fb854efc  /work/<user>/vp/rl/health2.py
+NVIDIA H200, GPU-e45352f4-d888-790b-b750-924652154a18, 580.65.06, 37, 77.98 W, 345 MHz, 0x0000000000000001
+== yld_rl_k.so rc=0
+== x3_v6.so rc=0
+== yld_rl 00:23:29
+   rc=0 arms 57
+   yld_rl: NSM 132, smoke True, secs 0.2/0.15, reps 1, caps [1800.0, 1400.0, 1100.0, 800.0, 500.0], budget 150.0
+   green: decode 40 SM [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57]; prefill 92 SM
+   tprobe: {"kind": "tprobe", "timer_min_delta_ns": 32, "nanosleep": [[250, 256], [500, 496], [1000, 990], [2000, 1984], [4000, 4096], [8000, 7936], [16000, 15872], [32000, 32768]]}
+   victim v6_128: ok (536870912 B/call)
+   v6_128 vs FA3 max_rel 3.88e-03
+   decode routing: dump, 112 distinct experts in 128 rows
+   Config file not found at /home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_7_1/E=128,N=768,device_name=NVIDIA_H200,dtype=fp8_w8a8,block_shape=[128, 128].json. Fallback to triton version 3.2.0 and use MoE kernel config from /home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner
+   Down MoE config file not found at /home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_7_1/E=128,N=768,device_name=NVIDIA_H200,dtype=fp8_w8a8,block_shape=[128, 128]_down.json; reusing the tuned up-projection config without TMA. Performance might be sub-optimal.
+   victim moe_128: ok (528482304 B/call)
+   spin iters 27191
+   victim spin: graph of 8 calls (eager 196.4 us)
+   victim s8x4: graph of 22 calls (eager 69.6 us, 3858 GB/s eager)
+   victim v6_128: graph of 9 calls (eager 174.2 us, 3082 GB/s eager)
+   victim moe_128: graph of 4 calls (eager 383.5 us, 1378 GB/s eager)
+   cap c1800: target 1800, first 1776 GB/s -> nominal 1825 -> 1801 GB/s alone (q 6609.2 ns/iter/warp)
+   cap c1400: target 1400, first 1386 GB/s -> nominal 1414 -> 1401 GB/s alone (q 8525.1 ns/iter/warp)
+   cap c1100: target 1100, first 1090 GB/s -> nominal 1110 -> 1102 GB/s alone (q 10864.9 ns/iter/warp)
+   cap c0800: target 800, first 795 GB/s -> nominal 805 -> 801 GB/s alone (q 14972.3 ns/iter/warp)
+   cap c0500: target 500, first 498 GB/s -> nominal 502 -> 500 GB/s alone (q 24010.3 ns/iter/warp)
+   pstr calibration (blocks/SM, U) -> GB/s alone: (1, 1):947, (2, 1):1808, (4, 1):3161, (1, 4):2642; using (2, 1)
+   load inf: call 269 us (3990 GB/s alone eager), graph of 30 = 7.98 ms
+   load c99k: call 268 us (4010 GB/s alone eager), graph of 30 = 7.97 ms
+   load c1800: call 596 us (1801 GB/s alone eager), graph of 13 = 7.71 ms
+   load c1400: call 766 us (1401 GB/s alone eager), graph of 10 = 7.63 ms
+   load c1100: call 977 us (1099 GB/s alone eager), graph of 8 = 7.78 ms
+   load c0800: call 1346 us (798 GB/s alone eager), graph of 6 = 8.04 ms
+   load c0500: call 2148 us (500 GB/s alone eager), graph of 4 = 8.59 ms
+   load pstr: call 594 us (1807 GB/s alone eager), graph of 13 = 7.68 ms
+   anchor gate: s8x4 4047 GB/s (anchor 4044, +0.1%) -> ok True
+   == rep 0 00:23:53 (21 s)
+   yrl done 32 s, skipped 0 arms (budget 150 s)
+== an rc=0
+partition: {"groups_decode": [0, 1, 2, 3, 4], "groups_prefill": [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], "ND": 40, "NP": 92, "decode_smids": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57], "n_prefill_smids": 92, "overlap": []}
+tprobe: {"timer_min_delta_ns": 32, "nanosleep": [[250, 256], [500, 496], [1000, 990], [2000, 1984], [4000, 4096], [8000, 7936], [16000, 15872], [32000, 32768]]}
+gate: {"s8x4_GBs": 4047, "anchor": 4044.0, "ok": true, "smoke": true}
+
+== loads (pressurer alone): target, nominal cap, achieved eager alone, alone in-burst (median of reps), q ns/iter/warp
+  inf    target —, nominal 0.0, first —, eager 3990, in-burst alone 4,035 (spread 0), q — 
+  c99k   target —, nominal 99000.0, first —, eager 4010, in-burst alone 4,046 (spread 0), q — 
+  c1800  target 1800.0, nominal 1824.5, first 1776, eager 1801, in-burst alone 1,811 (spread 0), q 6609.2 
+  c1400  target 1400.0, nominal 1414.5, first 1386, eager 1401, in-burst alone 1,408 (spread 0), q 8525.1 
+  c1100  target 1100.0, nominal 1109.9, first 1090, eager 1099, in-burst alone 1,104 (spread 0), q 10864.9 
+  c0800  target 800.0, nominal 805.4, first 795, eager 798, in-burst alone 801 (spread 0), q 14972.3 
+  c0500  target 500.0, nominal 502.2, first 498, eager 500, in-burst alone 500 (spread 0), q 24010.3 
+  pstr   target —, nominal —, first —, eager 1807, in-burst alone 1,817 (spread 0), q — bu [2, 1]
+  pacing-code overhead (c99k / inf alone): 1.003
+
+== clock / power per load: spin on/alone, clk MHz_on (median of reps), nvidia-smi min MHz over all arms, any 0x4
+  none   spin 1.000  clk 1979 MHz  smi_min 1980  0x4 False
+  inf    spin 1.018  clk 1980 MHz  smi_min 1980  0x4 False
+  c99k   spin 1.018  clk 1980 MHz  smi_min 1980  0x4 False
+  c1800  spin 1.005  clk 1976 MHz  smi_min 1980  0x4 False
+  c1400  spin 1.003  clk 1979 MHz  smi_min 1980  0x4 False
+  c1100  spin 1.004  clk 1976 MHz  smi_min 1980  0x4 False
+  c0800  spin 1.003  clk 1977 MHz  smi_min 1980  0x4 False
+  c0500  spin 1.002  clk 1979 MHz  smi_min 1980  0x4 False
+  pstr   spin 1.003  clk 1980 MHz  smi_min 1980  0x4 False
+
+== victim s8x4: alone 4,043 GB/s (spread 0)
+  load    P alone   GB/s on/alone raw (÷spin) [spread]    V on  P in-arm   total  n_on
+  inf       4,035          0.344 (0.350) [0.000]   1,391     3,204   4,595    22
+  c99k      4,046          0.348 (0.355) [0.000]   1,408     3,192   4,600    22
+  c1800     1,811          0.627 (0.630) [0.000]   2,535     1,801   4,336    32
+  c1400     1,408          0.714 (0.716) [0.000]   2,887     1,399   4,286    36
+  c1100     1,104          0.779 (0.782) [0.000]   3,149     1,101   4,250    40
+  c0800       801          0.843 (0.846) [0.000]   3,410       799   4,209    44
+  c0500       500          0.902 (0.904) [0.000]   3,645       500   4,145    50
+  pstr      1,817          0.858 (0.861) [0.000]   3,470       886   4,356    78
+
+== victim v6_128: alone 3,166 GB/s (spread 0)
+  load    P alone   GB/s on/alone raw (÷spin) [spread]    V on  P in-arm   total  n_on
+  inf       4,035          0.420 (0.427) [0.000]   1,329     3,220   4,549    26
+  c99k      4,046          0.421 (0.429) [0.000]   1,334     3,209   4,543    26
+  c1800     1,811          0.696 (0.699) [0.000]   2,205     1,806   4,011    35
+  c1400     1,408          0.751 (0.754) [0.000]   2,378     1,404   3,782    38
+  c1100     1,104          0.802 (0.805) [0.000]   2,539     1,102   3,641    39
+  c0800       801          0.849 (0.851) [0.000]   2,688       799   3,487    41
+  c0500       500          0.903 (0.906) [0.000]   2,860       500   3,360    48
+  pstr      1,817          0.882 (0.884) [0.000]   2,793     1,142   3,935    68
+
+== victim moe_128: alone 1,940 GB/s (spread 0)
+  load    P alone   GB/s on/alone raw (÷spin) [spread]    V on  P in-arm   total  n_on
+  inf       4,035          0.415 (0.423) [0.000]     805     3,515   4,320    33
+  c99k      4,046          0.421 (0.429) [0.000]     817     3,499   4,316    33
+  c1800     1,811          0.753 (0.756) [0.000]   1,461     1,808   3,269    52
+  c1400     1,408          0.811 (0.813) [0.000]   1,573     1,405   2,978    56
+  c1100     1,104          0.852 (0.855) [0.000]   1,652     1,102   2,754    58
+  c0800       801          0.895 (0.897) [0.000]   1,736       799   2,535    62
+  c0500       500          0.923 (0.925) [0.000]   1,791       500   2,291    69
+  pstr      1,817          0.929 (0.931) [0.000]   1,802     1,392   3,194    82
+
+== pre-registered verdict (primary victim s8x4; others reported the same way, byte counts estimated for v6/moe)
+-- s8x4  (PRIMARY): unlimited on/alone 0.344, total 4,595 (victim 1,391 + pressurer 3,204)
+   c1800: on/alone 0.627, total 4,336 = 0.944 x unlimited (reps [0.944]) -> WORSE
+   c1400: on/alone 0.714, total 4,286 = 0.933 x unlimited (reps [0.933]) -> WORSE
+   c1100: on/alone 0.779, total 4,250 = 0.925 x unlimited (reps [0.925]) -> WORSE
+   c0800: on/alone 0.843, total 4,209 = 0.916 x unlimited (reps [0.916]) -> WORSE
+   c0500: on/alone 0.902, total 4,145 = 0.902 x unlimited (reps [0.902]) -> WORSE
+   VERDICT (s8x4): 比純重新分配差（限流讓合計變少）：['c1800', 'c1400', 'c1100', 'c0800', 'c0500']
+   exchange rate (dV / -dP, in-arm): inf->c1800: +0.82, c1800->c1400: +0.87, c1400->c1100: +0.88, c1100->c0800: +0.86, c0800->c0500: +0.79
+   half loss: unlimited loss 0.656; first cap with loss <= 0.328 is c1400 (loss 0.286); pressurer alone 1,408 vs 4,035 GB/s -> pressurer time x2.87 alone; in-arm 1,399 vs 3,204
+   half loss (linear interpolation c1800..c1400, inferred): pressurer alone ~1,603 GB/s, time x2.52
+-- v6_128  (estimate): unlimited on/alone 0.420, total 4,549 (victim 1,329 + pressurer 3,220)
+   c1800: on/alone 0.696, total 4,011 = 0.882 x unlimited (reps [0.882]) -> WORSE
+   c1400: on/alone 0.751, total 3,782 = 0.831 x unlimited (reps [0.831]) -> WORSE
+   c1100: on/alone 0.802, total 3,641 = 0.800 x unlimited (reps [0.8]) -> WORSE
+   c0800: on/alone 0.849, total 3,487 = 0.766 x unlimited (reps [0.766]) -> WORSE
+   c0500: on/alone 0.903, total 3,360 = 0.739 x unlimited (reps [0.739]) -> WORSE
+   exchange rate (dV / -dP, in-arm): inf->c1800: +0.62, c1800->c1400: +0.43, c1400->c1100: +0.53, c1100->c0800: +0.49, c0800->c0500: +0.58
+   half loss: unlimited loss 0.580; first cap with loss <= 0.290 is c1400 (loss 0.249); pressurer alone 1,408 vs 4,035 GB/s -> pressurer time x2.87 alone; in-arm 1,404 vs 3,220
+   half loss (linear interpolation c1800..c1400, inferred): pressurer alone ~1,711 GB/s, time x2.36
+-- moe_128  (estimate): unlimited on/alone 0.415, total 4,320 (victim 805 + pressurer 3,515)
+   c1800: on/alone 0.753, total 3,269 = 0.757 x unlimited (reps [0.757]) -> WORSE
+   c1400: on/alone 0.811, total 2,978 = 0.689 x unlimited (reps [0.689]) -> WORSE
+   c1100: on/alone 0.852, total 2,754 = 0.638 x unlimited (reps [0.638]) -> WORSE
+   c0800: on/alone 0.895, total 2,535 = 0.587 x unlimited (reps [0.587]) -> WORSE
+   c0500: on/alone 0.923, total 2,291 = 0.530 x unlimited (reps [0.53]) -> WORSE
+   exchange rate (dV / -dP, in-arm): inf->c1800: +0.38, c1800->c1400: +0.28, c1400->c1100: +0.26, c1100->c0800: +0.28, c0800->c0500: +0.18
+   half loss: unlimited loss 0.585; first cap with loss <= 0.292 is c1800 (loss 0.247); pressurer alone 1,811 vs 4,035 GB/s -> pressurer time x2.23 alone; in-arm 1,808 vs 3,515
+   half loss (linear interpolation inf..c1800, inferred): pressurer alone ~2,109 GB/s, time x1.91
+
+== pstr (lighter kernel) vs c1800 (token bucket), s8x4: on/alone 0.858 vs 0.627; P alone 1,817 vs 1,811; P in-arm 886 vs 1,801; total 4,356 vs 4,336  (911704 s8x4|pstr: 0.86 = 1/1.165 raw, cross-job)
+76K	/work/<user>/vp/rl/yk9s_962012
+== done 2026-12-04T00:24:06+08:00

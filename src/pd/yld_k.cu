@@ -186,3 +186,94 @@ extern "C" int yk_clk(void* s, int iters, unsigned long long* out, int idx) {
     k_clk<<<1, 32, 0, (cudaStream_t)s>>>(iters, out, idx);
     return (int)cudaGetLastError();
 }
+
+// ---- added 2026-12-03 for yld_mp.py (H200 L2/HBM memory-affinity partitions: recover the 4 KB "color", then stream by color);
+//      existing kernels unchanged.
+__device__ __forceinline__ unsigned yk_smid() { unsigned s; asm volatile("mov.u32 %0, %%smid;" : "=r"(s)); return s; }
+// yk_mp_lat: DRAM-cold load latency per 4 KB chunk, measured from ONE SM (tsm >= 0) or from every SM (tsm < 0, SM s probes
+// chunks[s*per_sm ...]). One block per SM claims the role through claim[smid] (atomicCAS); every other block exits. Inside the
+// claiming block, lane 0 of each warp walks its share of the chunks; for each chunk it loads nl different 128-B lines
+// (line k = (lines >> 5k) & 31, so different SMs/passes can use disjoint lines and never hit L2), each load timed with clock64
+// around an ld.global.cg whose value is stored to volatile shared memory before the second clock read (forces the wait);
+// the next address depends on the loaded value through `zero` (= 0 at runtime). out[chunk] = min over the nl loads (cycles,
+// saturates at 65535): the min drops the first-touch TLB miss of a 2 MB page.
+__global__ void k_mp_lat(const unsigned char* __restrict__ base, const int* __restrict__ chunks, int n, int per_sm, int tsm,
+                         int lines, int nl, unsigned short* out, int* claim, unsigned zero) {
+    unsigned sm = yk_smid();
+    if (tsm >= 0 && sm != (unsigned)tsm) return;
+    __shared__ int ok;
+    __shared__ volatile unsigned sink[32];
+    if (threadIdx.x == 0) ok = (atomicCAS(&claim[sm], 0, 1) == 0);
+    __syncthreads();
+    if (!ok) return;
+    int lane = threadIdx.x & 31, w = threadIdx.x >> 5, W = blockDim.x >> 5;
+    if (lane) return;
+    const int* my = tsm >= 0 ? chunks : chunks + (size_t)sm * per_sm;
+    unsigned short* o = tsm >= 0 ? out : out + (size_t)sm * per_sm;
+    int cnt = tsm >= 0 ? n : per_sm;
+    unsigned v = 0;
+    for (int i = w; i < cnt; i += W) {
+        long long c = my[i];
+        unsigned best = 0xffffffffu;
+        for (int k = 0; k < nl; ++k) {
+            const unsigned* p = (const unsigned*)(base + c * 4096 + ((lines >> (5 * k)) & 31) * 128 + (v & zero));
+            long long t0 = clock64();
+            asm volatile("ld.global.cg.u32 %0, [%1];" : "=r"(v) : "l"(p) : "memory");
+            sink[w] = v;
+            long long t1 = clock64();
+            unsigned d = (unsigned)(t1 - t0);
+            best = d < best ? d : best;
+        }
+        o[i] = (unsigned short)(best > 65535u ? 65535u : best);
+    }
+}
+extern "C" int yk_mp_lat(void* s, int grid, int warps, const void* base, const int* chunks, int n, int per_sm, int tsm,
+                         int lines, int nl, unsigned short* out, int* claim) {
+    k_mp_lat<<<grid, 32 * warps, 0, (cudaStream_t)s>>>((const unsigned char*)base, chunks, n, per_sm, tsm, lines, nl, out, claim, 0u);
+    return (int)cudaGetLastError();
+}
+// yk_smids: every block records its %smid (out[blockIdx.x]) -> which SMs a (green-context) stream can run on.
+__global__ void k_smids(int* out) { if (threadIdx.x == 0) out[blockIdx.x] = (int)yk_smid(); }
+extern "C" int yk_smids(void* s, int grid, int* out) {
+    k_smids<<<grid, 32, 0, (cudaStream_t)s>>>(out);
+    return (int)cudaGetLastError();
+}
+// yk_ctab: 16-byte streaming read of the 4 KB chunks listed in tab[0..n) (chunk index relative to base). One block (256 thr)
+// reads one whole chunk per load (thread t -> bytes 16t..16t+15), U chunks in flight per thread.
+//   ctr == NULL: static split, block b takes tab entries b*U, b*U + grid*U, ... (same shape as yk_stream_u)
+//   ctr != NULL: dynamic split through atomicAdd(ctr, U) (ctr must be zeroed before each call); with allow != NULL, blocks on
+//                SMs with allow[smid] == 0 exit at once, so only the allowed SMs (B blocks each) do the work.
+template <int U>
+__global__ void __launch_bounds__(256) k_ctab(const uint4* __restrict__ base, const int* __restrict__ tab, int n,
+                                               const int* __restrict__ allow, unsigned* ctr, unsigned* out) {
+    if (allow && !allow[yk_smid()]) return;
+    unsigned acc = 0;
+    __shared__ int s_i;
+    int i = blockIdx.x * U;
+    const int step = gridDim.x * U;
+    while (true) {
+        if (ctr) {
+            __syncthreads();
+            if (threadIdx.x == 0) s_i = (int)atomicAdd(ctr, (unsigned)U);
+            __syncthreads();
+            i = s_i;
+        }
+        if (i >= n) break;
+        uint4 v[U];
+#pragma unroll
+        for (int u = 0; u < U; ++u) {
+            int c = (i + u < n) ? tab[i + u] : tab[i];
+            v[u] = ld16<0>(base + (size_t)c * 256 + threadIdx.x, 0);
+        }
+#pragma unroll
+        for (int u = 0; u < U; ++u) acc += v[u].x ^ v[u].y ^ v[u].z ^ v[u].w;
+        if (!ctr) i += step;
+    }
+    if (acc == 0x9e3779b9u) out[3] = acc;
+}
+extern "C" int yk_ctab(void* s, int unroll, int blocks, const void* base, const int* tab, int n, const int* allow, unsigned* ctr, unsigned* out) {
+    cudaStream_t st = (cudaStream_t)s;
+    if (unroll == 1) k_ctab<1><<<blocks, 256, 0, st>>>((const uint4*)base, tab, n, allow, ctr, out);
+    else k_ctab<4><<<blocks, 256, 0, st>>>((const uint4*)base, tab, n, allow, ctr, out);
+    return (int)cudaGetLastError();
+}

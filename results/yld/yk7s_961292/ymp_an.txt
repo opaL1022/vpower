@@ -1,0 +1,80 @@
+## Q1
+  SMA: 0
+  SMB: 82
+  t_passA_s: 0.024149417877197266
+  consistent: 0.9992027282714844
+  n_side0: 66
+  n_side1: 66
+  pages: 1024
+  page_frac0_median: 0.5
+  page_frac0_p1_p99: [0.4980392156862745, 0.5019607843137255]
+  pages_within_0p45_0p55: 1.0
+  mask_low_bits12_20: 175
+  page_pattern_linear_match_median: 0.5
+  pages_pattern_linear_ge_0p99: 0.0
+  color0_frac: 0.4998282016530819
+  base_mod_2MB: 0
+  SM A: thr 605 cyc, near med 518.0 (p5-p95 [501.0, 542.0]), far med 692.0 (p5-p95 [658.0, 726.0]), gap 174, near frac 0.499, ambiguous 0.0074
+  SM B: thr 602 cyc, near med 516.0 (p5-p95 [485.0, 553.0]), far med 695.0 (p5-p95 [642.0, 732.0]), gap 179, near frac 0.500, ambiguous 0.0586
+  side 0 (A's) smids: [0, 1, 8, 9, 10, 11, 12, 13, 16, 17, 24, 25, 26, 27, 28, 29, 32, 33, 40, 41, 42, 43, 44, 45, 48, 49, 56, 57, 58, 59, 60, 61, 70, 71, 72, 73, 74, 75, 84, 85, 86, 87, 88, 89, 98, 99, 100, 101, 102, 103, 112, 113, 114, 115, 116, 117, 120, 121, 124, 125, 126, 127, 128, 129, 130, 131]
+  side 1 smids: [2, 3, 4, 5, 6, 7, 14, 15, 18, 19, 20, 21, 22, 23, 30, 31, 34, 35, 36, 37, 38, 39, 46, 47, 50, 51, 52, 53, 54, 55, 62, 63, 64, 65, 66, 67, 68, 69, 76, 77, 78, 79, 80, 81, 82, 83, 90, 91, 92, 93, 94, 95, 96, 97, 104, 105, 106, 107, 108, 109, 110, 111, 118, 119, 122, 123]
+  |gap| range same side 160-196, other side 166-190 cycles
+
+## partition P0: side 0, decode groups [0, 4, 5, 6, 11], ND 40 (40 on side, pure True), NP 92 (far side 66, near side 26)
+  load calibration: lo [1, 4] hi [8, 4] pstr [2, 1]; alone GB/s per load (eager): {'lo_pI': 1704, 'lo_pN': 1486, 'lo_pF': 1585, 'lo_pFo': 915, 'hi_pI': 3329, 'hi_pN': 1623, 'hi_pF': 2207, 'hi_pFo': 2145, 'lo_pstr': 1748}
+
+  Q2 alone (median over reps):
+  | victim | GB/s alone | / vI | t_alone us | MHz (clk) |
+  |--|--:|--:|--:|--:|
+  | a8x4 | 2292 | 0.990 | 29.3 | - |
+  | vN | 2135 | 0.922 | 31.4 | - |
+  | vX | 2307 | 0.996 | 29.1 | - |
+  | vI | 2316 | 1.000 | 29.0 | - |
+  | vF | 1231 | 0.531 | 54.5 | - |
+  | spin | - | - | 194.1 | - |
+  | clk | - | - | 448.8 | 2 |
+
+  Q3 victim GB/s on/alone, raw (/spin); spin & clk rows: time on/alone and in-burst MHz; last row: load GB/s in arm with victim vN / alone
+  | victim | lo_pI | lo_pN | lo_pF | lo_pFo | lo_pstr | hi_pI | hi_pN | hi_pF | hi_pFo |
+  |--|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+  | spin | 1.004 | 1.004 | 1.004 | 1.001 | 1.003 | 1.009 | 1.016 | 1.017 | 1.005 |
+  | clk | 2 MHz | 2 MHz | 2 MHz | 2 MHz | 2 MHz | 2 MHz | 2 MHz | 2 MHz | 2 MHz |
+  | a8x4 | 0.939 (0.942) | - | - | - | 0.934 (0.937) | - | - | - | - |
+  | vI | 0.932 (0.935) | 0.989 (0.993) | 0.870 (0.873) | 0.989 (0.989) | 0.925 (0.928) | 0.605 (0.611) | 0.476 (0.483) | 0.395 (0.402) | 0.717 (0.720) |
+  | vN | 0.869 (0.872) | 0.768 (0.771) | 0.990 (0.994) | 0.995 (0.996) | 0.867 (0.869) | 0.468 (0.473) | 0.420 (0.427) | 0.783 (0.797) | 0.955 (0.960) |
+  | vF | 0.958 (0.961) | 0.996 (1.000) | 0.921 (0.925) | 0.979 (0.980) | 0.955 (0.958) | 0.748 (0.755) | 0.864 (0.879) | 0.500 (0.508) | 0.781 (0.784) |
+  | load GB/s (w/ vN / alone) | 719 / 1737 | 635 / 1515 | 1085 / 1608 | 733 / 932 | 720 / 1790 | 2677 / 3451 | 1399 / 1653 | 2239 / 2267 | 2193 / 2232 |
+
+  per-rep raw (spread), off/alone, n_on, cap:
+    a8x4|lo_pI: raw 0.939 off 0.997 n_on [33] cap False
+    a8x4|lo_pstr: raw 0.934 off 0.996 n_on [64] cap False
+    vF|hi_pF: raw 0.500 off 1.000 n_on [30] cap False
+    vF|hi_pFo: raw 0.781 off 1.000 n_on [48] cap False
+    vF|hi_pI: raw 0.748 off 1.003 n_on [45] cap False
+    vF|hi_pN: raw 0.864 off 0.999 n_on [42] cap False
+    vF|lo_pF: raw 0.921 off 1.004 n_on [88] cap False
+    vF|lo_pFo: raw 0.979 off 1.000 n_on [60] cap False
+    vF|lo_pI: raw 0.958 off 1.000 n_on [93] cap False
+    vF|lo_pN: raw 0.996 off 1.000 n_on [61] cap False
+    vF|lo_pstr: raw 0.955 off 1.004 n_on [89] cap False
+    vI|hi_pF: raw 0.395 off 1.000 n_on [25] cap False
+    vI|hi_pFo: raw 0.717 off 1.000 n_on [45] cap False
+    vI|hi_pI: raw 0.605 off 1.000 n_on [35] cap False
+    vI|hi_pN: raw 0.476 off 1.000 n_on [25] cap False
+    vI|lo_pF: raw 0.870 off 1.000 n_on [56] cap False
+    vI|lo_pFo: raw 0.989 off 1.000 n_on [62] cap False
+    vI|lo_pI: raw 0.932 off 1.000 n_on [60] cap False
+    vI|lo_pN: raw 0.989 off 0.999 n_on [62] cap False
+    vI|lo_pstr: raw 0.925 off 1.000 n_on [58] cap False
+    vN|hi_pF: raw 0.783 off 1.000 n_on [41] cap False
+    vN|hi_pFo: raw 0.955 off 1.000 n_on [50] cap False
+    vN|hi_pI: raw 0.468 off 1.000 n_on [29] cap False
+    vN|hi_pN: raw 0.420 off 1.000 n_on [25] cap False
+    vN|lo_pF: raw 0.990 off 1.000 n_on [60] cap False
+    vN|lo_pFo: raw 0.995 off 1.000 n_on [61] cap False
+    vN|lo_pI: raw 0.869 off 1.000 n_on [56] cap False
+    vN|lo_pN: raw 0.768 off 1.000 n_on [49] cap False
+    vN|lo_pstr: raw 0.867 off 1.000 n_on [57] cap False
+
+## Q4 decision inputs (pre-registered: main = P0, lo level primary; /spin for the >= 0.97 test)
+  P0: {"single_loss_near": 0.07815171408643984, "single_loss_far": 0.46855479797807154, "shared_loss": {"lo": 0.06833258300444522, "hi": 0.3946102755086035}, "separated": {"lo": {"vN_pF": 0.9904878738265418, "vN_pF_norm": 0.994008667120288, "vN_pFo": 0.9950027861062813, "vN_pFo_norm": 0.9958126878329294, "vN_pN": 0.768346908766716, "vI_pI": 0.9316674169955548}, "hi": {"vN_pF": 0.7831579019623347, "vN_pF_norm": 0.7966008189427694, "vN_pFo": 0.9553273925942727, "vN_pFo_norm": 0.9597271597670706, "vN_pN": 0.41992113914434503, "vI_pI": 0.6053897244913965}}, "pure": true}

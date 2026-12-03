@@ -5382,6 +5382,75 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 - 第 3 點「受害者吃不下讓出的頻寬」的機制沒有直接量（沒有量受害者在途深度或延遲）。
 - **SU**：962006 20 s、962012 93 s、962035 260 s，billing 2 → (20＋93＋260) ÷ 3600 × 2 × 5 ≈ 1.04 SU。
 
+## 只切流量（續）：真實 fused_moe 施壓者用 SM 數間接限流（2026-12-04；`jobs/yk10.job.sh` E1）
+
+**問題。** 上一節（yk9，962035）只用串流型施壓者，結論是「限流比純重新分配差」，而且串流施壓者本來就沒有「搶頻寬時的浪費」（不限流時兩者合計 4.6 TB/s，高於任一方單跑的 4.04）。但真實 prefill 的 fused_moe（pmoe）下，911704 量到 s8x4＋pmoe 合計只有約 3.4 TB/s，低於 s8x4 單跑的 4.04 TB/s。所以 pmoe 下也許有浪費可以拿回來，這是缺口。真實 fused_moe 不改 Triton 就沒辦法在 kernel 內做 token bucket，這裡改成**限制施壓者的 SM 數**，間接壓低它的流量。問兩件事：(1) 合計 GB/s 會不會隨限流上升（＝拿回浪費）；(2) 受害者比值對「施壓者實際送出的流量」，是否和串流施壓者落在同一條曲線。
+
+### 預先登記（送 job 前寫下，commit 時間為證）
+
+- **程式（都是新檔；`yld_rl.py`、`yld_rl_k.cu`、`yld_lat.py`、`yld_k.cu` 不改）。** `src/pd/yld_pm.py`（driver，量具機制照抄 `yld_rl.py`）、`src/pd/yld_pm_ncu.py`（ncu 量 pmoe 每次呼叫的 DRAM byte）、`src/pd/yld_pm_an.py`（分析）。kernel 直接用 `yld_rl_k.cu`（未改）。投遞 `jobs/yk10.job.sh`（`-J yk10`，cpus 2，`--time` 25 分，exclude 與健康檢查照 yk9）。nano4 上全部放在 `/work/$USER/vp/gap/`（700），`x3_v6.cu`／`x3_v6py.py`／`health2.py`／`yld_k.cu`／`yld_rl_k.cu`／`vp_Y.so` 都是凍結副本（md5 記在 slurm.out 開頭）。
+- **分區。** decode＝8-SM 組 0–4（同 911704／962035），所有臂共用同一個 decode green context。施壓者從組 5 往上取：pm92＝組 5–15＋餘數（92 SM，同 911704／962035 的 prefill 分區），pm64＝組 5–12，pm48＝組 5–10，pm32＝組 5–8，pm16＝組 5–6。每個分區的 smid 都記下；decode 與施壓者分區有重疊就停（exit 6）。施壓者在 HBM／L2 兩側的分布沒有控制，只照實記錄。
+- **負載。**
+  - pmK（K＝92／64／48／32／16）：Triton fused_moe fp8 w8a8 block 128，M＝2048、E 128、top-8 均勻隨機路由、自己一份 604 MB expert 權重（同 911704 的 pmoe，每次呼叫先 copy 輸入）。grid 由 M 決定，SM 少就跑得慢，這就是「間接限流」。每個 K 各錄一個約 8 ms 的 graph（錄在該 K 的 stream 上）。
+  - 串流對照（同 job 的曲線）：`yk_rl` 在 92-SM 分區上的 inf、c1800、c1100、c0500（上限校正一次，方法同 yk9）。
+  - 40 ms ON／60 ms OFF，%globaltimer 探針判 on／off（同 yk9）。
+- **受害者（decode 40 SM）。** spin、clk（burst 內 SM 時脈，clock64／%globaltimer）、s8x4（主受害者）、v6_128、moe_128，同 yk9。
+- **pmoe 的位元組模型（施壓者 GB/s 的分子）。** 兩種都報：
+  - W＝只算 expert 權重，603,979,776 B／次（同 911704 的算法，是下界）。
+  - NCU＝同 job 內用 ncu 量的 DRAM read＋write byte／次（`--cache-control none`，整卡、暖身 3 次後量 2 次取平均；包含每次呼叫的輸入 copy）。ncu 失敗時 NCU＝W，回報時註明。
+  - 施壓者 GB/s＝位元組 ÷ 臂內 burst 期間每次呼叫的時間。
+- **閘門（程式內，在所有負載臂之前）。**
+  1. s8x4 單跑與 4,044 GB/s 差 > 15% → exit 5（同 yk9）。
+  2. s8x4 在 pm92 下的 on/alone 要在 0.60～0.76（911704 是 1/1.477＝0.68）。不在範圍內 → exit 5。這是在檢查本 job 的 pmoe 是否重現 911704。
+  smoke 時兩個閘門都只記錄、不退出。
+- **臂（每輪）。** 受害者 {spin, clk, s8x4, v6_128, moe_128} 各自單跑；受害者 × 負載 {pm92, pm64, pm48, pm32, pm16, inf, c1800, c1100, c0500}；每個負載單跑。共 59 臂；3 輪，每輪順序隨機；負載臂 1.0 s、單跑臂 0.6 s；整體 wall 預算 420 s，超過的臂跳過並計數。
+- **判準 1（主問題；以 s8x4 判，W／NCU 兩種位元組、raw／÷spin 兩種時脈都算）。**
+  - T(K)＝s8x4 on GB/s＋施壓者臂內 GB/s。每輪各自算 T(K)/T(92)。÷spin 版只把受害者 GB/s 乘上 spin 的 on/alone 時間比（施壓者不校正）。
+  - 只在 s8x4 on/alone < 0.97 的 K 判。
+  - **優於純重新分配**：至少一個可判的 K，中位數 ≥ 1.03 且每一輪都 > 1.00。
+  - **比純重新分配差**：沒有 K 算「優於」，至少一個可判 K 的中位數 ≤ 0.97 且每一輪都 < 1.00，同時沒有落在 ±3% 內的 K。
+  - **只是重新分配**：其餘（可判 K 都在 ±3% 內，或方向不一致）。都不可判 → 無判定。
+  - 四種組合（W／NCU × raw／÷spin）判定一致才下結論。只有位元組模型不一致 → 「依位元組模型而定，無判定」；只有時脈校正不一致 → 「時脈混淆，無判定」。
+  - 另報**損益兩平的位元組倍數 k**＝(V_K − V_92) ÷ (P_92,W − P_K,W)：pmoe 真實位元組是 W 的 k 倍時合計剛好不變。ncu 量到的倍數 α＝NCU/W；α < k 才是真的「拿回」。
+  - 另報交換率（相鄰兩檔：受害者多拿的 GB/s ÷ 施壓者讓出的 GB/s，W 與 NCU 各一）。
+- **判準 2（同一條曲線？以 s8x4、NCU 位元組判，W 只報）。** 串流曲線＝同 job 的 inf／c1800／c1100／c0500 四點（x＝施壓者臂內 GB/s，y＝s8x4 on/alone），相鄰兩點線性內插。只判 x 落在串流曲線範圍內的 pmK。
+  - 每個可判 pmK 的 d＝y_pm − y_內插。全部 |d| ≤ 0.05 → **同一條曲線**。
+  - 至少一半的可判點 d < −0.05、且沒有 d > +0.05 → **pmoe 每 GB/s 傷害較大**；反之 → **較小**；其餘 → **混合**。沒有可判點 → 無判定。
+- **時脈。** pmoe 在 911704 讓 burst 內時脈掉到約 1815 MHz，SM 少了可能比較不會撞功耗上限，受害者可能只是因為時脈回升而變好。所以每個負載都跑 spin、clk，raw 與 ÷spin 並列（判準 1 已把兩者都納入）。
+- **範圍（先寫下）。**
+  - 「少給 SM」同時改變了 pmoe 的在途 CTA 數與存取型態，不等於 token bucket。這裡回答的是「用 SM 數限 pmoe 的流量」這個實際可用的旋鈕，不是「pmoe 在任意限流法下」的性質。
+  - pmoe 的 NCU 位元組是整卡量的。SM 少的時候 L2 命中率可能不同，同一個 NCU 值套到所有 K 是近似。
+- **停下回報的條件（不加臂）。** 閘門 1 或 2 不過；ncu 量到的 NCU < W（不合理）；pmK 單跑時間不隨 SM 數單調變長；任何臂的 burst 內 clk 比單跑低 > 5% 或出現 0x4（照實標記，算完再回報）。
+- **smoke。** 先投 `GP_SMOKE=1`（每臂 0.2 s、1 輪、閘門只記錄），只驗管線，數字不引用。量具若要修，寫在本登記下方、送正式 job 前 commit。
+- **SU 預估。** E1＋E2 同一個 job，billing 2：smoke 約 6～7 分（約 1.1 SU），正式約 12～14 分（約 2.2 SU）。
+
+## 只切時間：Tally 型 prefill kernel 切片 vs 有界讓路 Y（2026-12-04；`jobs/yk10.job.sh` E2）
+
+**問題。** 共用 SM 時，persistent 的 FA3 prefill（grid＝SM 數）佔滿 SM，decode kernel 插不進去（M3 的雙峰）。有界讓路 Y（2026-12-01，893717）讓 prefill kernel 自己在每個 tile 檢查旗標、decode 來時退出，decode 尾巴最好、逐位元正確，但 c0 單跑時 prefill FA3 慢 +27%（續跑 launch 的成本），c16384 時尾巴退化。Tally（ASPLOS'25）的另一種做法是把長 kernel 切成固定的小片依序送，片與片之間 decode 就能插入，不需要 kernel 內輪詢。問：切片能不能用比 Y 低的 prefill 單跑代價，換到接近 Y 的 decode 尾巴。
+
+### 預先登記（送 job 前寫下，commit 時間為證）
+
+- **程式（新檔；`yld_bench.py`、`yld_k.cu`、`apply_yld.py` 不改）。** `src/pd/yld_slice.py`：從 `yld_bench.py` 複製，加上切片臂 S<N>、clk 受害者、solo 臂加長並隨機排序、wall 預算。分析 `src/pd/yld_slice_an.py`。Y 用 893717 編好的 `fa3vp/lib/vp_Y.so`（凍結副本，不重編），所以 **Y 與切片在同一個 job、同一個 process 裡比**。
+- **切片方法（S<N>，N＝2／4／8）。** stock FA3 prefill 沿 query 維度切成 N 段依序呼叫：第 j 段是第 [j·n/N, (j+1)·n/N) 列，cache_seqlens＝c＋(j+1)·n/N，causal 是右下對齊，所以每一列看到的 key 與不切時完全相同；`num_splits=1`；輸出寫進同一個 out 的列視圖。n/N（1024／512／256）都是 FA3 hdim128 query tile（128）的倍數。N 段錄在同一個 CUDA graph 裡、送在 prefill stream 上；段與段之間 SM 空出來時，高優先權的 decode stream 先拿到。
+- **正確性閘門。** `--check` 時，每個 prefill 形狀、每個 N，eager 與 graph 兩種都要與 stock 輸出逐位元相同；Y 的強制讓路檢查照 893717。任何一項不過 → 不跑 E2 bench（pre-registered stop），回報。bench 中每第 16 次 prefill 呼叫也逐位元比對。
+- **形狀與臂（同 893717，去掉 sm_margin、green context、NP 臂）。** prefill c:n＝0:2048、4096:2048、16384:2048；decode（stock FA3，高優先權 stream，host 端間隔 U(100, 500) µs 觸發，每臂 400 次）bs:ctx＝32:2048、128:2048、128:8192，另加 clk（1 warp 的 clock64／%globaltimer kernel，量 burst 內 SM 時脈與極小 kernel 的反應時間）。
+  - PD 臂：prefill kind {stock0, Y0, S2, S4, S8} × 3 形狀 × 4 個 decode。
+  - solo prefill 臂：{stock0, Y0, Ymain0, S2, S4, S8} × 3 形狀，每臂 1.5 s（893717 是 1.0 s），每輪隨機順序。
+  - 3 輪；wall 預算 420 s。
+- **量測。** decode：lat p50／p99（ev0→ev1）、react p50／p99（ev0→探針）；比值＝lat p99 ÷ 同一輪 solo_D 的 lat p50（同 893717 的表）。prefill：solo 每次呼叫時間（steady window 的 span ÷ 次數）；o_K＝solo_K ÷ solo_stock0 − 1。雜訊底＝stock0 solo 三輪的全距 ÷ 中位數。
+- **判準（寫死；只在 c0:2048 判，即 (a) 的形狀，也是 Y 代價 +27% 的地方）。**
+  - **切片優於 Y**：存在某個 N，同時滿足
+    (a) o_S ≤ 0.5 × o_Y（兩者都用本 job 的 solo）；
+    (b) 三個 decode 組態都滿足 S 的 lat p99（µs，3 輪中位數）≤ 1.10 × Y 的 lat p99；
+    (c) S 的所有逐位元檢查都過。
+  - 否則判**否**。
+  - c4096、c16384 用同一個公式報，但不判：那裡 Y 的代價只有 +5%／+2%，一半是 2.5%／1%，在雜訊底以下。
+  - 時脈：判定用 raw p99。另列以 clk 校正的比值（比值 × 該 kind 的 burst 內 MHz ÷ solo MHz）；校正後判定翻轉就註明「時脈混淆」。
+- **預期（只是紀錄，不影響判定）。** c0 時 prefill 一次約 85～95 µs，S4 每段約 20～25 µs，反應時間大約是半段到一段，可能接近 Y（react p99 約 23 µs）。但 causal 下前幾段很短、每段只有 128 個 tile（< 132 SM），波形量化與段間空檔會讓單跑變慢，o_S 是否 ≤ 13.5% 不確定。
+- **出乎預期就停下回報，不加臂。** 包括：本 job 的 o_Y（c0）不在 0.15～0.40（893717 是約 +27%，跨 job）；逐位元檢查失敗；stock0 的 decode p99 比值和 893717 差一倍以上。
+- **注意（先寫下）。** 這個 harness 的 prefill 是連續送的，會撞功耗上限（893717 的更正：prefill 單跑就 594 W，PD 臂時脈 1650～1980 MHz），而且 decode 只有 attention，沒有 MoE。所以這裡只比較 Y 與切片這兩種讓路機制的相對位置，不推 serving 的絕對收益。cpus 2（893717 是 4），host 端觸發節奏可能略有不同，所以 Y 的比較以同 job 為準，893717 的數字只當跨 job 參考。
+- **SU。** 見上一節（E1、E2 同一個 job）。
+
 ## 讓出曲線改用 SLO 達標率重讀（2026-12-04；0 SU，既有資料 851325、851425）
 
 **問題。** 「拉高 prefill 份額」那節（851325／851425）只用 TTFT p50 與 P99 TBT 判讀，結論是「落在同一條取捨曲線上」。但主指標是 DistServe 派達標率（SCOREBOARD v1：TTFT ≤ k·TTFT_solo 且 TPOT ≤ k·TPOT_solo）。這裡改用達標率重讀，看用 TBT 的餘裕去換 TTFT 對主指標是否划算。

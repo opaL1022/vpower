@@ -4851,3 +4851,130 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
   - 原因：它決定 GIL 收益是不是兩個 process 才拿得到（因素 3 的歸屬）。
   - 前提：先把 FA full-CG metadata 擴充到 page 256，或用 page 1 臂（`pdpriogo_v3`，沒有 v6）做一次可行性 smoke。
   - 這需要 serving job，所以沒有做。
+
+## 依 kernel 類別錯開（Orion 型）可行性：既有資料分析（2026-12-03；0 SU，沒有投 job）
+
+**問題。** Orion（EuroSys'24）在 GPU 多租戶只讓「互補」的 kernel 並行。搬到同卡 PD 的構想：decode 步進行時，只暫停 prefill 的重記憶體類 kernel（fused_moe，每層約 600 MB 權重），計算綁／L2 常駐的（FA3 prefill、dense GEMM）照常並行。本節只用既有資料回答四件事：兩個 phase 各類 kernel 的時間佔比、上限估算、實作路徑與成本、建議。
+
+**資料來源。**
+- 852001 的 nsys 摘要：`results/a0/a0mech_852001_g0/*.mech.txt`、`kernel_cmp.md`。
+  - `nsys_mech.py` 每個視窗只印前 24 列（`src/pd/nsys_mech.py:38`），覆蓋率是 solo prefill 59%、r13 decode 73%、c48e decode 96%。
+  - 所以佔比不能直接拿前 24 列加總。下面改用「每次呼叫的 p50 × 每層次數 × 48 層」重建。
+- M4 的 ncu 全表（846452，`results/846452/summary.md`；本檔 ~300～345）。
+- 848436 的 decode 每步拆帳（本檔 ~987）。
+- 911421／911704 的干擾 microbench（本檔 ~4485）。
+- 原始 sqlite 還在 nano4（`a0mech_852001_g0/*.sqlite`，r13 約 318 MB；2026-12-03 用 `ls` 確認）。本機沒有，這次沒有拿，也沒有在登入節點上跑分析。
+
+### 結論
+
+1. **prefill 一次 forward（2048 token、c=0）：MoE 約 55～60%、dense GEMM 12～20%、attention 12～15%、norm／elementwise／量化約 6～10%。**
+   - 【已證】M4（ncu、eager、base clock、每個 kernel 前 flush L2，涵蓋全部 1,072 個 kernel）：MoE 59.2%（experts 57.1＋router gate 1.1＋topk 1.0）、qkv＋o 20.1%、attention 14.6%（其中 FA3 11.3%、KV copy 2.8%）、其他 5.7%、模型外 0.5%。
+   - 【已證，有殘差】852001 solo（serving graph、boost clock、tuned MoE config；每次 forward 的 kernel 忙碌時間 29.3 ms，見 ~3192），用 p50 × 48 重建：
+     - fused_moe 兩個 GEMM（186.2＋106.7 µs）14.06 ms，48%；act_and_mul＋moe_sum 2.39 ms，8%。
+     - FA3 prefill（`device_kernel` grid 132／384 thread）75.4 µs × 48＝3.62 ms，12%。
+     - DeepGEMM（qkv＋o）視窗內平均每次 forward 3.39 ms，12%。
+     - qknorm 0.54 ms，2%。
+     - 殘差 5.3 ms（18%）不在前 24 列：router gate、topk、align／sort、三組量化、rmsnorm ×2、rope／KV store、embedding／logits。依 M4 的比例，殘差裡約六成是 MoE 的小 kernel，所以 MoE 合計約 62～66%。
+   - 兩個來源合起來，MoE 的區間取 55～65%。「重記憶體類」主要就是 fused_moe 本身（M4：每層讀 689 MB、1.4 TB/s）；qkv／o GEMM 與 FA3 只有 0.31～0.37 TB/s。
+   - **r13 的 prefill 形狀不同【已證】**：13 req/s 時常把多個 request 併成一批（MoE grid 8436／11248／12276 都出現），佔比沒有重算。
+2. **decode 一步（(a) 13 req/s，bs 約 47、context 約 2.1k）：MoE 約 50%、attention 約 28%、dense GEMM 約 11%、norm／elementwise／量化約 6%、身分未確認約 5%。**
+   - 【推論：重建】用 r13 中「沒有和 prefill 重疊」的 p50（`kernel_cmp.md`），以主力 bs 桶（MoE grid 3288／2192）每層計：
+     - MoE 98.5 µs：兩個 GEMM 42.9＋24.0、act 14.4，加上 align、sort、sum、router、gate GEMM、量化。
+     - attention 54.9 µs：`_vp_dec_kernel` 51.1、rope_store、qknorm。
+     - dense GEMM 21.3 µs：fp8 GEMM 7.5 µs × 每層 2.42 次，加上 lm_head 分攤。
+     - norm／elementwise／量化 12.0 µs。
+     - `device_kernel`（grid 132、256 thread，每層平均 0.46 次 × 23.1 µs）10.6 µs，身分未確認。
+     - 合計約 197 µs／層，等於 9.5 ms／步。實測 decode stream 忙碌 11.6 ms／步（5,029 ms ÷ 約 433 步），差額是重疊造成的拉長，加上其他 bs 桶與未列出的 kernel。
+   - 對照（形狀不同，只當旁證）：
+     - c48e（只有 decode、bs 48、in 256／out 1024，涵蓋 96%）：MoE 62%、attention 16%、GEMM 10%、量化 4%、norm 5%。context 短，所以 attention 偏低（`_vp_dec` 23 µs，r13 是 51 µs）。
+     - 848436（microbench、bs 128、ctx 2048，~991）：MoE 10.17、attention 10.00、其他 2.82 ms，即 44／44／12%。
+   - **decode 沒有計算綁的 kernel【已證：估算 GB/s】**：911704 估算的單跑頻寬，v6 2.9～3.2 TB/s、fa3d 約 2.1、moe_128 約 1.9、dg 1.2～1.4 TB/s；其餘是 norm、量化之類幾 µs 的延遲綁小 kernel。
+     - 【推論】所以 Orion 的「互補配對」在這裡退化：decode 任何時刻都是記憶體類，「只讓互補 kernel 並行」就等於「decode 在跑時暫停 prefill 的 MoE」。
+3. **前提要修正：「FA3 prefill 幾乎不干擾 decode」只在分區下成立，pd_prio_go 是共用 SM。**
+   - 【已證】911421 的 fa3p 負載下，串流受害者 ÷spin 後是 0.95～0.99（~4580）。但那是 green context 分區（decode 40／prefill 92 SM），受害者是合成串流；真實 kernel 的 part B 已作廢。
+   - 【已證】共用 SM 時，persistent FA3（grid 132）不能被 stream priority 搶占，decode attention 呈雙峰（M3，~21）。yld microbench 的 stock0（無分區）在 FA3 prefill 負載下，decode attention p99 是單跑的 1.28～11（~4459 表；該 harness 撞功耗上限，但雙峰是 SM 佔用造成的，不是時脈）。
+   - 【已證】852001 量到的拉長也分兩個系統，不能混用：
+     - pd_prio_go（本專題的系統）：decode v3 attention ×1.62、fp8 GEMM ×1.57、MoE ×1.17～1.29、rmsnorm ×1.89（`kernel_cmp.md`；~3210）。
+     - ×2.82／×1.84／×2.01／×1.33 是 pdspread40go 分區下的數字（~3224）。
+   - 【推論】在 pd_prio_go 裡，FA3 這類「計算綁」kernel 靠佔住 SM 傷 decode，很可能不比 MoE 輕。所以只擋 MoE 的閘門，擋不到 pd_prio_go 裡可能最大的那一塊。
+   - 這一點沒有直接證據：`kernel_cmp.py` 只依「和任何 prefill kernel 的重疊比例」分組，沒有依重疊的是哪一類 prefill kernel 分組。決定性的資料在 nano4 上的 r13 sqlite 裡（見「下一步」第 0 步）。
+4. **decode 的上限：每步最多省約 1.0～1.4 ms（TPOT 的 7～9%），實際可歸給 MoE 的更少。【推論】**
+   - 重疊造成的 kernel 拉長總量：(r13 平均 − 沒重疊的 p50) × 呼叫次數，前 24 列中的 decode kernel 合計約 440 ms，除以約 433 步，等於 1.02 ms／步。依 73% 的覆蓋率放大約 1.4 ms。
+     - 依 kernel 分：`_vp_dec` 182、fp8 GEMM 101、MoE 兩個 GEMM 98、rmsnorm 36、act 16、`device_kernel` 8 ms。attention 與 GEMM 佔六成以上，decode 自己的 MoE（含 act）只佔約四分之一。
+     - 只算 ≥90% 重疊那一組是 0.79 ms／步，當下界。
+   - 這只算 kernel 執行時間。decode kernel 排在不可搶占的 prefill CTA 後面「還沒開始」的等待，CUPTI 的 duration 看不到，所以真實的重疊代價可能更大。這部分沒有量。
+   - 能歸給 prefill MoE 的比例未知。若照 MoE 佔 prefill 時間的 55～65% 比例分攤，約 0.6～0.9 ms／步（4～6%）。但「每 µs 的傷害相同」正是待驗的假設，所以真實範圍是 0～1.4 ms。
+   - 對照（分區、pdspread40go）：只算 ≥90% 重疊就有 2.07 ms／步（TPOT 17.24 ms 的 12%），decode MoE kernel 佔其中 41%。分區下閘門比較有東西可省，但分區本身的 TPOT 已經比 pd_prio_go 慢 2.5 ms（r13：17.24 對 14.70）。
+5. **prefill 的代價：嚴格版會讓 prefill 跨度 ×2.3～2.5，13 req/s 下排隊發散。【推論】**
+   - **prefill 是一條串行鏈。** 暫停 MoE，後面每一層都跟著停。「其餘照常並行」最多只對當層的 attention 與 qkv 成立。
+   - r13 的 decode stream 忙碌 78%（5,029／6,450 ms），每步約有 3.3 ms 的 GPU 空檔（14.9 − 11.6 ms）。prefill 每層單跑約 0.61 ms（29.3 ms ÷ 48）。
+     - 嚴格版（decode 在 GPU 上有 kernel 就不放 MoE）：每個 decode 步大約只推進 5.5～6 層，48 層要 8～9 步，約 120～130 ms。現在的 r13 跨度是 52.3 ms（~3192），所以 ×2.3～2.5。
+     - prefill 槽的忙碌率 ρ 從 0.65（851110，~2737）變成約 1.5，13 req/s 下排隊不收斂。
+   - **有界版也沒有甜蜜點。** decode 的忙碌段一段約 11.6 ms，prefill 的 MoE 一層約 0.3～0.45 ms。
+     - 最長等待 W 若是 100 µs 級，幾乎每次都等到逾時才放行，decode 省不到東西，prefill 卻每次 forward 多 48W（W＝100 µs 時約 +4.8 ms，+9%）。
+     - 用 ~4697 的排隊模型（Wq ∝ ρ/(1−ρ)·S），S +9% 會讓 TTFT 平均約 +25 ms。
+     - W 拉到 ms 級才會落進空檔，但那就退化成嚴格版。
+   - **kernel 粒度版（只在 decode 的 MoE kernel 執行時擋）也不成立。** prefill 的 fused_moe 一次 186～279 µs、4,980 個 CTA，送出之後不可搶占，會蓋住接下來 3～5 個 decode kernel。要讓它有效，得先把 prefill MoE 切成和 decode kernel 一樣短的片段（Tally 式 slicing）。
+6. **和現有方案比較（(a) 13 req/s）：**
+
+| 方案 | TTFT p50（ms） | TPOT p50（ms） | P99 TBT（ms） | 來源／狀態 |
+|--|--:|--:|--:|--|
+| pd_prio_go_v3（現行） | 149 | 13.92 | 26.2 | 851325（~2812）【已證】 |
+| kY1（prefill 在途時 decode 每步讓出一步，方向相反） | 92 | 16.71 | 45.2 | 851325（~2815）【已證】 |
+| Orion 嚴格版（decode 在跑就擋 prefill MoE） | 發散（ρ≈1.5） | 約 −0.6～−0.9（上限 −1.4） | 未知 | 本節推論 |
+| Orion 有界版（W≈100 µs） | 約 +25（平均） | ≈0 | ≈0 | 本節推論 |
+| 有界讓路 Y（prefill FA3 每個 tile 檢查旗標） | — | — | — | 只有 attention microbench（~4444）：c≤4096 時 decode attention p99 ÷ 單跑 p50 是 1.03～1.65（stock0 是 1.28～7.99）；**+27% 是 prefill FA3 在 c0 單跑的成本，不是 decode** |
+| 「prefill 完全暫停」serving 臂 | — | — | — | **沒有有效數據**：852074 的讓出／暫停臂作廢（~3240），852263 取消 |
+
+   - Y 處理的是共用 SM 時 persistent FA3 佔住 SM 這一塊，Orion 型閘門處理的是 MoE 的頻寬這一塊，兩者互補，不是同一個旋鈕。
+   - pd_prio_go 對 mixed 的差距在 TTFT（2.04×），TBT 已經是 0.50×。Orion 型閘門用 TTFT 換 TPOT，方向剛好相反。
+   - 851325／851425 的每個「時間上錯開」旋鈕（讓出 k、觸發門檻 T）都落在同一條 TTFT–TBT 曲線上（~2831）。【推論】在 ρ＝0.65 下，擋 MoE 很可能也只是在這條曲線上往 TBT 那端再走一段。
+
+### 實作路徑與成本（讀碼＋推論）
+
+- **攔截點受 breakable graph 限制。【已證：讀碼】**
+  - SGLang 0.5.19 的 breakable prefill graph 只在 attention 斷開（`radix_attention.py:577` 的 `eager_on_graph`；`breakable_cuda_graph_backend.py` 檔頭）。
+  - 每層的 o_proj → norm → router → MoE → 下一層 norm → qkv → qknorm 是一整段 captured segment。CPU 只在 attention 之前拿回控制權，那剛好是「良性」的那一類。
+- **Orion 式 launch 攔截（LD_PRELOAD `cudaLaunchKernel`）不可行。** graph 段裡的 kernel 是整段 `cudaGraphLaunch`，攔截只看得到 eager 的 attention。要看到 MoE 就得關掉 prefill graph 改 eager，會加回 CPU 送出空檔與 GIL 競爭（852001：空檔 3.3 → 7.7 ms；~4691）。
+- **可行做法一：GPU 端等待，錄進 segment（建議的 MVV）。**
+  - prefill 側：在 prefill thread 上 patch `Qwen3MoeSparseMoeBlock.forward`（或 `FusedMoE.forward`），在 experts 前送一個 1 CTA 的 `vp_gate_wait(flag, max_ns)`。它在 global memory 旗標上 spin，用 %globaltimer 設逾時。capture 時就錄進 graph，每次 forward 48 個。
+  - decode 側：每步 replay 前後在 decode stream 上各送一個設旗標／清旗標的小 kernel。旗標要反映 GPU 狀態：pyhook17～21 的 `done` 旗標錯誤（~3234）就是拿 CPU 端旗標當 GPU 狀態。
+  - `src/pd/yld_k.cu` 已有旗標與探針 kernel，graph 內強制讓路也驗證過（~4452），可以直接沿用。
+  - 用 `cuStreamWaitValue32` 錄成 graph 的 mem-op 節點可以不佔 SM，但不能設逾時，有卡死風險。是否能 capture 沒有驗證。
+  - 工作量約 1 天：pyhook42、兩個 kernel、capture 路徑、一個開關。
+- **可行做法二：在 MoE 前多斷一次 graph，用 host 端輪詢 decode 的 CUDA event。** 每次 forward 多 48 個斷點，CPU 空檔約再加 3～4 ms（+7%），還會多搶 GIL，所以不建議。
+- **需要的實驗與 SU（依序，前一步不過就停）：**
+  - **第 0 步（0 SU，GPU 不用）**：把 `kernel_cmp.py` 擴充成「依重疊到的 prefill kernel 類別（MoE／GEMM／FA3／其他）分組」的 decode 拉長，對 nano4 上的 `pdpriogo_p256_v3.r13.sqlite` 跑一次。要在登入節點跑 python，或把 318 MB 拷回本機，這次的指示沒有涵蓋，需要另外同意。
+    - 判準（預先登記）：每 µs 重疊造成的 decode 拉長，MoE 要 ≥ FA3 與 GEMM 的 2 倍才往下做。否則判定閘門擋錯類別，停。
+    - 同一份資料也能量 decode kernel 的「開始延遲」，補上第 4 點沒算到的那塊。
+  - **第 1 步 microbench（約 1.5～2 SU，單卡 billing=4，約 5～7 分鐘）**：yld_lat 改成共用 SM（不用 green context，priority 照 pd_prio_go）。
+    - 受害者：decode 一步的切片（`_vp_dec` bs 48 ctx 2048＋moe_48＋dg）。
+    - 負載：pmoe、真實 fa3p（c0 n2048）、gemm，以及錄成 graph 的真實 prefill 一層（有／無 gate）。
+    - 量受害者時間與 prefill 吞吐，用 ÷spin 處理功耗上限。
+  - **第 2 步 serving A/B（約 25～38 SU）**：(a) 13 req/s、1,000 個 request、開 PFLOG，同 job 同節點，pd_prio_go 對 gate（W 取 1～2 個值），2～3 卡約 15 分鐘。
+    - 判準（預先登記）：要落在 851325／851425 的 TTFT–TBT 曲線外，也就是同樣 TTFT 下 P99 TBT 明顯更好。只是沿著曲線移動，判否。
+    - 要加 nsys 驗證機制，再加約 25 SU。
+  - 合計約 27～40 SU（含 nsys 約 52～65 SU），加上約 1 天開發。
+
+### 建議
+
+**現在的形式不值得做；條件式保留。**
+- 理由：
+  - 共用 SM 的 pd_prio_go 裡，傷 decode 的不只是 MoE 頻寬。FA3／GEMM 佔住 SM 的部分可能同樣大，而 Orion 型閘門假設它們是良性的。
+  - 可省的 decode 上限只有約 1.0～1.4 ms／步（7～9%），能歸給 MoE 的更少。
+  - prefill 是串行鏈，嚴格擋 MoE 會讓跨度 ×2.3～2.5、ρ 超過 1。有界版在 100 µs 級的 W 下幾乎沒有收益，只多出 TTFT。
+  - pd_prio_go 的弱點是 TTFT，閘門卻是往犧牲 TTFT 的方向推。
+- 重開條件（全部要成立）：
+  1. 第 0 步顯示每 µs 重疊，MoE 對 decode 的傷害 ≥ FA3／GEMM 的 2 倍；
+  2. prefill MoE 能切成 ≤ decode kernel 長度的片段（Tally 式），這樣才能在 decode 的空隙內推進，不用擋住整條鏈；
+  3. 目標場景是 ρ 很低、TBT 才是瓶頸的負載，例如 (c) 1.75 req/s，prefill 執行中步間隔 ×2.52（~3847）。
+- 比較值得先做的方向：
+  - 第 0 步本身（0 SU），它同時回答 Y（擋 FA3 佔 SM）和 Orion（擋 MoE 頻寬）哪一個槓桿大。
+  - 分區系統下 fp8 GEMM ×2.82 的頭號嫌疑：decode 形狀的 DeepGEMM 仍用 132 個 CTA 跑在 40 SM 上（~4538）。這是 num_sms 設定問題，不需要閘門。
+
+### 注意
+
+- 沒有投 job，0 SU。只對 nano4 送了一次 `ls`（確認 sqlite 還在，約 1 秒），沒有 cat，也沒有 tail。
+- 第 1、2 點的佔比是用 p50 重建的，不是 sqlite 的全量加總。M4 是 eager、base clock、flush L2，和 serving graph 的絕對時間不能直接比，只拿來看佔比。
+- 第 4 點用的是「平均 − 沒重疊時的 p50」，有偏態時會略為高估；覆蓋率放大假設未列出的 kernel 有同樣的拉長比例。
+- 第 5 點的「每步 3.3 ms 空檔」假設空檔是連續的一段，沒有用 trace 驗證。

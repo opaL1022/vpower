@@ -5,7 +5,7 @@
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=2
 #SBATCH --mem=32G
-#SBATCH --exclude=25a-hgpn010,25a-hgpn004,25a-hgpn009,25a-hgpn036,25a-hgpn[101-177]
+#SBATCH --exclude=25a-hgpn010,25a-hgpn004,25a-hgpn008,25a-hgpn009,25a-hgpn036,25a-hgpn[101-177]
 #SBATCH --time=00:25:00
 #SBATCH --no-requeue
 #SBATCH -J yk9

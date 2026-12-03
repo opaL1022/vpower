@@ -5415,3 +5415,65 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
   - pyhook17 是舊版，最終版是 pyhook41。
   - 要判 goodput，必須用最終版跑 rate 網格。
 - 含義：依 SLO 餘裕輪流（decode 餘裕大就讓 prefill，接近 TBT 門檻才保護 decode）是值得用 serving 驗證的方向；固定的 k=1 是它的靜態下界。
+
+## 依 SLO 餘裕讓 prefill：最終版 PD 上能不能收回 (a) 的 goodput（2026-12-04 登記；`src/pyhook42`、`jobs/jsrv42.job.sh`）
+
+**問題。** 上一節用達標率重讀舊的讓出曲線（pyhook17，(a) 13 req/s）：pd_prio_go 的失敗全來自 TTFT，TPOT 全部達標，讓出 k=1 達標 1.000。這裡在最終版 PD（pyhook41）上跑完整 rate 網格，回答兩件事：
+1. 固定讓出 k=1，能不能收回 pd_prio_go 在 (a) 對 mixed4096 的 v1 goodput 差距（FINAL v3：−16.8%）？
+2. 依 SLO 餘裕決定讓不讓（decode 有餘裕才讓），能不能比固定 k=1 更好，或至少在高 rate 不讓 TPOT 失守？
+
+### 預先登記（送 smoke 之前寫下，commit 時間為證）
+
+**旋鈕狀態。**
+- 【已證，讀碼】`VP_PF_YIELD_K`／`VP_PF_TRIG` 從 pyhook17 一路繼承到 pyhook41。pyhook41 的「prefill 在途」條件是 `job["done"].is_set() and job["ev"].query()`，也就是 GPU event（pyhook22 的修正），不需要開 PFLOG。
+- 讓出次數：server log 每 200 次 prefill launch 印一行 `[vp_pdmux] ... decode yields N`。這是累計值，含 warm 與 solo。
+- 新增 pyhook42＝pyhook41＋`VP_PF_SLACK=1`（不設時完全不動作）。jsrv42＝jsrv41＋arm 後綴 `_ks`（設 `VP_PF_SLACK=1`），並把最後幾行讓出計數印進 .out。
+
+**臂 4 的規則（參數一次定好，看到結果後不調）。** 只在 PD prefill 的 GPU 工作還在途、decode batch 非空時才判斷。
+- W＝最近 32 個 decode launch 間隔，含讓出造成的空檔、不含閒置空檔，是 TBT 的代理量。
+- G＝這一步若讓出時的開口空檔：距上次 launch 的時間＋decode 步 EMA。
+- 常數：T_solo＝3.61 ms（883011 mixed4096 solo 的 TPOT p50，即 score_multi 的 T_iter）；TPOT_SLO＝7.5·T_solo＝27.1 ms；TAIL＝0.5·25·T_solo＝45.1 ms。
+- 第 1 級（餘裕大）：mean(W) ≤ 0.5·TPOT_SLO＝13.5 ms 且 G ≤ TAIL，就讓出，可以連續讓。
+- 第 2 級：mean(W) ≤ 0.7·TPOT_SLO＝19.0 ms、max(W) ≤ TAIL、G ≤ TAIL、上一步沒讓，就讓出（等於 k=1）。
+- 其他情況不讓。
+- 讓出本身的動作與 k=1 相同：等約一個 decode 步，或等到 prefill 做完。
+- 設計理由：TPOT 是逐 request 的平均，W 的平均是它的即時估計，留 30% 給不同 request 間的差異與之後的步數。連續讓出時，開口空檔不超過 Sarathi m=25 門檻的一半。
+- 已知性質：第 2 級最多和 k=1 一樣多，只有第 1 級能讓得比 k=1 多。
+
+**四個臂（同 job、同節點、各 1 GPU、10 CPU）。**
+
+| GPU | 臂 | hook | 說明 |
+|--|--|--|--|
+| g0 | mixed4096_p256_v3 | pyhook41 | 最強 baseline，同 FINAL v3 |
+| g1 | pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC | pyhook41 | pd_prio_go，同 FINAL v3 |
+| g2 | 同上＋`_kY1` | pyhook41 | 固定讓出 k=1 |
+| g3 | 同上＋`_ks` | pyhook42 | SLO 餘裕讓出 |
+
+- 其餘設定與 883011 相同：TEXTPOOL 真實文本、每段不重疊、MAXRUN 256、moecfg_tuned、LPCHECK、NSOLO 64、低段 1／2.5／5／8（各 300 個 request）。
+- 包檔：`results/a0q/packfiles/yield/pack_yfa.lst`（正式）、`pack_ysm.lst`（smoke）。
+
+**偏離 FINAL v3。**
+- rate 網格：883011 是逐臂不同（mixed 14～18，PD 11～15）。這次四臂一律用 **11 12 13 14 15 16**，每點 1,000 個 request。
+  - 理由：同一個網格，四臂在同一個 rate 用同一段 prompt、同一個 seed。讓出臂可能落在 mixed 的 15.49 附近，上限要高於它。pool 只有 k0～k11 段，最多 6 個 v1 點。
+  - 對既有交叉點的影響：mixed 15→16（15.49 落在其中）、PD 12→13（12.88 落在其中）的區段都還在。
+- 時間：883011 是 25:39，這次多一個點（約 +1.5 分鐘），`--time=00:33:00`。
+- 臂 1～3 仍用 pyhook41（遠端 md5 與 repo 相同），只有臂 4 用 pyhook42。
+
+**指標。**
+- 主指標：SCOREBOARD v1 @90% goodput（k=7.5，`src/pd/score_multi.py`，ref＝同 job g0 的 mixed4096 solo）。
+- 也報：v1 k=10（`V1_K=10`）與 @99%；Sarathi P99 TBT 容量 m=5、25（`SARATHI_MS="5 25"`）；逐 rate 的 TTFT p50／p99、P99 TBT、TPOT p50、throughput、v1 達標率與失敗原因（`src/pd/yield_rates.py`）；good output tok/s＝goodput×256。
+- 成績用 %，正值代表較好。
+
+**判準。**
+- 雜訊：FINAL v3 對 v2 的重複差 <0.2%（mixed 15.49 對 15.47，pd 12.88 對 12.87）。本 job 的 pd_prio_go 對 12.88 的差另外列出，當作這次的重複檢查。
+- 臂 3 或臂 4 對臂 2 的 v1 @90% 改善 >0.2%，才算有效。若在 0.2%～2% 之間，另外標「在 SCENARIOS 的 2% 平手線內」。
+- 另報臂 3、臂 4 對 mixed 的差距。
+- 預期（寫下，不是判準）：k=1 與臂 4 在 11～13 的 TTFT 下降，v1 交叉點上移。高 rate 時 k=1 的 TPOT 可能逼近 27.1 ms。Sarathi m=5 容量會下降。k=10 與 m=25 很可能落在網格之外（883011：mixed ≥18、PD ≥15），只能報界限。
+
+**smoke（單卡，正式 job 之前）。**
+- `pack_ysm.lst`：pyhook42，臂＝_kY1 與 _ks，warm、solo、(a) 13 req/s 600 個 request，KEEPTEXT=1，LPCHECK。
+- 通過條件，任一不符就停下回報，不投正式 job：
+  - 兩臂讓出次數都 >0，且 `[vp_slack]` 的 tier／deny 計數合理；
+  - 13 req/s 的 TTFT p50 低於 883011 pd_prio_go r13 的 155 ms（跨節點，只看方向）；
+  - 沒有 Traceback；`req-pool reuse hits`（step 還在跑）＝0；
+  - solo 64 條輸出前 64 字元與 883011 pd_prio_go 的 solo 相同，兩臂之間 solo 也相同；LPCHECK 正常。

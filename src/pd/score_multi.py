@@ -9,6 +9,7 @@ Per arm and rate, attainment under:
   deadline_k : ConfluxServe-style per-token deadlines -- token i due at 7.5*TTFT_solo + (i-1)*k*T_iter; a request
            attains if >= 95% of its tokens are on time; k in 2, 3, 5
   joint  : TTFT tight per request AND p99 TBT (all tokens) <= 5*T_iter at that rate
+Env V1_K (default 7.5) rescales v1 only; SARATHI_MS (default "2 3 5 10") picks the Sarathi m list.
 Goodput = largest rate with attainment >= 90% (and 99%), linear interpolation between adjacent grid points;
 '<x' / '>=x' when the threshold lies outside the grid. Prints one markdown table per SLO family.
 TBT=step (env): bench_serving splits a multi-token SSE chunk's gap evenly over its tokens (exactly equal adjacent
@@ -59,8 +60,9 @@ def load(j):
         reqs.append((L, t * 1e3, [x * 1e3 for x in l], deliveries([x * 1e3 for x in l])))
     return reqs
 
+V1K = float(os.environ.get("V1_K", "7.5"))   # v1 scale (both TTFT and TPOT); 7.5 = SCOREBOARD v1 tight
 def att_v1(reqs):
-    return sum(1 for L, t, l, _ in reqs if t <= 7.5 * ttft_solo(L) and sum(l) / len(l) <= 7.5 * TPOT_SOLO) / len(reqs)
+    return sum(1 for L, t, l, _ in reqs if t <= V1K * ttft_solo(L) and sum(l) / len(l) <= V1K * TPOT_SOLO) / len(reqs)
 
 def att_deadline(reqs, k):
     ok = 0
@@ -103,6 +105,7 @@ for sp in sys.argv[2:]:
         if m:
             pts.append((float(m.group(1)), load(json.load(open(f)))))
     arms[lab] = sorted(pts)
+print(f"v1 k = {V1K:g}")
 print(f"TBT mode: {'step (merged deliveries)' if STEP else 'token (bench_serving split)'}")
 print(f"ref: TPOT_solo = T_iter = {T_ITER:.2f} ms; TTFT_solo at L = {', '.join(f'{L}: {ttft_solo(L):.0f} ms' for L in (lens or [0]))}")
 fams = [("v1 tight", lambda r: att_v1(r))] + [(f"deadline k={k}", (lambda k: lambda r: att_deadline(r, k))(k)) for k in (2, 3, 5)] + [("joint (TTFT tight & p99 TBT<=5*T_iter)", joint_att)]
@@ -111,7 +114,7 @@ for name, fn in fams:
     for lab, pts in arms.items():
         a = [(r, fn(rq)) for r, rq in pts]
         print(f"| {lab} | {crossing(a, .9)} | {crossing(a, .99)} |")
-for m in (2, 3, 5, 10):
+for m in [float(x) if '.' in x else int(x) for x in os.environ.get("SARATHI_MS", "2 3 5 10").split()]:
     print(f"\n#### sarathi m={m} (p90 / p99 TBT <= {m}*T_iter, queueing median < 2 s): largest passing rate\n| arm | p90 version | p99 version |\n|--|--:|--:|")
     for lab, pts in arms.items():
         out = []

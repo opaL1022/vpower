@@ -147,8 +147,16 @@ off = ((addr >> 12) & 511).astype(np.int64)
 full = np.nonzero(cnt == 512)[0]
 mask_low = None; lin_ok = np.array([0.0])
 if full.size:
-    s0 = pidx == full[0]; P0 = np.zeros(512, np.int8); P0[off[s0]] = color[s0]
-    mask_low = sum(((int(P0[1 << k]) ^ int(P0[0])) << k) for k in range(9))
+    # brute-force the 9-bit mask on the first 16 full pages (job 961292 smoke: deriving it from single offsets of page 0 picked up
+    # one misclassified chunk and gave a wrong mask)
+    Ps = []
+    for p in full[:16]:
+        sp_ = pidx == p; Pp = np.zeros(512, np.int8); Pp[off[sp_]] = color[sp_]; Ps.append(Pp)
+    Ps = np.array(Ps); o512 = np.arange(512)
+    def fit(m):
+        par_ = np.array([bin(o & m).count("1") & 1 for o in o512], np.int8); x = (Ps ^ par_).mean(axis=1)
+        return float(np.maximum(x, 1 - x).mean())
+    mask_low = max(range(512), key=fit)
     par = np.array([bin(o & mask_low).count("1") & 1 for o in range(512)], np.int8)
     pred = (par[off] ^ color).astype(np.float64)
     m1 = np.bincount(pidx, weights=pred * agree, minlength=npg_) / np.maximum(na, 1)
@@ -374,7 +382,7 @@ def run_partition(pname, side):
             allix = list(range(n))
             r.update(K=VK.get(vname, 1), n=n, n_on=len(on), n_off=len(off), us_all=med(allix), us_on=med(on), us_off=med(off))
             if isclk:
-                r.update(MHz_all=med(allix, cyc) / med(allix) / 1e3 if n else None, MHz_on=(med(on, cyc) / med(on) / 1e3) if on else None)
+                r.update(MHz_all=med(allix, cyc) / med(allix) if n else None, MHz_on=(med(on, cyc) / med(on)) if on else None)   # cycles / us = MHz
             nb_ = V.get(vname, (None, None))[1]
             if nb_:
                 r.update(GBs_on=nb_ / med(on) / 1e3 if on else None, GBs_off=nb_ / med(off) / 1e3 if off else None, GBs_all=nb_ / med(allix) / 1e3)

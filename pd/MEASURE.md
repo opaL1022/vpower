@@ -4656,6 +4656,10 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
   - 出乎預期就停下回報，不加臂。包括：Q1 不過關；a8x4 單跑與 911704 的 4,044 GB/s 差 > 15%；vI 單跑比 a8x4 低 > 15%（代表查表 kernel 本身有問題）。
 - **smoke**：先投一個 `YM_SMOKE=1` 的小 job（2 GB pool、0.15 s 臂、1 輪、只跑 P0），只驗管線，數字不引用。
 
+**smoke 後的量具修正（2026-12-03，smoke 961292 跑完、正式 job 送出前；判準與門檻不變）。** smoke 管線全通（65 臂、Q1 過關、P0 是純的）。只修兩個量具錯誤：
+- 頁內 XOR 遮罩原本從第一頁的單一 offset 推，會被一個誤判的 chunk 帶歪（得到 175，各頁吻合率只有 0.5）。改成在前 16 個完整頁上對 512 種遮罩暴力配適。
+- `clk` 的 MHz 多除了 1000（cycles ÷ µs 本身就是 MHz）。
+
 ## 一個 process 對兩個 process（MPS）：PD 架構比較（2026-12-02 登記；2026-12-03 job 961238；SU 1.51）
 
 **問題。** Bullet 式的同卡 PD 是兩個 process（prefill process P＋decode process D，跑在 MPS 下，D 的 stream priority −1，權重與 KV 用 CUDA IPC 共用）。我們的 pd_prio_go 是一個 process、兩條 stream、整卡、不切 SM，decode stream priority −1，prefill 由 worker thread 送出。要回答：兩個 process 是比較好還是比較壞，各因素的收益與損失各多大。立場中立，兩個方向都可能。

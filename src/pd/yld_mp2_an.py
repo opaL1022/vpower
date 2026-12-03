@@ -90,4 +90,5 @@ for lv in ("lo", "hi"):
               and p["inarm_ratio"] is not None and p["inarm_ratio"] >= 0.95)
         verdict = "PASS" if ok else "FAIL"
     out["verdict_f0"] = verdict
-    print(json.dumps(out, indent=1, default=lambda x: round(x, 4)))
+    def rnd(x): return round(x, 4) if isinstance(x, float) else ({k: rnd(v) for k, v in x.items()} if isinstance(x, dict) else x)
+    print(json.dumps(rnd(out), indent=1))

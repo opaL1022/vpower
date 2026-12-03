@@ -4606,6 +4606,56 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 - 沒有直接量 DRAM／L2 的使用率（ncu 會序列化，量不到並行）。「頻寬分享」是由 GB/s 損失的型態推論，L2／crossbar 與 DRAM 之間沒有拆開。
 - 沒有回答 serving 的 GEMM ×2.82／FA3 ×2.01 從哪來，只排除了「純記憶體延遲」這個解釋。
 
+## 記憶體分區（L2／HBM 親和分區）能不能取代共用頻寬（2026-12-03；job 待送；單卡 billing=2）
+
+**問題。** survey 7.3（Die-scaling 2609.24270）說 H200 的 L2／HBM 有 2 個記憶體親和分區：由實體位址的 XOR 決定、粒度 4 KB，延遲探測就能還原、不需 root。上一節（911704）顯示分區下 decode 的干擾主要是共用路徑上的頻寬分享。這裡問：把兩個 phase 的資料放在不同分區（「顏色」），能不能用「各拿一半頻寬」取代「共用頻寬＋互相干擾」？
+
+### 預先登記的判準（送 job 前寫下，commit 時間為證）
+
+- **量法。**
+  - 程式：`src/pd/yld_mp.py`（新）、`src/pd/yld_mp_an.py`（新）。新 kernel 加在 `src/pd/yld_k.cu` 檔尾：`yk_mp_lat`、`yk_smids`、`yk_ctab`，舊 kernel 未動。
+  - 投遞：`jobs/yk7.job.sh`，`-J yk7`，cpus-per-task=2。
+  - 量具沿用 911704：受害者在 decode green context，錄成約 1.5 ms 的 graph，前後用 %globaltimer 探針判定 on／off。負載在 prefill green context，錄成約 8 ms 的 graph，40 ms ON／60 ms OFF。比值只除以同 job、同分區、同一輪的單跑臂。
+- **Q1：還原分區。**
+  - pool 8 GB（torch／cudaMalloc，2 MB 頁），切成 4 KB chunk。
+  - **SM A**（smid 0）對每個 chunk 量 3 次 DRAM 冷的 `ld.global.cg`，各打不同的 128 B line，取最小值（單位 cycles，去掉 2 MB 頁第一次的 TLB miss）。
+    - 量法：一個 block 以 `%smid`＋atomicCAS 認領該 SM，其餘 block 直接退出；32 個 warp 各用 lane 0 量，clock64 之間夾一個 volatile shared store，強迫等 load 回來。SASS 已確認順序是 CS2R → LDG → STS → CS2R。
+    - 門檻用 Otsu 從資料自己的雙峰取，不套 490／655 的絕對值。
+  - **SM 側別**：每個 SM 量自己的 128 個 chunk（改用別的 line）。gap＝該 SM 在 A 判為遠的 chunk 上的延遲中位數 − 在 A 判為近的 chunk 上的中位數。gap > 0 表示與 A 同側，否則在對側。
+  - **SM B**＝gap 最負的那顆 SM。用第三組 line 再量一次全 pool。
+  - 一個 chunk 若 A、B 判定相反（A 近 ⇔ B 遠），算「一致」。顏色 0＝A 那側近，顏色 1＝B 那側近；後面的表只用一致的 chunk。
+  - 報告：兩群的中位數與門檻、模糊比例（距門檻 < 0.25 gap）、A／B 一致率、smid → 側別、每個 2 MB 頁（以位址 >> 21 分頁，不假設 base 對齊）的顏色 0 比例、頁內 bit 12～20 的 XOR 遮罩，以及各頁是否符合「頁內 pattern 只差一個常數位元」。
+  - **Q1 過關**：A 的雙峰 gap ≥ 50 cycles，且 A／B 一致率 ≥ 0.95。不過關，程式就停（Q2／Q3 不跑），屬於「出乎預期，停」。找不到對側 SM 也停。
+- **分區選法（寫死）。**
+  - 依 8-SM 組逐組查 smid（`vp_gc_streams` 每組建 green context，再跑 `yk_smids`）。
+  - P0＝A 那側 SM 最多的 5 個完整組（40 SM），prefill＝其餘全部組（含餘數組，約 92 SM）；P1 對 B 那側照做。
+  - 40 SM 裡有 ≥ 38 顆在同側，算「純」。不純時，另外加 SM 遮罩版受害者（`_m`）：動態分工，只有多數側的 SM 做事。
+  - green context 建立失敗，退回組 0–4。實際組成照實回報。
+- **受害者**：都在 decode 分區上跑，每次讀 256 MB。
+  - `a8x4`：原 `yk_stream_u` s8x4 讀連續 buffer，是與 911704 的錨點。
+  - `yk_ctab` 8 blk/SM × U4 依 chunk 表讀，四種表：
+    - `vI`：連續 64 Ki chunk，兩色交錯。
+    - `vX`：128 Ki 連續 chunk 裡隨機取一半。稀疏度與單色表相同、兩色各半，用來分開「單色」與「隔格索引」的效果。
+    - `vN`：只讀分區那側的近色。
+    - `vF`：只讀遠色。
+  - 另有 `spin` 與 `clk`。`clk` 是 1 個 CTA 的 FMA 鏈，用 kernel 內 clock64／globaltimer 量 burst 內的 SM 時脈。
+- **負載**：在 prefill 分區，讀另一個區域的 1 GB。
+  - lo＝(blocks/SM, U) 中，pI 單跑最接近 1.8 TB/s 的那組；hi＝8×4。
+  - `pI`：交錯。`pN`：與受害者 vN 同色。`pF`：遠色，即「分開放」。
+  - `pFo`：遠色，而且只用 prefill 裡位在遠側的 SM（動態分工），也就是顏色和 SM 側別都分開。這是探索臂，因為 92 SM 必然含近側 SM，它們讀遠色時依 7.3 會把資料複製進近側 L2，「顏色分開」不等於「路徑分開」。
+  - `lo_pstr`：原 `yk_stream_u` 校正到約 1.8 TB/s，是錨點。
+  - 每臂都列負載在該臂 burst 內的實際 GB/s，與它單跑的 GB/s 並列。分開放的比值若變好，要先排除「負載自己變小」。
+- **pmoe 不做**：權重要放色 B 的副本，必須讓連續 tensor 落在單一顏色；但一個 2 MB 頁裡兩色以 4 KB 交錯，使用者空間做不到（要改 kernel 索引或 driver）。所以 Q3 只用 pstr 型負載。
+- **Q2 定義**：單色損失 L1＝1 − GB/s(vN 單跑) ÷ GB/s(vI 單跑)，以 P0 為主；vF、P1 是輔助。預期約 0.4～0.5（單側約一半 HBM），vF 可能更低。
+- **Q3 定義**：交錯共用的干擾損失 Ls＝1 − (vI 在 pI 下的 GB/s on/alone)，以 lo 為主；分開放的比值＝vN 在 pF 下的 GB/s on/alone。
+- **Q4 判讀（照指示，寫死）。**
+  - 若 L1（P0、vN、raw）> Ls（P0、lo）→ **靜態 50／50 切分判否**。hi 檔只輔助；兩檔方向不一致時，以 lo 為準並註明。
+  - **只有**分開放的比值（P0、vN|lo_pF）÷spin ≥ 0.97、且 raw ≥ 0.95，才建議下一步「部分 coloring（只把 decode KV 放 decode 那色）」。
+    - hi 檔 < 0.97 時，建議附註「高負載時隔離失效」。
+    - 若 vN|pF 沒過、只有 vN|pFo 過，結論寫成「需要連 SM 側別一起分」，不直接建議部分 coloring。
+  - 出乎預期就停下回報，不加臂。包括：Q1 不過關；a8x4 單跑與 911704 的 4,044 GB/s 差 > 15%；vI 單跑比 a8x4 低 > 15%（代表查表 kernel 本身有問題）。
+- **smoke**：先投一個 `YM_SMOKE=1` 的小 job（2 GB pool、0.15 s 臂、1 輪、只跑 P0），只驗管線，數字不引用。
+
 ## 一個 process 對兩個 process（MPS）：PD 架構比較（2026-12-02 登記；2026-12-03 job 961238；SU 1.51）
 
 **問題。** Bullet 式的同卡 PD 是兩個 process（prefill process P＋decode process D，跑在 MPS 下，D 的 stream priority −1，權重與 KV 用 CUDA IPC 共用）。我們的 pd_prio_go 是一個 process、兩條 stream、整卡、不切 SM，decode stream priority −1，prefill 由 worker thread 送出。要回答：兩個 process 是比較好還是比較壞，各因素的收益與損失各多大。立場中立，兩個方向都可能。

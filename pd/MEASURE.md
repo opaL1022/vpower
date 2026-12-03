@@ -5424,6 +5424,11 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 - **smoke。** 先投 `GP_SMOKE=1`（每臂 0.2 s、1 輪、閘門只記錄），只驗管線，數字不引用。量具若要修，寫在本登記下方、送正式 job 前 commit。
 - **SU 預估。** E1＋E2 同一個 job，billing 2：smoke 約 6～7 分（約 1.1 SU），正式約 12～14 分（約 2.2 SU）。
 
+**smoke 紀錄（正式 job 前補記；量具與判準都沒改）。**
+- 962489 落在 hgpn007，開頭 reasons 0x88（HW power brake），0 秒退出。yk10 另外 exclude hgpn007。
+- 962495（hgpn005，2 分 50 秒）管線全通：兩個閘門都過（s8x4 單跑 4,044 GB/s；pm92 下 on/alone 0.678），ncu 有值（16 個 kernel），E2 的切片 eager／graph 都與 stock 逐位元相同、Y 強制讓路 0 筆錯，bench 內 2,407 次抽查 0 筆錯。數字不引用。
+- 唯一修改：job script 印分析結果時的 `head -90` 截掉了判準 2，改成 `head -160`（只影響 slurm.out 的顯示，分析檔本身完整）。
+
 ## 只切時間：Tally 型 prefill kernel 切片 vs 有界讓路 Y（2026-12-04；`jobs/yk10.job.sh` E2）
 
 **問題。** 共用 SM 時，persistent 的 FA3 prefill（grid＝SM 數）佔滿 SM，decode kernel 插不進去（M3 的雙峰）。有界讓路 Y（2026-12-01，893717）讓 prefill kernel 自己在每個 tile 檢查旗標、decode 來時退出，decode 尾巴最好、逐位元正確，但 c0 單跑時 prefill FA3 慢 +27%（續跑 launch 的成本），c16384 時尾巴退化。Tally（ASPLOS'25）的另一種做法是把長 kernel 切成固定的小片依序送，片與片之間 decode 就能插入，不需要 kernel 內輪詢。問：切片能不能用比 Y 低的 prefill 單跑代價，換到接近 Y 的 decode 尾巴。

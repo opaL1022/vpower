@@ -5,7 +5,7 @@
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=2
 #SBATCH --mem=32G
-#SBATCH --exclude=25a-hgpn004,25a-hgpn008,25a-hgpn009,25a-hgpn010,25a-hgpn036,25a-hgpn[101-177]
+#SBATCH --exclude=25a-hgpn004,25a-hgpn007,25a-hgpn008,25a-hgpn009,25a-hgpn010,25a-hgpn036,25a-hgpn[101-177]
 #SBATCH --time=00:25:00
 #SBATCH --no-requeue
 #SBATCH -J yk10
@@ -62,7 +62,7 @@ if [[ "$EXP" == *1* ]]; then
       --csv --page raw --log-file $OUT/ncu_pm.csv $PY $GP/yld_pm_ncu.py > $OUT/ncu_pm.out 2>&1; echo "   rc=$? rows $(grep -c '"' $OUT/ncu_pm.csv)"
     tail -3 $OUT/ncu_pm.out | sed 's/^/   /'
     $PY $GP/yld_pm_an.py $OUT > $OUT/ypm_an.txt 2>&1; echo "== E1 an rc=$?"
-    head -90 $OUT/ypm_an.txt
+    head -160 $OUT/ypm_an.txt
   else
     tail -20 $OUT/rl_build.log
   fi

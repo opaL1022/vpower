@@ -5477,3 +5477,14 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
   - 13 req/s 的 TTFT p50 低於 883011 pd_prio_go r13 的 155 ms（跨節點，只看方向）；
   - 沒有 Traceback；`req-pool reuse hits`（step 還在跑）＝0；
   - solo 64 條輸出前 64 字元與 883011 pd_prio_go 的 solo 相同，兩臂之間 solo 也相同；LPCHECK 正常。
+
+### smoke 結果（job 962263，hgpn052，01:04–01:18，billing 10 × 13:37 ⇒ 11.4 SU）——通過
+| 臂 | 13 req/s TTFT p50 | TPOT p50 | P99 ITL | 讓出次數（400 次 launch 時，累計） |
+|--|--:|--:|--:|--|
+| 883011 pd_prio_go（參考，別的節點） | 155 ms | 14.7 | 24.7 | 0 |
+| _kY1 | 83.6 ms | 16.8 | 43.3 | 475 |
+| _ks | 118.0 ms | 15.4 | 34.7 | 281（第 1 級 165、第 2 級 116；擋下：mean 105、tail 718、open-gap 102、連續 240） |
+- 【已證】兩個旋鈕都生效，讓出次數 >0、TTFT 往下；`[vp_slack]` 的兩級都有觸發。
+- 【已證】server log 0 個 Traceback；req-pool reuse hits（step 還在跑）＝0。
+- 【已證】輸出：solo 64/64 兩臂互相相同，前 64 字元與 883011 pd_prio_go 的 solo 64/64 相同；LPCHECK 8 個 prompt 的 token 與 logprob 和 883011 完全一樣（max |Δlogprob| 0）。warm 兩臂 44/64、13 req/s 558/600 相同（排程不同造成批次組成不同，與既有的「不同臂」一致率同級）。
+- 收尾的 `x3_srv_cmp.py` 有 Traceback（KEEPTEXT=1 時 JSON 欄位是 list），是比較腳本的問題，不影響 server 與 bench。

@@ -432,3 +432,80 @@ NVIDIA Green Context 官方文件（CUDA 13.3 programming guide §4.6）：CC 9.
 （`CU_DEV_SM_RESOURCE_SPLIT_IGNORE_SM_COSCHEDULING` 可降到 2 的倍數）；已切的 resource 不能就地重切，要重建 descriptor 與 context；
 **不保證**不同 green context 的工作真的並行；只切 SM 與 work queue。
 https://docs.nvidia.com/cuda/archive/13.3.1/cuda-programming-guide/04-special-topics/green-contexts.html
+
+---
+
+## 7. 同卡 PD 圈外：虛擬化／GPU 多租戶怎麼處理記憶體干擾（2026-12-03 補查）
+
+> 第 1～6 節只查同卡 PD 論文。本節補「虛擬化與 GPU 多租戶」這條線，回答「頻寬干擾除了分配還能怎麼處理、記憶體能不能切」。
+> 標記：【讀摘要】只讀 abstract／搜尋摘錄；【讀全文】由讀取代理讀 HTML 全文（SGDRC 的 §5 之後只讀到模型摘要，數字要回原文核對）。
+
+### 7.1 虛擬化的標準做法（CPU 端，概念來源）
+- **監測→致動器→控制器→放置**四層：
+  - 監測：Intel RDT 的 MBM。
+  - 致動器：硬體有 CAT／MBA、ARM MPAM；軟體有 MemGuard（RTAS'13，每週期頻寬預算＋節流、可回收）與 page coloring（PALLOC 切 DRAM bank）。
+  - 控制器：Heracles（ISCA'15）、PARTIES（ASPLOS'19）——依延遲敏感服務的 SLO 餘裕收放批次工作的資源；沒有 MBA 時用核心數間接限頻寬。
+  - 放置：Bubble-Up（MICRO'11）。
+- 這些是記憶中的經典文獻，本輪沒有重讀。
+
+### 7.2 GPU 上的對應
+
+| 類別 | 系統 | 做法 | 用在 PD 嗎 |
+|--|--|--|--|
+| 硬體切分 | MIG | 每個 instance 有自己的 SM、L2、HBM 頻寬；靜態、最多 7 份、要 root | Die-scaling 用兩個 MIG 半卡＋改 driver 跨 instance 映射做 PD（見 7.3） |
+| 軟體記憶體 coloring | FGPU（RTAS'19，CMU）【讀摘要】 | 逆向 L2／DRAM 映射＋page coloring，SM 與頻寬都切；靜態 | 否 |
+| 軟體記憶體 coloring＋動態 | **SGDRC（PPoPP'25，2407.13996）**【讀全文】 | VRAM channel coloring（P40／A2000 上 1～2 KiB 粒度，DNN 學 hash，約一個月蒐集樣本）＋libsmctrl「tidal」SM mask；LS／BE 兩類；**bimodal tensor**：BE 沒跑時 LS 用全部 channel、共置時記憶體綁的 tensor 換到 LS 那份；改 nvidia-uvm 約 2K LOC（shadow page table）；kernel 陣列索引要改寫，不支援閉源 kernel（cuBLAS／cuDNN／CUTLASS） | 否；**沒評估 Hopper**，自述 A100／H100 的 L2 混合 UMA／NUMA，要改 |
+| 依 kernel 類別排程 | Orion（EuroSys'24，ETH）【讀摘要】 | 攔截 kernel launch，依 operator 的計算／記憶體需求，只讓互補的 BE kernel 跟高優先權 kernel 並行；離線 profile | 否 |
+| 同上＋SLO | Mosaic（2610.07504）【讀摘要】 | 建在 Orion 上，kernel 級干擾預測做 admission control，以 p99 slowdown 容忍度當 SLO | 否 |
+| 搶占＋切片 | Tally（ASPLOS'25，2410.07381）【讀摘要】 | kernel slicing＋preemption，profile 導引；推論 p99 平均只多 7.2%（TGS 是 188.9%） | 否 |
+| 其他 | REEF（OSDI'22）、LithOS（SOSP'25）、DetShare（2603.15042）【讀摘要】 | 搶占／thread-block 級排程／LC kernel 優先 | 否 |
+| 頻寬節流 | BWLOCK++（1712.08738）【讀摘要】；ISPASS'21（Binghamton）主張在 memory controller 做頻寬保留 | CPU↔GPU SoC 的頻寬鎖；GPU 租戶之間沒有現成的軟體 MemGuard | 否 |
+| 廠商現況 | NVIDIA Dynamo 文件【讀摘要】 | MPS、dmem controller 都**不切 DRAM 頻寬**；MPS thread % 是上限不是保留 | — |
+
+### 7.3 H200 的記憶體能不能切：Die-scaling（2609.24270）【讀全文】
+- H200 的 L2／HBM 分成 **2 個記憶體親和分區**（local／remote）：
+  - HBM 延遲約 490 對 655 cycles。
+  - L2 延遲約 309 對 466 cycles。
+  - remote 資料會複製進 local L2，有效 L2 只剩物理容量的 65.8%。
+- 分區由實體位址 16 個 bit 的 XOR 決定，最低是 bit 12，所以**粒度 4 KB**。用延遲探測約 10 秒就能還原，不需要 root。
+- 它的 PD 實驗：
+  - 做法是 MIG 半卡＋改 driver 以 64 KB 交錯映射，再加 Green Context 放 SM（64／56）。
+  - 「NUMA 對齊」比「只對齊 cluster」讓 decode 吞吐 +14.3%（H200）。
+  - 這是 locality 收益，**沒評估租戶之間的頻寬隔離**。
+- 限制：
+  - 直接由 driver 配置只支援 Blackwell 以後。
+  - H200 走間接 remapping，有位址計算開銷（GroupGEMM 樣本佔比 25.96% → 35.04%）。
+
+### 7.4 對本專題的含義（推論）
+- **記憶體可以切，但在 H200 上只切得成兩份。**
+  - 兩個 phase 各拿一個分區，就是各拿約一半的 HBM 頻寬，而且不是 work-conserving。
+  - decode 在 40 SM 單跑就能吃約 3 TB/s（v6），超過半卡的頻寬。
+  - 所以純 50／50 切分預期 decode 損失會大於現在共用時的干擾：serving 等級約 11%，真實 MoE 負載 ×1.15～1.33。
+- **使用者空間做不到乾淨的 coloring。**
+  - CUDA VMM 的映射粒度是 2 MB，一個 2 MB 頁裡兩種顏色各佔一半。
+  - 要讓 tensor 只落在一個分區，必須在 kernel 裡做 4 KB 級的索引重映射（SGDRC／Die-scaling 的做法），或改 driver。nano4 沒有 root，所以只剩改 kernel 這條路。
+  - 權重是兩邊共讀的，要隔離就得各放一份：30B FP8 約多 30 GB，KV 空間跟著減少。
+- **比較可能划算的是 SGDRC 式的「部分 coloring＋bimodal」。**
+  - 只把 decode 的 KV（和 decode 那份權重）放進 decode 分區，prefill 仍然交錯使用兩邊。
+  - prefill 不在跑時，decode 照樣用全部頻寬（若有第二份資料）。
+  - 這是**同卡 PD 圈沒人做、SGDRC 也沒在 Hopper 上做過**的空白；但工程量大，收益未知。
+- **低成本閘門（建議，尚未執行）**：單卡 microbench，用 Die-scaling 的延遲探測還原 4 KB 分區位元，讓自寫串流 kernel 依顏色索引，量三件事：
+  1. 單一分區的頻寬上限（是否約一半）。
+  2. 兩邊分在不同分區時的干擾是否接近 0。
+  3. 對照現在交錯共用時的干擾（911704 的 pstr／pmoe 臂）。
+  
+  若 (1) 的損失大於 (3) 的干擾，靜態切分就判否；只在 (2) 很乾淨時才考慮部分 coloring。
+
+### 7.5 來源
+- FGPU：https://www.ri.cmu.edu/publications/fractional-gpus-software-based-compute-and-memory-bandwidth-reservation-for-gpus
+- SGDRC：https://arxiv.org/abs/2407.13996
+- Die-scaling：https://arxiv.org/abs/2609.24270
+- Orion：https://github.com/eth-easl/orion 、https://fotstrt.github.io/publication/2024-orion
+- Mosaic：https://arxiv.org/pdf/2610.07504
+- Tally：https://arxiv.org/abs/2410.07381
+- LithOS：https://arxiv.org/html/2504.15465v1
+- DetShare：https://arxiv.org/html/2603.15042v2
+- BWLOCK++：https://arxiv.org/pdf/1712.08738.pdf
+- ISPASS'21 頻寬保留：https://www.cs.binghamton.edu/~kang/ispass21.pdf
+- NVIDIA Dynamo MPS 文件：https://docs.nvidia.com/dynamo/latest/many-model-serving/per-gpu-compute-and-memory-limits-with-mps
+- 映射逆向：https://arxiv.org/pdf/2611.13860

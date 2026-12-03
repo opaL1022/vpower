@@ -518,7 +518,7 @@ https://docs.nvidia.com/cuda/archive/13.3.1/cuda-programming-guide/04-special-to
 > 每一步依 decode 請求的 TPOT 餘裕決定誰優先：餘裕大時 decode 讓出一步／prefill 拿高優先權，逼近門檻才保護 decode。
 > 動機：我們的 PD 系統未達標請求 100% 卡在 TTFT、TPOT 只用到門檻 70～79%。
 >
-> 標記：【讀全文】＝讀了 PDF 全文（pdftotext）；【讀前 100k 字元】＝WebFetch 只讀到 HTML 前 100k 字元（尾段多為附錄／參考文獻）；
+> 標記：【全文在手，讀摘要＋命中段落】＝PDF 已用 pdftotext 轉出，但只讀摘要、前言與 grep 命中的段落；【讀前 100k 字元】＝WebFetch 只讀到 HTML 前 100k 字元（尾段多為附錄／參考文獻）；
 > 【讀摘要】＝只讀 abs 頁；【搜尋摘要，未查證】＝只看到搜尋引擎摘要。「沒找到」都寫成「針對性搜尋沒找到（查詢字串）」，不等於沒人做。
 
 ### 8.1 結論先講
@@ -528,32 +528,34 @@ https://docs.nvidia.com/cuda/archive/13.3.1/cuda-programming-guide/04-special-to
 | 層 | 風險 | 理由 |
 |---|---|---|
 | 觀察（decode 餘裕過剩、TTFT 才是瓶頸） | **高（已有人發表）** | FairBatching 原文：decode 總進度領先 TPOT 目標 ≥1,000 token，同時 prefill 週期性違反 TTFT |
-| 政策（依每請求 TPOT 餘裕決定 decode 讓不讓 prefill，緊時才保護 decode） | **高** | FairBatching（每步：緊急 decode > prefill > 非緊急 decode）、EcoServe（saved TPOT 拿來中斷 decode 跑 prefill）、Festina（Slack Consumption Ratio 單一優先佇列）、Bullet（TPOT 達標就把 SM 給 prefill、必要時暫停 decode） |
+| 政策（依每請求 TPOT 餘裕決定 decode 讓不讓 prefill，緊時才保護 decode） | **高** | FairBatching（每步：緊急 decode > prefill > 非緊急 decode）、EcoServe（saved TPOT 拿來中斷 decode 跑 prefill）、Festina（Slack Consumption Ratio 單一優先佇列，混批）、Bullet（TPOT 達標就把 SM 給 prefill、必要時暫停 decode） |
 | 「方向相反」（偏向 prefill） | **高，不能當新穎點** | Bullet §3.3.2「prefill phase is prioritized … unless TPOT is compromised」、DuetServe「naturally favors allocating more SMs to the prefill task」、Nexus 的 prefill-prioritized 模式，都已經是偏 prefill；MuxWise 才是明確 decode 優先 |
 | 「不切 SM、整卡共用」 | **中** | RAPID-Serve overallocate（P、D 都給 100% CU 讓硬體仲裁）、semi-PD 允許 x+y>100%、ExpertPlex 量過 stream priority；但都不是「以餘裕驅動」 |
-| **組合**：不切 SM 的兩條並行 stream＋每步依每請求累積餘裕做 phase 讓出／優先權反轉 | **低～中** | 針對性搜尋沒找到完全相同者（見 8.6）；最接近的三篇各缺一塊（8.2） |
+| **組合**：不切 SM 的兩條並行 stream＋每步依每請求累積餘裕做 phase 讓出／優先權反轉 | **低～中** | 針對性搜尋沒找到完全相同者（見 8.9）；FluidPD 的 prefill 是夾在 decode step 之間、跨卡分離情境，也不是並行 stream；最接近的三篇各缺一塊（8.2） |
 
-一句話：**政策本身不新，新的是「致動器」**——把已知的 slack-driven phase 讓出，從「混批內的 token 預算」（FairBatching／Niyama／SLOWEAVE）、
-「整個 instance 的時段切換」（EcoServe）或「SM 比例」（Bullet／Festina／AgentServe／semi-PD）搬到「不切 SM 的並行 stream 優先權＋decode 讓出一步」。
+一句話：**政策本身不新，新的是「致動器」**——把已知的 slack-driven phase 讓出，從「混批內的 token 預算」（FairBatching／Festina／Niyama／SLOWEAVE）、
+「整個 instance 的時段切換」（EcoServe）或「SM 比例」（Bullet／AgentServe／semi-PD）搬到「不切 SM 的並行 stream 優先權＋decode 讓出一步」。
 
 ### 8.2 最接近的三篇與差異
 
 1. **FairBatching**（arXiv 2510.14392v1，2025-10，SJTU Haibo Chen 組；發表處未列）【讀前 100k 字元】https://arxiv.org/html/2510.14392v1
    - **觀察與我們相同**：Qwen3-14B（TTFT 500 ms、TPOT 50 ms、中負載）下「the aggregate progress of all decode tasks is at least 1,000 tokens ahead of the TPOT target」，
      同時「prefill tasks periodically fall behind their TTFT targets, even when the decode tasks have substantial headroom」。
-   - **政策幾乎相同**：每個 token 的截止時間 `token_ddl_{i,j} = arrival_i + ttft_slo + tpot_slo × j`（絕對時間表，所以 decode 領先會累積餘裕）；
+   - **政策幾乎相同**：每個 token 的截止時間 `token_ddl_{i,j} = arrival_i + ttft_slo + tpot_slo × j`（絕對時間表；**推論**：decode 領先時餘裕會累積，論文摘錄稱之為 next-token deadline，沒明講累積）；
      餘裕 < `init_time_budget + min_tpot_slo` 為緊急；每步依序放「緊急 decode → prefill → 非緊急 decode」，非緊急 decode 放不下就**跳過這一步**。
    - **差異**：單一混批（vLLM v0.10.1.1、Sarathi 式 time budget），prefill 與 decode 在同一次 forward 裡；**沒有兩條 stream、沒有並行、沒有 GPU 優先權**；
      預算用離線線性模型估批次時間。我們的差異只在致動器與執行模型（並行 stream、work-conserving、讓出的是一次 decode launch）。
    - 硬體：A800、H20；vs vLLM-sarathi P99 TTFT 2.29× 低、單節點 goodput +20.0%（vanilla）／+90.1%（PAB）。
 
 2. **EcoServe**（OSDI '26，SYSU Jiangsu Du 等；題名「Efficient LLM Serving on Commodity GPU Clusters with Data-Reduced Cross-Instance Orchestration」）
-   【讀全文】https://www.usenix.org/system/files/osdi26-du.pdf ・https://github.com/MLSysU/EcoServe
+   【全文在手，讀摘要＋命中段落（§3.1–3.3、Algorithm 1）】https://www.usenix.org/system/files/osdi26-du.pdf ・https://github.com/MLSysU/EcoServe
    - **機制**：instance 內 *temporal disaggregation*（prefill、decode 輪流佔整個 instance 的時段）；decode 比 TPOT 快時累積 **saved TPOT**
      （Algorithm 1：`saved_tpot ← L × S_TPOT − (current_time − r.first_token_time)`，取 mean），「which can then be leveraged to interrupt decodes for prefills
      without violating TPOT requirements」；mean saved TPOT ≥ 待做 prefill 總時長才把請求派進該 instance。
-   - **差異**：(a) 是**時段互斥**的切換（prefill 時段與 decode 時段），不是並行 stream；(b) 餘裕訊號用 instance 內平均、用在跨 instance 的派送與 rolling activation，
-     不是每一步的 phase 優先權；(c) 目標平台是無高速互連的 L20 叢集。概念上和我們的「decode 先跑快存下餘裕，再花掉給 prefill」相同，**必引**。
+   - §3.3：instance 排程器「its scheduling policy prioritizes prefills」——持續跑 decode，收到上層派來的新請求就切到 prefill；
+     saved TPOT 在每次 prefill–decode 切換時於 instance 內累積、由進來的 prefill 消耗。
+   - **差異**：(a) 是**時段互斥**的切換（一個 instance 同時只在 prefill 或 decode 時段），不是並行 stream；(b) 餘裕訊號（instance 內平均 saved TPOT）
+     用在 macro-instance 排程器的派送檢查（Algorithm 1），instance 內的規則是「有新請求就切 prefill」，不是每一步依每請求餘裕決定 phase 優先權；(c) 目標平台是無高速互連的 L20 叢集。概念上和我們的「decode 先跑快存下餘裕，再花掉給 prefill」相同，**必引**。
 
 3. **Bullet**（ASPLOS '26，arXiv 2504.19516v4）【讀前 100k 字元】https://arxiv.org/html/2504.19516v4
    - §3.3.2「When provisioning resources, prefill phase is prioritized and provisioned with more SMs unless TPOT is compromised」；
@@ -563,14 +565,15 @@ https://docs.nvidia.com/cuda/archive/13.3.1/cuda-programming-guide/04-special-to
    - **差異**：Bullet 已經是「decode 有餘裕就偏 prefill、甚至暫停 decode」，只是用切 SM 與聚合統計；我們是不切 SM、每請求累積餘裕、stream 優先權。
 
 **同列次近（需引用、需區分）：**
-- **Festina**（arXiv 2606.30391，ATC '26 已收）【讀前 100k 字元】https://arxiv.org/html/2606.30391 ：PD 共置（MPS 切 SM＋混批）、
+- **Festina**（arXiv 2606.30391，ATC '26 已收）【讀前 100k 字元】https://arxiv.org/html/2606.30391 ：PD 共置於**同一混批**（MPS 切的是共卡的不同模型，不是 P／D：
+  「leverages MPS to allow multiple LLMs to share the same GPU」；local scheduler 有「a single priority queue containing both runnable decodes and pending prefills」）、
   Slack Consumption Ratio `Score = Latency(task) / (Slack_task − β·Age_task)`（decode β=0、prefill β=1），單一優先佇列依 Score 由高到低填批；
   「prioritizes decodes when TBT slack is tight, yet elevates prefills as their TTFT deadlines approach」。目標是省能源（頻率＋SM），不是 TTFT。
-  **政策形式最像 EDF／LLF 的版本**，但致動器是 MPS 切 SM＋混批。
+  **政策形式最像 EDF／LLF 的版本**，致動器是混批的批次組成（屬 FairBatching 同類），不是 SM 比例。
 - **AgentServe**（arXiv 2603.10342）【讀前 100k 字元，見 §2.1 卡片】：TPOT 回授雙向（高於上門檻縮 prefill 預算、提高 decode SM 下限；低於下門檻反向放寬），
   有 deadband；Green Context 10% 一階。是「餘裕大就放給 prefill」的回授版，但用聚合 step TPOT＋切 SM。
 - **semi-PD**（§2.1 卡片）：每 window 依實測 TTFT／TPOT 往違反方向加 SM，秒級、MPS。
-- **SLOWEAVE**（arXiv 2609.07883v1，2026-09，北理工等）【讀全文】https://arxiv.org/pdf/2609.07883 ：每個 active decode 有 next-token deadline，
+- **SLOWEAVE**（arXiv 2609.07883v1，2026-09，北理工等）【全文在手，讀摘要＋§3＋Limitations】https://arxiv.org/pdf/2609.07883 ：每個 active decode 有 next-token deadline，
   預算 `B_t = max(0, min_i d_i − s_t)`，選「預測聯合迭代能在最早截止前完成」的最大 prefill chunk；**decode 從不讓出**（放不下就 decode-only）；混批。
   自承只假設共用 TPOT、每步一個 chunk。8×A100、8×H100。
 - **Niyama**（arXiv 2503.22562v1，Microsoft Research India）【讀前 100k 字元】https://arxiv.org/html/2503.22562v1 ：
@@ -594,10 +597,10 @@ https://docs.nvidia.com/cuda/archive/13.3.1/cuda-programming-guide/04-special-to
 | semi-PD | 每 window 實測 TTFT／TPOT | 雙向（往違反方向加 SM） | MPS SM % | 每 window_size 個 iteration | 本檔 §2.1【原文 v1】 |
 | AgentServe | step 級 TPOT 上下門檻（deadband） | 雙向；TPOT 低就放寬 prefill 預算、降 decode SM 下限 | Green Context 10% 一階 | 每 step 回授 | 本檔 §2.1 |
 | RAPID-Serve | 離線 profile | decode 輕載時 P、D 都給 100% CU（overallocate） | CU mask | 依 batch size | 本檔 §2.1 |
-| Festina | 每 task Slack Consumption Ratio | 依公式推論可以（論文未明述規則） | MPS SM＋混批＋頻率 | 每 epoch | 【讀前 100k 字元】https://arxiv.org/html/2606.30391 |
+| Festina | 每 task Slack Consumption Ratio | 依公式推論可以（論文未明述規則） | 混批（MPS 只切共卡模型）＋頻率 | 每 epoch | 【讀前 100k 字元】https://arxiv.org/html/2606.30391 |
 
 **要點**：
-- 以「**每請求餘裕**」為訊號的同卡系統：只找到 Festina（且是 MPS 切 SM＋混批）。Bullet／semi-PD／AgentServe 用聚合 TPOT；MuxWise／DuetServe 用預測值對全域門檻；Nexus 用 KV 使用率。
+- 以「**每請求餘裕**」為訊號、P／D 同卡的系統：Festina（混批）與 FairBatching（混批，見 8.4）；**切 SM 或並行 stream 類**的同卡 PD 系統裡沒有一個用每請求餘裕。Bullet／semi-PD／AgentServe 用聚合 TPOT；MuxWise／DuetServe 用預測值對全域門檻；Nexus 用 KV 使用率。
 - 「把資源反過來偏向 prefill」：Bullet、DuetServe、Nexus、AgentServe 都做得到，**不是新點**。
 - 粒度：Bullet µs 級重切、每 layer／step；MuxWise、DuetServe、Nexus 每 iteration；semi-PD 每 window；我們每 step。粒度也不是新點。
 
@@ -610,8 +613,8 @@ https://docs.nvidia.com/cuda/archive/13.3.1/cuda-programming-guide/04-special-to
 | **Niyama** | 依現有請求截止餘裕放大 prefill chunk；decode 不讓出 | 見 8.2 |
 | **EcoServe** | 累積 saved TPOT 換 prefill 時段 | 見 8.2 |
 | **Andes**／**TokenFlow** | token buffer 領先就搶佔 decode | 見 8.2 |
-| **Kairos**（arXiv 2605.02329v3，單一作者 Qipeng Wang） | 跨卡分離；decode 端「slack-guided adaptive batching」：依每步時間與 TPOT 的差，把步長短的請求塞進餘裕；prefill 端 urgency 排序。**不是 phase 讓出** | 【讀全文】https://arxiv.org/pdf/2605.02329 |
-| **FluidPD**（arXiv 2610.06917，2026-10） | 跨卡分離；decode worker 有 slack 時分擔一部分 prefill（FluidToken）；混批或 stream 未讀到 | 【讀摘要】https://arxiv.org/abs/2610.06917 |
+| **Kairos**（arXiv 2605.02329v3，單一作者 Qipeng Wang） | 跨卡分離；decode 端「slack-guided adaptive batching」：依每步時間與 TPOT 的差，把步長短的請求塞進餘裕；prefill 端 urgency 排序。**不是 phase 讓出** | 【全文在手，讀摘要＋命中段落】https://arxiv.org/pdf/2605.02329 |
+| **FluidPD**（arXiv 2610.06917，2026-10） | 跨卡分離；decode worker 有餘裕時偷一段 prefill suffix（FluidToken），「runs as its own forward pass」夾在 decode step 之間；每步上限 `S_step = max{S : T_sfx(S) ≤ η(S_TPOT − T_iter(N,C))}`，看整批迭代時間，不看每請求餘裕；decode 不跳步。A100 | 【讀前 100k 字元】https://arxiv.org/html/2610.06917v2 |
 | **SLOs-Serve**（arXiv 2504.08784，CMU＋Google） | multi-SLO DP 分配每批 token（chunked prefill＋可選 spec decoding）；偵測不可達 SLO 請求並延後 | 【搜尋摘要，未查證】https://arxiv.org/abs/2504.08784 |
 | **Sarathi-Serve** stall-free | decode 優先、prefill 補滿 token 預算，等於固定保護 decode | 本檔 §2.2【摘要】 |
 | **2508.01989**（Unifying aggregation／disaggregation） | 「latency shifting」把資源從達標請求移到有風險的請求；看起來是異質 instance，粒度未讀到 | 【讀摘要】https://arxiv.org/abs/2508.01989 |
@@ -638,8 +641,8 @@ https://docs.nvidia.com/cuda/archive/13.3.1/cuda-programming-guide/04-special-to
 | Mosaic（arXiv 2610.07504，2026-10） | kernel 級干擾預測＋admission control，在整卡共置與切 SM 間選 | SLO 當限制條件，abs 沒說用 slack 定優先權 | 【讀摘要】https://arxiv.org/abs/2610.07504 |
 | LithOS（arXiv 2504.15465） | TPC 排程、TPC stealing、kernel atomization | abs 沒提 SLO／slack | 【讀摘要】https://arxiv.org/abs/2504.15465 |
 | Clockwork（OSDI '20，arXiv 2006.02464） | 利用可預測執行時間達成請求級 SLO | abs 沒細節 | 【讀摘要】https://arxiv.org/abs/2006.02464 |
-| DARIS（arXiv 2504.08795） | 週期性軟即時 DNN 的 deadline-aware 時空排程，兩級優先權 | 【搜尋摘要，未查證】 | https://arxiv.org/html/2504.08795v1 |
-| Strait（arXiv 2604.28175） | 雙優先權、建模傳輸與 kernel 干擾做 deadline-aware 決策 | 【搜尋摘要，未查證】 | https://arxiv.org/pdf/2604.28175 |
+| DARIS（arXiv 2504.08795） | 週期性軟即時 DNN 的 deadline-aware 時空排程，兩級優先權 | 未確認 | 【搜尋摘要，未查證】https://arxiv.org/html/2504.08795v1 |
+| Strait（arXiv 2604.28175） | 雙優先權、建模傳輸與 kernel 干擾做 deadline-aware 決策 | 未確認 | 【搜尋摘要，未查證】https://arxiv.org/pdf/2604.28175 |
 | Capodieci 等（RTSS '18） | 虛擬化車用 GPU 上的搶佔式 EDF | 是 EDF，但依硬體搶佔 | 【搜尋摘要，未查證】https://iris.unimore.it/retrieve/e31e1250-1bac-987f-e053-3705fe0a095a/RTSS18.pdf |
 
 **要點**：GPU 多租戶這條線多數用**固定**高／低優先權（REEF、Tally、Hummingbird），以剩餘時間驅動的只有 DEFT（多 DNN）與 RTSS'18 EDF；
@@ -695,4 +698,4 @@ standard：`LLM serving slack-aware scheduling decode yield prefill TPOT slack c
 extended：`intra-GPU prefill decode colocation 2026 arXiv deadline slack priority no SM partition work-conserving`（沒找到同時滿足「同卡、不切 SM、slack 優先權」的 2026 論文）；
 `LLM serving prefill decode co-located same GPU TTFT-bound decode over-served TPOT slack reallocate to prefill 2026`。
 注意：一次搜尋摘要把 arXiv 2607.02043（Load-Aware Prefill Deflection）也稱為 Kairos，與本節讀全文的 Kairos（2605.02329）不是同一篇，未讀 2607.02043。
-未做：TokenFlow、SLOs-Serve、Hummingbird、Mosaic 全文；Festina、Bullet、MuxWise、Nexus 尾段。
+未做：TokenFlow、SLOs-Serve、Hummingbird、Mosaic 全文；Festina、Bullet、MuxWise、Nexus、FluidPD 尾段；SLOWEAVE、Kairos、EcoServe 全文已轉檔但未逐段讀完。

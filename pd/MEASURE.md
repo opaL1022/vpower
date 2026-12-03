@@ -4606,9 +4606,13 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 - 沒有直接量 DRAM／L2 的使用率（ncu 會序列化，量不到並行）。「頻寬分享」是由 GB/s 損失的型態推論，L2／crossbar 與 DRAM 之間沒有拆開。
 - 沒有回答 serving 的 GEMM ×2.82／FA3 ×2.01 從哪來，只排除了「純記憶體延遲」這個解釋。
 
-## 一個 process 對兩個 process（MPS）：PD 架構比較（2026-12-02；job 待送（nano4 SSH 認證失敗，見「狀態」）；SU 0）
+## 一個 process 對兩個 process（MPS）：PD 架構比較（2026-12-02 登記；2026-12-03 job 961238；SU 1.51）
 
 **問題。** Bullet 式的同卡 PD 是兩個 process（prefill process P＋decode process D，跑在 MPS 下，D 的 stream priority −1，權重與 KV 用 CUDA IPC 共用）。我們的 pd_prio_go 是一個 process、兩條 stream、整卡、不切 SM，decode stream priority −1，prefill 由 worker thread 送出。要回答：兩個 process 是比較好還是比較壞，各因素的收益與損失各多大。立場中立，兩個方向都可能。
+
+**狀態（2026-12-03）。** 實驗已跑完（job 961238，25a-hgpn002，4 分 31 秒，1.51 SU），結果見下方「結果（job 961238）」。判準照 7b79f2f 登記的原樣套用，沒有修正。
+
+> [!superseded] 被 2026-12-03 job 961238 取代：以下是 12-02 送不出 job 時的狀態，保留作稽核軌跡。
 
 **狀態（2026-12-02）。**
 - 預先登記、microbench 腳本、job script、0 SU 的因素分析都已完成，放在本節。
@@ -4732,18 +4736,90 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 
 | 因素 | 對「兩個 process」的方向 | 量級 | 證據狀態 |
 |--|--|--|--|
-| 1 跨 MPS client 的 stream priority | 決定性：不能跨 → 兩個 process 失去 decode 保護（−）；能跨 → 打平 | 待量（fused_moe 為判定負載；persistent FA3 下兩種設計都擋不住，yk1） | 【待量】判準已預先登記 |
-| 2 MPS 本身的開銷（不設百分比） | 預期 0；可能有小 − | 待量（soloD／soloP／C1m 對 C1） | 【待量】 |
+| 1 跨 MPS client 的 stream priority | **打平**：priority 能跨 MPS client（P1），兩個 process 保有 decode 保護 | fused_moe：M1／C1m react p99 1.11（+1.4 µs）、lat p99 1.01；M0／M1 react ×14.5、lat ×2.02。persistent FA3 下 P0 不成立（兩種設計都擋不住，同 yk1） | 【已證】961238（microbench） |
+| 2 MPS 本身的開銷（不設百分比） | 0 | soloD lat p50 mps/one 1.006；soloP 0.999～1.004；C1m／C1 p99 0.98～1.03 | 【已證】961238 |
 | 3a prefill 的 GIL 空檔 | ＋ | prefill span −6.7%～−8.4% → TTFT 平均約 −14～−17 ms（ρ 0.65）、−21～−25 ms（ρ 0.87） | 【推估】依 852001／852950 |
 | 3b 同一件事用一個 process＋full prefill graph | 若可用，一個 process 也拿得到，而且更多 | S −14.7%（上限）→ 約 −27～−36 ms；**但 FA full-CG 只支援 page 1，正式臂是 page 256**，要先擴充（或放棄 v6），還要移植私有 pool／capture stream，上游標 experimental | 【推論：讀碼】未測；目前不可直接用 |
 | 3c decode 迴圈的 GIL | ＋，小 | 未量；`_kG500` 對 P99 TBT 無效 | 【推論】 |
-| 4a 記憶體（有 IPC） | − 小 | 多一個 context＋MPS server，約 0.5～1.5 GiB ≈ KV 0.6～1.8% | 【推估】（job 會記錄） |
+| 4a 記憶體（有 IPC） | − 小 | 每個 process 的非 torch 開銷（context 等）約 0.55～0.7 GiB；MPS server 量不出額外佔用 → 多一個 process ≈ 0.5～0.7 GiB ≈ KV 0.6～0.85%（P 端 allocator 快取另計） | context 部分【已證】961238；serving 時 P 端快取【推估】 |
 | 4a' 記憶體（沒有 IPC，原生 PD） | − 大 | D 的 KV 只剩 68% | 【已證】E |
 | 4b KV 交接 | − 很小（速度）；− 風險（寫讀順序） | ZMQ 每批約數十～數百 µs，小於 prefill 的 0.5% | 【推估】 |
 | 4c allocator 協調 | − 很小（速度）；− 風險 | flock 每次約數 µs | 【推估】 |
 | 4d radix／prefix cache | −（真實負載）；0（我們的 benchmark） | 依 prefix 命中率 | 【推論：讀碼】 |
 | 4e 穩健性 | ±（換一類 bug） | — | 【推論】 |
 | 4f 工程成本 | − 大 | 改七處核心檔 | 【推論：讀碼】PORT_SPEC |
+
+### 結果（job 961238，2026-12-03）
+
+- 節點 25a-hgpn002，H200，compute mode Default，開頭 clocks_event_reasons 0x1（idle），health2 GEMM 1.384 ms（參考 1.389）。
+- 4 分 31 秒，`billing=4` → **1.51 SU**（4 × 271/3600 × 5）。預估 6～8 分，實際 worker 起得比預估快。
+- session 順序 one0、mps0、mps1、one1、one2、mps2，每臂 3 個 rep，共 89 臂，沒有 SESSION ERROR。
+- 原始資料：`results/yld/yk6_961238/`（mb.log、mb_an.txt、slurm.out、worker log、MPS log）。`mb.jsonl`（9 MB，逐呼叫原始值）不進 repo，留在本機與 nano4 `/work/$USER/vp/yk6_961238/`。
+
+**有效性（逐條核對，全部成立）。**
+- 兩個 process 的臂 overlap 0.985～0.995（≥ 0.8）。T1 0.965～0.993。
+- 所有臂 n_bad＝0、decode 逐位元相同；參考輸出 hash（3 種 prefill＋decode）在 one 與 mps 兩種 session 完全一致 → MPS 沒有改變數值。
+- 三個 MPS session 的 `get_client_list` 都含三個 worker 的 pid。
+- 每個 worker 的 `priority_range` 在 MPS 下仍是 [0, −3]（沒有塌掉）；每臂記錄的 decode stream priority：C1／C1m／M1／M1lo／T1／soloD＝−1，C0／M0＝0，prefill＝0。
+- soloD lat p50 one 173.1 µs、mps 174.2 µs（差 0.6%，≤ 10%）。
+- 時脈：fused_moe 的 M1 對 C1m in-kernel 時脈 p50 1,683.9 對 1,692.0 MHz（差 0.5%，≤ 3%），不混淆。FA3 兩種差 < 0.1%。
+- MPS daemon 每個 session 結束都 `quit`，control.log「Exit with status 0」；job 結尾沒有 leftover MPS process。
+
+**主表（decode p99，µs；3 個 rep 的中位數）。**
+
+| prefill 負載 | 指標 | C1（一個 process） | C0（一個 process，無 prio） | C1m（一個 process＋MPS） | **M1（兩個 process＋MPS，Bullet 式）** | M0（兩個 process，無 prio） | M1lo（client prio 1） | T1（兩個 process，時間切片，參考） | soloD one／mps |
+|--|--|--|--|--|--|--|--|--|--|
+| **fused_moe（判定）** | react p99 | 12.4 | 175.8 | 12.3 | **13.6** | 197.4 | 12.4 | 5.2 | 8.4／8.2 |
+| | lat p99 | 196.6 | 473.3 | 196.9 | **199.3** | 401.8 | 197.2 | 162.3 | 178.4／179.2 |
+| | prefill µs/call | 559.2 | 548.3 | 561.1 | **568.0** | 551.3 | — | 547.2 | soloP 448.1／447.6 |
+| FA3 c4096+n2048 | react p99 | 245.3 | 243.7 | 244.9 | 242.2 | 244.1 | 244.5 | 5.2 | |
+| | lat p99 | 708.0 | 725.3 | 727.9 | 721.0 | 721.9 | 721.2 | 163.3 | |
+| | prefill µs/call | 362.8 | 362.8 | 365.0 | 364.5 | 363.8 | — | 383.8 | soloP 316.9／318.1 |
+| FA3 c16384+n2048 | react p99 | 786.3 | 798.9 | 785.2 | 799.4 | 831.8 | 806.0 | 5.2 | |
+| | lat p99 | 2,077.2 | 2,115.5 | 2,030.3 | 2,058.7 | 2,159.5 | 2,040.5 | 164.2 | |
+| | prefill µs/call | 1,078.6 | 1,077.4 | 1,081.2 | 1,078.8 | 1,077.8 | — | 1,221.9 | soloP 1,006.7／1,005.2 |
+
+**依預先登記的判準。**
+1. **P0（priority 在一個 process 內有作用）。【已證】**
+   - fused_moe：C0／C1 react p99 ×14.2、lat p99 ×2.41 → 成立。
+   - FA3 兩種：C0／C1 都在 0.99～1.02 → 不成立，因素 1 在 FA3 上「無法判定」，和 yk1 一致（persistent grid 佔滿 SM，高優先權也搶不到）。
+2. **P1（priority 能跨 MPS client）在判定負載 fused_moe 上成立。【已證】**
+   - P1a：M1 react p99 13.6 µs ≤ 1.10×12.3＋10＝23.5 µs；lat p99 199.3 ≤ 226.6 µs。成立。
+     - 註：react 的相對比值是 1.11，略超過 1.10，是靠登記的 +10 µs 絕對寬限才過的（差 1.4 µs）。lat 只差 1.2%。
+   - P1b：M0／M1 react p99 ×14.5、lat p99 ×2.02 → 成立。
+   - P2 不成立（M1 與 M0 差遠超過 ±10%）。
+   - ⇒ **Bullet 式設計在 MPS 下保有 decode 的 stream priority 保護，程度和一個 process（C1）幾乎一樣。**
+3. **MPS 本身的開銷可忽略。【已證】**
+   - soloD lat p50 mps/one 1.006、react p50 0.98；soloP 每次呼叫 mps/one 0.999（moe）、1.004（FA3 4k）、0.999（FA3 16k），全在 ±3% 內。
+   - C1m／C1：react p99 0.99～1.00、lat p99 0.98～1.03，全在 ±10% 內。
+4. **prefill 側相同。【已證】**
+   - fused_moe：M1／C1 1.016、M1／C1m 1.012（±5% 內）。FA3：M1／C1 1.000～1.005。
+   - 附帶觀察：decode 用 −1 時 prefill 慢約 2～3%（moe C1 559.2 對 C0 548.3；M1 568.0 對 M0 551.3），是 decode 搶先的正常代價，一個 process 與兩個 process 一樣。
+5. **一個 process 對兩個 process，在判定負載下的 decode 延遲與 prefill 拉長。【已證，microbench】**
+   - decode：M1 對 C1 react p99 +1.3 µs（1.10）、lat p99 +2.7 µs（1.014）。
+   - prefill：M1 對 C1 +1.6%（568.0 對 559.2 µs/call）。
+   - 兩者都在登記門檻內，判「相同」。
+6. **M1lo（MPS client priority 1，探索性）。【已證：無可量效果】** M1lo／M1 react 0.91、lat 0.99，prefill 568.7 對 568.0。MPS log 沒有顯示 client priority 被套用的訊息，所以分不出「driver 沒套用」和「stream priority 已經夠了」。
+7. **CUDA IPC。【已證】** 64 MB 匯出／開啟兩種 session 都成功，開啟 0.57～0.76 ms，第一次讀 7.9～9.2 ms。
+8. **記憶體（因素 4a）。【已證：microbench 的 context 部分】**
+   - one session：兩個 worker 都 ready 後已用 9.68 GiB，扣掉 torch reserved 2×4.17 → 非 torch 1.34 GiB，每個 process 約 0.67 GiB。
+   - mps session：三個 client ready 後已用 14.1～14.6 GiB，扣掉 3×4.17 → 非 torch 1.6～2.1 GiB（含 MPS server），每個 client 約 0.54～0.69 GiB，MPS server 量不出額外佔用。
+   - ⇒ 多一個 process 約 0.5～0.7 GiB ≈ 0.55～0.76 萬 token ≈ colocate KV 的 0.6～0.85%。serving 時 P process 自己的 allocator 快取不在此內【推估】。
+9. **T1（不開 MPS 的時間切片，參考）：未解釋的觀察。** decode lat p99 160～164 µs、react p99 5.2 µs，比 soloD（178／8.4）還低；prefill 在 FA3 16k 下慢 13%（1,221.9 對 1,078.6）。這可能是時間切片下 event 計時的語意不同（decode 呼叫只落在自己的時間片內），**沒有驗證，不採用**；T1 只是參考臂，不影響判準。
+
+**更新後的判斷（取代下方「暫定判斷」裡依因素 1 分支的部分）。【推論，依上列已證結果】**
+- 因素 1 判 P1、因素 2 可忽略，走的是「暫定判斷」第二個分支：**兩個 process 在 GPU 排程上和一個 process 打平**，沒有決定性的優劣。
+- 剩下的差別全在因素 3、4：兩個 process 的速度收益只有 GIL（上限 TTFT 平均約 −14～−17 ms，ρ 0.65，【推估】），代價是記憶體約 0.6～0.85%（已證）＋radix／mixed 退回、跨 process 的寫讀順序風險、大量工程（【推論】）。
+- 一個 process 想拿到同樣收益要先把 FA full-CG prefill metadata 擴充到 page 256（3b）；那是決定方向的下一個量測，仍未做（需要 serving job）。
+- 限制：這是單卡 microbench（C1 沒有 GIL 競爭、prefill 用固定 graph replay），只回答「GPU 排程層面兩個 process 有沒有吃虧」，不回答 serving 端的 TTFT／TBT。
+
+**偏離。**
+- `cpus-per-task` 用 4（job script 原樣），不是一般規則的 2。原因：預先登記的量法要求 worker 各綁一顆 core、coordinator 與 nvidia-smi 取樣綁第 4 顆（`mps_bench.py` 只在 ≥ 4 顆時綁 coordinator；2 顆時 W3 會和 W1 共用 core，直接污染 M1lo 與所有臂的 decode p99）。代價約多 0.75 SU。
+- 登入節點乾跑：第一次沒帶 `MPS_BASE` 在 mps session 失敗（環境問題，不是 harness 的 bug）；第二次帶 `MPS_BASE` 並用假的 `nvidia-cuda-mps-control`（不在登入節點起真 daemon），2 rep 跑完 rc 0。venv 的 Python 3.11.15、torch 2.13.0+cu130，`torch.cuda.Stream(priority=…)` 與 `priority_range()`（[0, −3]）都存在。
+- `mps help` 回「Unknown command」（只是記錄用的指令，無影響）。
+- 判準、臂、門檻都沒有改動。
+
+> [!superseded] 被上方「結果（job 961238）」與「更新後的判斷」取代：因素 1 已判 P1、因素 2 已判可忽略；下面的分支保留作稽核軌跡。
 
 **暫定判斷：有條件，取決於因素 1、2 與 page 256 的 full graph。【推論】**
 - **若因素 1 判 P2**（priority 不能跨 client）：兩個 process 明確變差。只能退回 MPS 百分比硬切，也就是 E 那種用 TTFT 換 decode 穩定的取捨。這是決定性的。
@@ -4767,7 +4843,7 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 
 ### 注意
 
-- 本節的實驗還沒跑：nano4 SSH 認證失敗，等使用者重新認證後再送 `jobs/yk6.job.sh`。在那之前，因素 1、2 都是【待量】，「暫定判斷」只是推論。
+- ~~本節的實驗還沒跑~~（已被 2026-12-03 job 961238 取代，見「結果」）：當時 nano4 SSH 認證失敗。
 - microbench 的 C1 是單一 thread 同時送 decode 與 prefill，**沒有 GIL 競爭**。所以它只比較 GPU 端的排程（priority、MPS），GIL 的部分（因素 3）另外由既有量測推估。
 - **需要的 serving 量測（沒有跑，依指示停在這裡）**：pd_prio_go 上 full prefill graph 的 smoke，看 prefill span 與 TTFT 是否真的少掉 7～15%。
   - 原因：它決定 GIL 收益是不是兩個 process 才拿得到（因素 3 的歸屬）。

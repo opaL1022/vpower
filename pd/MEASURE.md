@@ -7279,3 +7279,35 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
   - 側別檢查移到建立 green context 之前。
   - 可用判準（rc 0、gap_A ≥ 50、模糊 ≤ 2）不再要求和表格一致。可用時，SIDE0、P64s、P64c 都來自實測；不可用時退回固定表，並標「側別未驗證」。
   - 只做了編譯測試，還沒上 GPU。
+
+## BWA G2f（2026-12-05 登記，使用者核可；`jobs/yk20.job.sh`，`src/pd/yld_g2f.py`（照抄 yld_g2e.py，舊檔不動），控制器 `src/pd/bwa_ctrl5.py`（ES8），擺放 `src/pd/yld_place.py`，分析 `src/pd/yld_g2f_an.py`）
+
+**問題**
+1. 側別生成擺放的 harness 第一次實跑。
+2. C2（已採用）在 GPU 上的表現。
+3. 候選 (b) 是否採用。
+
+**臂**（兩臂都是 G2d final＋C2，也就是 ES8 jlow；梯子 (2c)；fb 用 (A) 權重）
+- final：中止方式 B0（現行）。
+- finalb：候選 (b)，探測中不因預算中止，只由 SPRT 決定。
+
+**排程**
+- rep 0～1：6 對 × {eq、Dhi、fb} × 兩臂。
+- 之後的重點 rep 用完 python 預算為止（預算 490 s，預估再 4 個左右），只跑 s8x4｜串流 eq、v6｜pmoe eq、v6｜pmoe fb、s8x4｜pmoe eq × 兩臂。
+- 預估重點格共約 6 rep（≥ 4）。
+- 每個（對 × rep）區塊都有自己的固定臂和前後兩段互搶，同 G2b～G2d。
+
+**預先登記判準（使用者訂）**
+- 若 (b) 在三個 oracle≈0 格合計的下限不過次數 ≤ final＋1，**而且** s8x4｜pmoe eq 平均收益高於 final，就採用 (b)；否則不採用。
+- 另報 s8x4｜pmoe eq 的連鎖率：收益 < oracle 的一半，只計 oracle > 2%。
+
+**停止條件**（smoke 就檢查）
+- G2d 的全部照舊。
+- finalb 臂出現任何預算中止（aborts > 0）就 `exit 9`，因為它代表 (b) 沒接上。
+- 擺放來源（measured 或 table）與 P64s／P64c 要列印出來。側別不可用時退回固定表、標「側別未驗證」，但不停。
+
+**SU**
+- 編譯快取沿用 yk19（.cu 沒改）。
+- smoke `--time 00:02:30`（1 個完整 rep＋2 個重點 rep，短臂）：最壞 0.42。
+- 正式 `--time 00:09:30`：預期約 1.5，最壞 1.58。
+- 合計最壞 2.0。

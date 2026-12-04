@@ -13,18 +13,34 @@ observe(w, T_victim, T_load). J = w_v * T_victim + w_l * T_load with the control
     T_inf estimation error;
   - a weight change resets step / backoff and takes the first direction from the beta-linear model (probe "cap" first if
     w_v * beta_d > w_l); at inf no probe while w_v * beta_d < w_l / 2.
+
+v4.2 options (2026-12-05, after G2 970963), all off by default so v4.1 stays reproducible:
+  - bmode="capped": B counts [J(meas) - J(T_inf)] only on windows NOT at inf; inf windows add only the allowance eps * J(T_inf).
+    (v4.1, bmode="all", also added the inf windows' deviation from the running mean -- a zero-mean random walk that, with slow
+    drift, stayed negative for 96 % of the windows on the GPU and locked moe|pmoe out of probing; its positive excursions were
+    also spendable as false budget.) The bound only needs the capped windows: sum_capped [J - J_inf] >= -eps * sum_all J_inf.
+  - jump=r: on a weight change, if the beta-linear model is strongly asymmetric (w_v beta_d >= r w_l) the first probe from inf
+    goes straight to the floor rung (a linear J in the cap has its optimum at an endpoint); if w_l >= r w_v beta_d the setting
+    returns to inf at once (inf is the yardstick, no probe needed). Ordinary ES continues from there.
+  - cool=True: a rung whose probe failed is not probed again for cd[r] windows (P, doubling per failure of that rung).
+  - lag=True: the first window back at inf after a capped window still carries the cap's effect (chunks in flight on the GPU),
+    so with bmode="capped" it is charged like a capped window and kept out of the T_inf mean.
+  - lossmem=True ("first-step loss bound" by experience): remember the worst single-window loss [J_inf - J] seen at a rung in a
+    failed probe; a new probe of that rung starts only when B covers it, so a repeat probe cannot overdraw the budget.
 """
 import math, statistics as st
 
 
 class ES41:
-    def __init__(self, n, P=4, sig=0.02, margin=None, beta_d=1.0, bmax=128, eps=0.001, wtol=0.0):
+    def __init__(self, n, P=4, sig=0.02, margin=None, beta_d=1.0, bmax=128, eps=0.001, wtol=0.0, bmode="all", jump=None, cool=False, lag=False, lossmem=False):
         self.n, self.P, self.beta_d, self.bmax, self.eps, self.wtol = n, P, beta_d, bmax, eps, wtol
         self.m = margin if margin is not None else 3 * sig / math.sqrt(P)
         self.i = 0; self.cand = None; self.dirn = -1; self.step = 1; self.acc_cur = []; self.acc_c = []
         self.lastw = None; self.fails = 0; self.backoff = 1; self.wait = 0
         self.sv = self.sl = 0.0; self.ni = 0; self.B = 0.0; self.NI0 = 2 * P
         self.aborts = 0; self.resets = 0; self.probes = 0; self.cur = 0
+        self.bmode, self.jump, self.cool = bmode, jump, cool; self.jnext = False; self.t = 0; self.cd = {}; self.cdu = {}
+        self.lag, self.lossmem = lag, lossmem; self.prev = 0; self.lm = {}; self.wl = 0.0
 
     def _changed(self, w):
         if self.lastw is None: return True
@@ -34,7 +50,10 @@ class ES41:
     def setting(self, w):
         if self._changed(w):
             self.dirn = +1 if w[0] * self.beta_d > w[1] else -1; self.acc_cur = []; self.cand = None; self.lastw = w
-            self.fails = 0; self.backoff = 1; self.wait = 0; self.step = 1
+            self.fails = 0; self.backoff = 1; self.wait = 0; self.step = 1; self.jnext = False; self.cdu = {}; self.cd = {}
+            if self.jump is not None:
+                if w[0] * self.beta_d >= self.jump * w[1]: self.jnext = True
+                elif w[1] >= self.jump * w[0] * self.beta_d and self.i != 0: self.i = 0; self.dirn = -1
         self.cur = self.cand if self.cand is not None else self.i
         return self.cur
 
@@ -42,9 +61,15 @@ class ES41:
         w = self.lastw if self.wtol > 0 else w                  # with a tolerance, J uses the weights frozen at the last change
         J = lambda tv, tl: w[0] * tv + w[1] * tl
         meas = J(mv, ml); P, n = self.P, self.n
-        if self.cur == 0: self.sv += mv; self.sl += ml; self.ni += 1
+        mixed = self.lag and self.cur == 0 and self.prev != 0
+        if self.cur == 0 and not mixed: self.sv += mv; self.sl += ml; self.ni += 1
         if self.eps is not None and self.ni >= self.NI0:
-            jinf = J(self.sv / self.ni, self.sl / self.ni); self.B += meas - jinf + self.eps * jinf
+            jinf = J(self.sv / self.ni, self.sl / self.ni)
+            if self.bmode == "capped" and self.cur == 0 and not mixed: self.B += self.eps * jinf
+            else: self.B += meas - jinf + self.eps * jinf
+            if self.cand is not None: self.wl = max(self.wl, jinf - meas)
+        self.prev = self.cur
+        self.t += 1
         if self.cand is None:
             self.acc_cur.append(meas)
             if self.eps is not None and self.i != 0 and self.ni >= self.NI0 and self.B < 0:
@@ -55,10 +80,16 @@ class ES41:
                 if self.wait > 0: self.wait -= 1; return
                 if self.i == 0 and w[0] * self.beta_d < w[1] / 2: return
                 if self.eps is not None and (self.ni < self.NI0 or self.B < 0): return
-                nxt = max(0, min(n - 1, self.i + self.dirn * self.step))
-                if nxt == self.i: self.dirn = -self.dirn; self.step = 1; nxt = max(0, min(n - 1, self.i + self.dirn))
+                jmp = self.jnext and self.i == 0
+                if jmp: nxt = n - 1
+                else:
+                    nxt = max(0, min(n - 1, self.i + self.dirn * self.step))
+                    if nxt == self.i: self.dirn = -self.dirn; self.step = 1; nxt = max(0, min(n - 1, self.i + self.dirn))
                 if nxt == self.i: return
-                self.cand = nxt; self.acc_c = []; self.probes += 1
+                if self.cool and nxt != 0 and self.cdu.get(nxt, -1) > self.t: return
+                if self.lossmem and self.B < self.lm.get(nxt, 0.0): return
+                if jmp: self.jnext = False
+                self.cand = nxt; self.acc_c = []; self.probes += 1; self.wl = 0.0
         else:
             self.acc_c.append(meas)
             abort = self.eps is not None and self.B < 0
@@ -71,6 +102,9 @@ class ES41:
                 elif d >= -self.m and abs(self.cand - self.i) < n - 1 and 0 < self.cand < n - 1:
                     self.step = 2 * abs(self.cand - self.i)
                 else:
+                    if self.lossmem: self.lm[self.cand] = max(self.lm.get(self.cand, 0.0), self.wl)
+                    if self.cool and self.cand != 0:
+                        self.cd[self.cand] = 2 * self.cd.get(self.cand, P // 2); self.cdu[self.cand] = self.t + self.cd[self.cand]
                     self.dirn = -1 if self.cand > self.i else 1; self.step = 1; self.fails += 1
                     if self.fails >= 2 or self.i == 0 or self.i == n - 1:
                         self.wait = self.backoff; self.backoff = min(2 * self.backoff, self.bmax); self.fails = 0

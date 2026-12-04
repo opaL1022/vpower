@@ -406,6 +406,14 @@ G2_SECS = float(os.environ.get("G2_SECS", "0.4" if SMOKE else "2.0"))
 G2_FIX = float(os.environ.get("G2_FIX", "0.15" if SMOKE else "0.6"))
 G2_REPS = int(os.environ.get("G2_REPS", "1" if SMOKE else "2"))
 SLO_X = float(os.environ.get("G2_SLO_X", "2.0"))              # victim SLO = SLO_X x its alone chunk time (feedback cell)
+# G2 rerun (2026-12-05, pre-registration "BWA G2 rerun"): defaults reproduce 970963 (v4.1, old harness).
+G2_CTRL = os.environ.get("G2_CTRL", "v41")                      # v41 | v42e (bwa_ctrl options: capped budget, jump, cool, lag, lossmem)
+G2_EPS = float(os.environ.get("G2_EPS", "0.001"))
+G2_V2 = os.environ.get("G2_V2", "0") == "1"                      # harness v2: T_l from every completed pressurer chunk (no None windows
+                                                                 # after a rung change); fb latency EMA seeded by the first measured window;
+                                                                 # windows longer than 3 x WIN (host stall) and the one after are flagged
+                                                                 # stall (rec[9] = 1) and not shown to the controller
+CTRL_OPTS = {"v41": dict(bmode="all"), "v42e": dict(bmode="capped", jump=3.0, cool=True, lag=True, lossmem=True)}[G2_CTRL]
 FAM = {"stream": ["inf"] + [f"c{int(c):04d}" for c in CAPS], "pmoe": ["pmoe", "pm85", "pm70", "pm55", "pm40"]}
 CH = {}
 for fam, lad in FAM.items():
@@ -432,6 +440,8 @@ for v in ("s8x4", "v6_128", "moe_128"):
             e0 = torch.cuda.Event(enable_timing=True); e0.record(S_DEC); VG[v].replay(); e1 = torch.cuda.Event(enable_timing=True); e1.record(S_DEC)
         torch.cuda.synchronize(); ts.append(e0.elapsed_time(e1))
     VAL[v] = statistics.median(ts[2:]); print(f"victim {v}: chunk alone {VAL[v]:.3f} ms", flush=True)
+emit(dict(kind="g2cfg", ctrl=G2_CTRL, eps=G2_EPS, v2=G2_V2, opts=CTRL_OPTS))
+print(f"g2 config: controller {G2_CTRL} eps {G2_EPS} harness v2 {G2_V2} {CTRL_OPTS}", flush=True)
 emit(dict(kind="g2cal", chunks={k: dict(k=v["k"], bytes=v["bytes"], alone_ms=v["alone_ms"]) for k, v in CH.items()}, victims=VAL,
           win_ms=WIN_MS, secs=G2_SECS, fix=G2_FIX, slo_x=SLO_X))
 
@@ -446,8 +456,8 @@ def wtraj(kind):
 def g2run(v, fam, ctrl_kind, wkind, secs, sig=0.02, fixed=None):
     """one continuous run; returns per-window records [t_ms, rung, w_v, w_l, T_v, T_l, n_v, n_l, victim chunk ms list]."""
     lad = FAM[fam]; n = len(lad); vg = VG[v]; va = VAL[v]; r0 = RATE0[fam]
-    ctrl = ES41(n, sig=sig, eps=0.001, wtol=(0.25 if wkind == "fb" else 0.0)) if ctrl_kind == "v41" else (Beaver(n) if ctrl_kind == "beaver" else None)
-    wf = wtraj(wkind); state = dict(lat_ema=va / 0.35, slo=SLO_X * va)
+    ctrl = ES41(n, sig=sig, eps=G2_EPS, wtol=(0.25 if wkind == "fb" else 0.0), **CTRL_OPTS) if ctrl_kind == "v41" else (Beaver(n) if ctrl_kind == "beaver" else None)
+    wf = wtraj(wkind); state = dict(lat_ema=va / 0.35, slo=SLO_X * va); seeded = not G2_V2; stall_next = False
     qv, ql = collections.deque(), collections.deque()
     torch.cuda.synchronize()
     with torch.cuda.stream(S_DEC):
@@ -474,13 +484,16 @@ def g2run(v, fam, ctrl_kind, wkind, secs, sig=0.02, fixed=None):
             e = qv.popleft(); vdur.append(lastv.elapsed_time(e)); lastv = e
         while ql and ql[0][0].query():
             e, rr = ql.popleft(); d = lastl.elapsed_time(e); lastl = e
-            if rr == rung: ldur.append(d); lbytes += CH[lad[rr]]["bytes"]
+            if rr == rung or G2_V2: ldur.append(d); lbytes += CH[lad[rr]]["bytes"]
         if (now - tw) * 1e3 >= WIN_MS:
+            stall = G2_V2 and ((now - tw) * 1e3 > 3 * WIN_MS or stall_next); stall_next = G2_V2 and (now - tw) * 1e3 > 3 * WIN_MS
             tv = (va / statistics.mean(vdur)) if vdur else None
             tl = (lbytes / sum(ldur) / r0) if ldur else None
-            if vdur: state["lat_ema"] = 0.7 * state["lat_ema"] + 0.3 * statistics.mean(vdur)
-            recs.append([round(tms, 2), rung, w[0], w[1], tv, tl, len(vdur), len(ldur), [round(x, 4) for x in vdur]])
-            if ctrl is not None and tv is not None and tl is not None: ctrl.observe(w, tv, tl)
+            if vdur and not stall:
+                if not seeded: state["lat_ema"] = statistics.mean(vdur); seeded = True
+                else: state["lat_ema"] = 0.7 * state["lat_ema"] + 0.3 * statistics.mean(vdur)
+            recs.append([round(tms, 2), rung, w[0], w[1], tv, tl, len(vdur), len(ldur), [round(x, 4) for x in vdur]] + ([1 if stall else 0] if G2_V2 else []))
+            if ctrl is not None and tv is not None and tl is not None and not stall: ctrl.observe(w, tv, tl)
             w = wf(tms, state)
             if fixed is None and ctrl is not None: rung = ctrl.setting(w)
             vdur, ldur, lbytes = [], [], 0.0; tw = now

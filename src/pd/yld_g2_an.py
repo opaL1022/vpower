@@ -14,7 +14,7 @@ from collections import defaultdict
 D = sys.argv[1]
 R = [json.loads(l) for l in open(f"{D}/ybw.jsonl")]
 cal = next((r for r in R if r.get("kind") == "g2cal"), {}); VAL = cal.get("victims", {}); SLOX = cal.get("slo_x", 2.0)
-for k in ("gate",):
+for k in ("gate", "g2cfg"):
     x = next((r for r in R if r.get("kind") == k), None)
     if x: print(f"{k}: " + json.dumps({a: b for a, b in x.items() if a != "kind"}))
 FIX = defaultdict(dict); RUN = defaultdict(dict); CONT = defaultdict(dict)
@@ -22,7 +22,7 @@ for r in R:
     if r.get("kind") == "g2fix": FIX[(r["rep"], r["victim"], r["fam"])][r["rung"]] = r
     if r.get("kind") == "g2run": RUN[(r["rep"], r["victim"], r["fam"])][(r["ctrl"], r["wk"])] = r
     if r.get("kind") == "g2cont": CONT[(r["rep"], r["victim"], r["fam"])][r["idx"]] = r
-def good(recs, drop=0): return [a for a in recs[drop:] if a[4] is not None and a[5] is not None]
+def good(recs, drop=0): return [a for a in recs[drop:] if a[4] is not None and a[5] is not None and not (len(a) > 9 and a[9])]
 def se(x): return st.pstdev(x) / math.sqrt(len(x)) if len(x) > 1 else 0.0
 OUT = defaultdict(list)
 print("\n== fixed rungs (mean T_v, T_l, J_eq) per rep")
@@ -64,7 +64,7 @@ for key in sorted(RUN):
         rungs = [a[1] for a in r["recs"]]
         print(f"   rep {rep} {v:8s}|{fam:6s} {c:6s} {wk:5s} gain {gain * 100:+6.2f}% [nf {nf * 100:.2f}%]  oracle {F[orc]['load']} {og * 100:+6.2f}%  "
               f"retention {('%.2f' % ret) if ret is not None else '—':>5s}  -> {'PASS' if gain >= -nf else 'FAIL'}  "
-              f"windows {len(g)}  capped {sum(1 for x in rungs if x) / len(rungs):.2f}{extra}"
+              f"windows {len(g)}/{len(r['recs'])}  capped {sum(1 for x in rungs if x) / len(rungs):.2f}{extra}"
               + (f"  probes {r.get('probes')} aborts {r.get('aborts')} resets {r.get('resets')}" if c == "v41" else ""))
         OUT[(v, fam, c, wk)].append((gain, nf, ret, og))
 print("\n== verdict per cell (pre-registered: pass in every rep) and median retention")

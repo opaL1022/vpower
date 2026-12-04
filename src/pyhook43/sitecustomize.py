@@ -43,7 +43,9 @@ if os.environ.get("VP_BWA") == "1":
     import time
 
     _B = {"pacer": None, "pre_ptrs": set(), "gcs": {}, "rung": None, "ctrl": None, "lock": threading.Lock(),
-          "q_dec": collections.deque(), "q_pre": collections.deque(), "busy_pre": 0, "busy_dec": 0}
+          "q_dec": collections.deque(), "q_pre": collections.deque(), "q_lay": collections.deque(), "inflight_pre": 0,
+          "inflight_dec": 0, "warned": set()}
+    NLAYERS = int(os.environ.get("VP_BWA_NLAYERS", "48"))   # Qwen3-30B-A3B
     SMAXIS = os.environ.get("VP_BWA_SMAXIS") == "1"
     PACE_AT = os.environ.get("VP_BWA_PACE", "layer")
     LADDER = ["pm@64s", "pm@92", "pmoe", "pm85", "pm70", "pm55", "pm40", "pm@40"] if SMAXIS else ["pmoe", "pm85", "pm70", "pm55", "pm40"]
@@ -112,10 +114,18 @@ if os.environ.get("VP_BWA") == "1":
             return out
         return w
 
+    def _layer_ev(q):
+        # progress of the prefill at layer granularity: an event at each attention break; the work before it (previous graph
+        # piece) is q.shape[0] tokens x 1/NLAYERS of a prefill pass
+        import torch
+        ev = torch.cuda.Event(); ev.record()
+        _B["q_lay"].append((ev, (int(q.shape[0]) if q is not None else 0) / NLAYERS, time.perf_counter()))
+
     def _layer_wrap(fn):
         def w(*a, **k):
             if not _is_prefill_stream():
                 return fn(*a, **k)
+            _layer_ev(a[1] if len(a) > 1 else k.get("q"))
             P = _pacer()
             if P.get(0) == 0:
                 return fn(*a, **k)
@@ -145,10 +155,13 @@ if os.environ.get("VP_BWA") == "1":
 
         def execute(self, forward_batch, *a, **k):
             import torch
-            _B["busy_dec"] += 1
+            bs = int(getattr(forward_batch, "batch_size", 0) or 0)
+            if bs == 0 and "bs" not in _B["warned"]:
+                _B["warned"].add("bs"); _log("WARNING: decode forward_batch.batch_size is 0/missing -> decode progress not counted")
+            _B["inflight_dec"] += 1
             out = o(self, forward_batch, *a, **k)
             ev = torch.cuda.Event(); ev.record()
-            _B["q_dec"].append((ev, int(getattr(forward_batch, "batch_size", 0) or 0), time.perf_counter()))
+            _B["q_dec"].append((ev, bs, time.perf_counter()))
             return out
         mod.DecodeCudaGraphRunner.execute = execute
         _log("DecodeCudaGraphRunner.execute: completions timed")
@@ -163,8 +176,10 @@ if os.environ.get("VP_BWA") == "1":
                 _start()
             cur = torch.cuda.current_stream(); gc = RUNG[LADDER[_B["rung"]]][0]
             gs = _gc_streams().get(gc, (None, 0))[0] if (gc and SMAXIS) else None
-            ntok = int(sum(getattr(batch, "extend_lens", []) or [0]))
-            t0 = time.perf_counter(); _B["busy_pre"] += 1
+            ntok = int(getattr(batch, "extend_num_tokens", 0) or sum(getattr(batch, "extend_lens", None) or [0]))
+            if ntok == 0 and "ntok" not in _B["warned"]:
+                _B["warned"].add("ntok"); _log("WARNING: prefill extend_num_tokens / extend_lens is 0/missing")
+            t0 = time.perf_counter(); _B["inflight_pre"] += 1
             _B["marked"] = False
             if PACE_AT == "layer" and _pacer().get(0) != 0:
                 _pacer().mark(gs if gs is not None else cur, 0); _B["marked"] = True
@@ -240,14 +255,16 @@ if os.environ.get("VP_BWA") == "1":
             threading.Thread(target=_loop, name="vp_bwa", daemon=True).start()
             _log(f"pacing at {PACE_AT}, SM axis {'on (experiment)' if SMAXIS else 'off'}; controller ES8 (C2, abort {os.environ.get('VP_BWA_ABORT', 'B0')}), ladder {LADDER} origin {ORIGIN}, fixed {fx}")
 
-    def _drain(q, t1):
+    def _drain(q, t1, key=None):
         n = 0; lat = []
         while q and q[0][0].query():
             ev, k, t0 = q.popleft(); n += k; lat.append(t1 - t0)
+            if key:
+                _B[key] -= 1
         return n, lat
 
     def _loop():
-        WIN = float(os.environ.get("VP_BWA_WIN_MS", "10")) / 1e3
+        WIN = float(os.environ.get("VP_BWA_WIN_MS", "50")) / 1e3   # spans several decode steps (~16 ms each); sig must be re-measured
         wmode = os.environ.get("VP_BWA_W", "eq"); fixed = bool(os.environ.get("VP_BWA_FIXED"))
         s_tpot = float(os.environ.get("VP_BWA_SLO_TPOT_MS", "50")) / 1e3; s_ttft = float(os.environ.get("VP_BWA_SLO_TTFT_MS", "1000")) / 1e3
         lf = open(os.environ["VP_BWA_LOG"], "a") if os.environ.get("VP_BWA_LOG") else None
@@ -255,10 +272,11 @@ if os.environ.get("VP_BWA") == "1":
         while True:
             time.sleep(max(0.0, tl_ + WIN - time.perf_counter()))
             t1 = time.perf_counter(); dt = t1 - tl_; tl_ = t1
-            had_dec = _B["busy_dec"] > 0 or bool(_B["q_dec"]); had_pre = bool(_B["q_pre"])
-            nd, ld = _drain(_B["q_dec"], t1); npf, lp = _drain(_B["q_pre"], t1)
-            _B["busy_dec"] = 0
-            busy_dec = nd > 0 or bool(_B["q_dec"]); busy_pre = npf > 0 or had_pre or bool(_B["q_pre"])
+            # a side is busy in the window if it had work in flight at the start or at the end, or completed some in it
+            had_dec = _B["inflight_dec"] > 0; had_pre = _B["inflight_pre"] > 0
+            nd, ld = _drain(_B["q_dec"], t1, "inflight_dec"); _, lp = _drain(_B["q_pre"], t1, "inflight_pre")
+            npf, _ = _drain(_B["q_lay"], t1)
+            busy_dec = had_dec or nd > 0 or _B["inflight_dec"] > 0; busy_pre = had_pre or npf > 0 or _B["inflight_pre"] > 0
             cont = busy_dec and busy_pre
             if busy_dec and not busy_pre and nd:
                 r_dec = nd / dt if r_dec is None else 0.9 * r_dec + 0.1 * nd / dt

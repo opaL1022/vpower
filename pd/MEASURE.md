@@ -7398,3 +7398,20 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 **對 pyhook43 的影響**
 - 預設梯子改成純頻寬軸：[pmoe, pm85, pm70, pm55, pm40]，origin 0。
 - 層級 pacing；SM 軸只在 `VP_BWA_SMAXIS=1` 時開，只限實驗用。
+
+## G3 M5：層級 pacing 的單卡 microbench（2026-12-05 登記；`jobs/yk22.job.sh`，`src/pyhook43/mb_layer.py`；仍在 ≤ 2 SU 授權內，G2f＋M1 已用 1.73）
+- **為什麼要量**：pyhook43 預設改用層級 pacing，但 M1 量的是 graph 內節點版。預設路徑還沒量過。
+- **模擬方式**：一層＝一次 fused_moe graph 片段 replay＋一個 eager 斷點；48 層算一次 prefill。
+- **M5a**：duty 0.85／0.70／0.55／0.40 在 2048 和 512 token 時的實際 duty。
+- **M5b**：f＝0 時三種做法相對原版的開銷：
+  - host 檢查、不發 kernel（預設）；
+  - 每層都發 pace＋mark（「總是發」）。
+- **M5c**：host 發完一次 prefill 的時間對 GPU 執行時間，看 host 超前多少。另在 host 發到第 24 層時把 f 從 0 切到 0.55，看 GPU 從哪一層開始變慢。
+- **判準**
+  - duty 誤差 ≤ 0.03。
+  - host 檢查版的開銷在雜訊內（≤ 0.3%）。
+  - 「總是發」版的開銷照實記錄，供換階延遲的取捨用。
+- **SU**：`--time 00:05:00`，最壞 0.83 SU。實際預期約 0.1。
+- **0 SU 前置（已做）**：在登入節點做 import 乾跑，設 `VP_BWA=1`、不用 GPU。
+  - pyhook41 的 `[vp_pgraph]` patch 先套，pyhook43 的三個 `[vp_bwa]` patch 後套，鏈接正確。
+  - pyhook41 的 md5 和 repo 相同（e7bfc484…），沒有被改動。

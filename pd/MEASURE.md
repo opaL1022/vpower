@@ -6685,3 +6685,28 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 - (i) carveout 驗證：occ_str／meml 設最大 smem carveout（或掛 dummy smem），看 v6／moe 的探針等待與 T 是否回到 occ_pm 的水準。約 0.3 SU。
 - (ii) 擺放因子 (f)。
 - (iii) 把「單一來源滿劑量」改成「與真施壓者同劑量」，例如 alu 改成限 issue 率，才能做份額歸因。
+
+## carveout 驗證（2026-12-05 登記；`jobs/yk16.job.sh`，`src/pd/yld_cv.py`（複製自 yld_dec.py，舊檔不動），kernel `src/pd/yld_cv_k.cu`，分析 `src/pd/yld_cv_an.py`）
+
+**要驗的推論**（干擾分解節）：不用 smem 的施壓者讓 SM 設成小 smem carveout。用大 smem 的受害者 block（v6 66.5 KB、moe 110 KB）要等該 SM 上的施壓者 block 走光，SM 才能重設 carveout，所以多等 100～300 µs。
+
+**設計（寫死）**
+- 和干擾分解相同：整卡、受害者 s8x4／v6_128／moe_128、時間戳探針、chase、clk。
+- 施壓者共 10 個：none，以及 {occ_str, meml（yk_rl 264 個 block）, inf（yk_rl 736）} × {base, max, dsm}。
+  - **base**：舊 kernel 不改（yk_rl、yd_occ）。
+  - **max**：另一個 kernel 實例，設 `cudaFuncAttributePreferredSharedMemoryCarveout＝100`，不用動態 smem。
+  - **dsm**：另一個 kernel 實例，不設屬性，掛 8 KB 動態 smem（不使用）。
+  - max／dsm 是 base 程式碼的複製，另開實例，避免影響 base 臂和 graph 擷取。屬性在任何 launch／擷取之前設定一次，並讀回確認。
+- **smoke 放在同一個 job 裡當第 1 段**：每臂 0.15 s、探針 10 次。自動停止條件（任一成立就 `exit 8`、不跑正式段）：
+  - setAttribute／getAttributes 失敗；
+  - 讀回的 carveout ≠ 100；
+  - 有施壓者沒跑完；
+  - max／dsm 版本的 inf／meml 單跑速率和 base 差 > 5%。
+  - 另外照舊：閘門、0x88。
+- 正式段 2 個 rep（上一輪 rep 間標準差 ≤ 0.017），每臂 0.4 s、探針 40 次。
+- **判準（寫死）**：等待＝探針中位數 block 開始時間，on − none。
+  - 對 v6、moe：max 版本收回 base 等待的 ≥ 70% ⇒ 推論**成立**；< 30% ⇒ **否定**；其餘為部分。
+  - 另報 T 收回比例＝(T_var − T_base)／(1 − T_base)。dsm 只報告。
+  - 對照：s8x4 的 |T_var − T_base| ≤ 0.02。
+- **SU**：本輪上限 0.5。smoke 和正式合成一個 job，是為了省掉第二次約 100 s 的建置與健康檢查。預期約 150 s ≈ 0.42 SU；`--time 00:04:00`，最壞 0.67 SU。
+- **出乎預期就停下回報**：例如 s8x4 對照動了、max 版本反而更差、或讀回值正確但完全沒作用。

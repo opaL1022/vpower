@@ -7553,3 +7553,33 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 - **修正**：pyhook43 在 exec pyhook41 之前，先把 pyhook41 的目錄加進 sys.path。
 - **重做的乾跑（0 SU，登入節點，無 GPU）**：用 job 印出的兩臂**完整 env**，import 13 個 pyhook41／43 會 patch 的模組，兩臂都是 0 失敗，`vp_dec_attn` 可以 import；臂 2 的 6 行 `[vp_bwa]` patch 訊息都在。對照組 HOOK＝pyhook41 同樣 0 失敗。
 - 未重送，等核可。
+
+### G3 serving smoke 重送結果（971953，hgpn005，14:16，billing 10 ⇒ 11.89 SU；今日合計約 26.2 SU）：**機制都跑通，但控制器的 T_l 估計壞掉，判為不過**
+- 結束方式：臂 2 的所有 bench 都跑完後，關 server 時出現 SIGTERM 的 shutdown Traceback（uvicorn `SystemExit: 0`，正常關機）。監看程式把它當成錯誤而 scancel，這時離 pack 自然結束只差幾秒（只少了 compare 那一步）。
+
+**通過條件逐條**
+1. **【過】額外 graph**：
+   - 側別驗證可用（measured）。pm@40＝組 0～4（兩側 2/3），part＝組 5～15。
+   - part（92 SM）：capture 16.3 s，記憶體 **+4.64 GiB**。
+   - pm@40（40 SM）：capture 24.5 s，記憶體 **+4.65 GiB**。
+   - 兩份合計 +9.3 GiB，臂 2 的 healthy 比臂 1 晚 33 s（195 對 162 s）。
+2. **【過，附註】Traceback**：臂 1 是 0 個。臂 2 只有上述的關機 Traceback，服務期間 0 個。
+3. **【機制過，內容不過】控制器**：
+   - 執行緒啟動：layer pacing、k＝4、calib 關、runners [part, pm@40]、ES8 C2。
+   - 3,542 個窗口（中位 50.1 ms），互搶 962 個，observe 962 次，換階 58 次。六個階都走過：pmoe 2,350、pm40 476、pm55 263、pm70 257、pm85 161、part 33、pm@40 2。
+   - **但 r_pre（prefill 單跑速率）≈ 1.6e7～5.2e7 tok/s**，實際約 5e4 量級，所以 T_l 中位數只有 0.0017。控制器看不到 prefill 的收益，一路往保護 decode 的方向走。T_v 中位 0.74。
+   - 【推論，有佐證】graph capture／warm-up 時 forward_extend 也會被呼叫，記錄的層事件大量堆進佇列。控制器第一個窗口全部 drain 掉，把 r_pre 的 EMA 初值灌到 5.2e7。之後只有 14 個 prefill 單獨的窗口，5.2e7 × 0.9^14 ≈ 1.2e7，和最後的 1.6e7 吻合。
+4. **【過】輸出**：
+   - solo 64/64 兩臂相同，也和 962263 的 pd_prio_go＋_kY1 solo 相同。
+   - LPCHECK 的 token 與 logprob 兩臂相同，也和 962263 相同。
+   - r13 600 條中 591 條相同（批次組成不同，同既有的不同臂一致率）。
+
+**方向**（13 req/s，臂 2 對臂 1；控制器失準，不代表 BWA 本身）
+- TTFT p50 144.1 對 142.2 ms（+1.3%），p99 369.0 對 365.5。
+- TPOT p50 14.45 對 14.43。P99 ITL 23.05 對 23.26。throughput 3,143 對 3,144 tok/s。
+- warm 段（64 個 inf）的 TTFT p50 1,767 對 1,388 ms（+27%），throughput −10%。【推論】控制器把 prefill 限流了。
+
+**修正（0 SU，未重送）**
+- graph capture 中（`torch.cuda.is_current_stream_capturing()`）不記錄層事件。
+- 控制器啟動時清空三個佇列與在途計數。
+- 單側速率改用前 5 個樣本的中位數當初值，之後才用 EMA；兩側速率都有初值後才形成 T_v／T_l。

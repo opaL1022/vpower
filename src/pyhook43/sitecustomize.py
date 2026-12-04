@@ -184,6 +184,8 @@ if os.environ.get("VP_BWA") == "1":
         # piece) is q.shape[0] tokens x 1/NLAYERS of a prefill pass. The same events bound the host lead (M7): before this
         # layer is launched at most LEAD_K - 1 launched layers may be unfinished.
         import torch
+        if torch.cuda.is_current_stream_capturing():   # 971953: events from graph capture / warm-up flooded q_lay (r_pre ~ 5e7 tok/s)
+            return
         ld = _B["lead"]
         if LEAD_K > 0 and len(ld) >= LEAD_K:
             ld[-LEAD_K].synchronize()
@@ -332,6 +334,9 @@ if os.environ.get("VP_BWA") == "1":
             ctrl = ES8n(len(LADDER), origin=ORIGIN, sig=float(os.environ.get("VP_BWA_SIG", "0.02")), eps=0.0005, wtol=0.0,
                         jlow=True, abort=os.environ.get("VP_BWA_ABORT", "B0"), **vfin)
             _B["ctrl"] = ctrl
+            for q in ("q_lay", "q_pre", "q_dec"):   # drop anything recorded before serving started
+                _B[q].clear()
+            _B["inflight_pre"] = 0; _B["inflight_dec"] = 0
             fx = os.environ.get("VP_BWA_FIXED")
             _apply(LADDER.index(fx) if fx else ctrl.setting((1.0, 1.0)))
             threading.Thread(target=_loop, name="vp_bwa", daemon=True).start()
@@ -350,6 +355,8 @@ if os.environ.get("VP_BWA") == "1":
         wmode = os.environ.get("VP_BWA_W", "eq"); fixed = bool(os.environ.get("VP_BWA_FIXED"))
         s_tpot = float(os.environ.get("VP_BWA_SLO_TPOT_MS", "50")) / 1e3; s_ttft = float(os.environ.get("VP_BWA_SLO_TTFT_MS", "1000")) / 1e3
         lf = open(os.environ["VP_BWA_LOG"], "a") if os.environ.get("VP_BWA_LOG") else None
+        import statistics
+        NINIT = int(os.environ.get("VP_BWA_NINIT", "5")); sd_, sp_ = [], []
         r_dec = r_pre = None; w = (1.0, 1.0); prev_cont = False; tl_ = time.perf_counter(); nwin = 0; nobs = 0
         while True:
             time.sleep(max(0.0, tl_ + WIN - time.perf_counter()))
@@ -360,10 +367,20 @@ if os.environ.get("VP_BWA") == "1":
             npf, _ = _drain(_B["q_lay"], t1)
             busy_dec = had_dec or nd > 0 or _B["inflight_dec"] > 0; busy_pre = had_pre or npf > 0 or _B["inflight_pre"] > 0
             cont = busy_dec and busy_pre
+            # single-side rates: the first NINIT samples are collected and their median seeds the EMA (one outlier window can no
+            # longer set the scale, 971953); T_v / T_l are only formed once both rates are seeded
             if busy_dec and not busy_pre and nd:
-                r_dec = nd / dt if r_dec is None else 0.9 * r_dec + 0.1 * nd / dt
+                x = nd / dt
+                if r_dec is None:
+                    sd_.append(x); r_dec = statistics.median(sd_) if len(sd_) >= NINIT else None
+                else:
+                    r_dec = 0.9 * r_dec + 0.1 * x
             if busy_pre and not busy_dec and npf:
-                r_pre = npf / dt if r_pre is None else 0.9 * r_pre + 0.1 * npf / dt
+                x = npf / dt
+                if r_pre is None:
+                    sp_.append(x); r_pre = statistics.median(sp_) if len(sp_) >= NINIT else None
+                else:
+                    r_pre = 0.9 * r_pre + 0.1 * x
             tv = (nd / dt) / r_dec if (cont and r_dec) else None
             tl = (npf / dt) / r_pre if (cont and r_pre) else None
             if wmode == "A" and cont and prev_cont and ld:

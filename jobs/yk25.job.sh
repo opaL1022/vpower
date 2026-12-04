@@ -6,13 +6,14 @@
 #SBATCH --cpus-per-task=2
 #SBATCH --mem=80G
 #SBATCH --exclude=25a-hgpn004,25a-hgpn006,25a-hgpn007,25a-hgpn008,25a-hgpn009,25a-hgpn010,25a-hgpn036,25a-hgpn[101-177]
-#SBATCH --time=00:09:00
+#SBATCH --time=00:05:00
 #SBATCH --no-requeue
 # G3 reference table for the busy-time T (pd/MEASURE.md "G3 busy-time T"): the smoke's arm 2 server (exact env / args of 971990)
 # held at the whole-card rung without pacing (VP_BWA_FIXED=pmoe), step log on (per decode step: bs + GPU ms; per prefill layer
 # interval: call ntok + GPU ms). tref_drive.py sends solo prefills, a solo decode bs sweep (2048-token prompts) twice (A, B) and a
 # smoke-like mixed phase; tref_tool.py builds the table from rep A and replays T on rep B and the mixed phase, plus a lower-bound
-# replay of the 971990 / 971953 window logs.
+# replay of the 971990 / 971953 window logs. v2 (after 972131): 300 output tokens so steady bs = N exists, one pass with an
+# even / odd window split (build / hold-out), SM axis off (the whole-card rung replays the same base graph either way; saves 41 s).
 # No set -e / -u (HPC rule).
 umask 077
 VP_DIR="${VP_DIR:-/work/$USER/vp}"
@@ -33,7 +34,7 @@ cp $VP_DIR/yba1_971953_g0/pdmux.yaml $OUT/pdmux.yaml
 PORT=$((30000 + ${SLURM_JOB_ID:-0} % 1000 * 7))
 echo "== server $(date +%T)"
 env PYTHONPATH=$VP_DIR/pyhook43 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=$VP_DIR/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 \
-    VP_PDMUX_PGRAPH=1 VP_PDMUX_OVERLAP=1 VP_PDMUX_LOG=$OUT/ctl.csv VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 VP_BWA=1 VP_BWA_SMAXIS=1 \
+    VP_PDMUX_PGRAPH=1 VP_PDMUX_OVERLAP=1 VP_PDMUX_LOG=$OUT/ctl.csv VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 VP_BWA=1 VP_BWA_SMAXIS=0 \
     VP_BWA_LEAD_K=4 VP_PACE_LIB=$OUT/vp_pace.so YS_LIB=$OUT/yld_side_k.so VP_BWA_CTRL_DIR=$VP_DIR/pyhook43 VP_BWA_LOG=$OUT/bwa.jsonl \
     VP_PD_REUSECHK=1 VP_PD_ADAPT=4 VP_PD_PIPE=1 VP_PD_SJF=1 VP_PD_CHUNK=4096 VP_PD_FENCE=4 VP_PD_DEFER=1 VP_PD_ADAPT_LOG=$OUT/adapt.csv \
     VP_BWA_FIXED=pmoe VP_BWA_STEPLOG=$OUT/steplog.jsonl \

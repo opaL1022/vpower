@@ -1,7 +1,7 @@
 """Traffic for the reference-table job (jobs/yk25.job.sh): real-text prompts, phases timed with time.perf_counter()
 (CLOCK_MONOTONIC, same clock as the server's step log). Writes phases.json.
-  P<rep>: solo prefills (max_new_tokens=1 -> no decode): 256..4000 tokens x3 sequential, then 2x / 4x 4000 concurrent
-  D<rep>: solo decode sweep: N concurrent requests (2048-token prompts, 48 output tokens, ignore_eos) for N in NS
+  P: solo prefills (max_new_tokens=1 -> no decode): 256..4000 tokens x2 sequential, then 2x / 4x 4000 concurrent
+  D: solo decode sweep: N concurrent requests (2048-token prompts, 300 output tokens, ignore_eos) for N in NS
   M     : mixed, smoke-like: 45 long decodes (2048 in, 600 out) + a 2048-token prefill every 120 ms for 8 s
 usage: tref_drive.py <port> <model_dir> <text_json> <out_phases_json>
 """
@@ -55,21 +55,22 @@ print("healthy", time.strftime("%T"), flush=True)
 gen(512, 4)   # warm-up (starts the controller thread)
 time.sleep(1.0)
 ph = []
-NS = [1, 2, 4, 8, 16, 32, 48, 64, 96, 128]
-for rep in ("A", "B"):
-    t0 = time.perf_counter()
-    for n in (256, 512, 1024, 2048, 3072, 4000):
-        for _ in range(3):
-            gen(n, 1)
-    par([(4000, 1)] * 2)
-    par([(4000, 1)] * 4)
-    ph.append(dict(name="P" + rep, t0=t0, t1=time.perf_counter())); time.sleep(0.5)
-    t0 = time.perf_counter()
-    for n in NS:
-        par([(2048, 48)] * n)
-        time.sleep(0.2)
-    ph.append(dict(name="D" + rep, t0=t0, t1=time.perf_counter())); time.sleep(0.5)
-    print("rep", rep, "done", time.strftime("%T"), flush=True)
+# 972131: with 48 output tokens the early requests finished before the last ones were admitted, so steady bs = N never
+# happened above bs 15. Now 300 output tokens (~150 steady steps even at N = 128) and one pass; build / hold-out split by window.
+NS = [1, 4, 8, 16, 32, 48, 64, 96, 128]
+t0 = time.perf_counter()
+for n in (256, 512, 1024, 2048, 3072, 4000):
+    for _ in range(2):
+        gen(n, 1)
+par([(4000, 1)] * 2)
+par([(4000, 1)] * 4)
+ph.append(dict(name="P", t0=t0, t1=time.perf_counter())); time.sleep(0.3)
+t0 = time.perf_counter()
+for n in NS:
+    par([(2048, 300)] * n)
+    time.sleep(0.2)
+ph.append(dict(name="D", t0=t0, t1=time.perf_counter())); time.sleep(0.3)
+print("solo phases done", time.strftime("%T"), flush=True)
 t0 = time.perf_counter()
 th = [threading.Thread(target=gen, args=(2048, 600)) for _ in range(45)]
 [t.start() for t in th]

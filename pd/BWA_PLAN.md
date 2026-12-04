@@ -149,6 +149,7 @@
 - **(b) 不採用（預先登記判準）**：三個 oracle≈0 格的下限不過次數 finalb 7/20 vs final 2/20，超過容許的 +1。
   - s8x4｜pmoe eq 的收益確實較高：+10.20% vs +8.92%，連鎖 0/7 vs 1/7。但判準要求下限和收益兩者都過。
   - 預算中止維持 B0。
+- **已知限制（使用者 12-05 接受）**：最終版在 oracle≈0 格，約 10% 的趟次有小幅下限不過（G2f 2/20，最差 −0.085%，ε＝0.05%）。G2d 只有 2 rep，所以沒看到。不另加規則。
 - **最終控制器**＝G2d final＋C2：ES8n（NoReset）、jlow=True、abort B0、ε 0.0005、V51＋jump 1.2＋SPRT h 6σ、梯子 (2c) end、權重 (A)。
 
 
@@ -398,6 +399,13 @@
     2. 換階延遲：host 超前整次 prefill（M5c）。可選「總是發」（+1.88%）或限制超前。
     3. 小 prefill 的 duty 偏差：校準 f，或梯子改用實測排序。
     4. 窗口 50 ms、σ 要在 serving 重量；10 ms 的 microbench 參數不能直接用。
+  - **12-05 使用者決定與 M6～M8 結果**
+    1. SM 軸做兩階：part（92 SM）和 pm@40（40 SM，兩側分散，由逐節點側別生成）。每階各在自己的 green-context stream 上多 capture 一份 prefill graph，由控制器選。
+       - M6 用 smid 驗證，replay 時在集合內，pm@40 慢 2.58 倍。
+       - 梯子：[part, pmoe, pm85, pm70, pm55, pm40, pm@40]，origin 1。C2 恢復作用。
+    2. host 超前上限 k＝4（M7：延遲＝k 層，k ≥ 2 的開銷在雜訊內）。
+    3. 短 prefill 的 duty 線上校準：W/T 版在 0.85 不過判準，預設關閉，修法待定（MEASURE「G3 M6～M8 結果」）。
+    4. 下限尾巴：接受，記在 §4.0。
 
 **控制器接進 serving 要做的事**
 1. 每個 10 ms 窗口的進度計數：

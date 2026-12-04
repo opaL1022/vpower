@@ -10,10 +10,15 @@ VP_PDMUX_PRIO + VP_PDMUX_ASYNC + VP_PDMUX_PGRAPH, i.e. the pdpriogo arm), adds:
       The prefill call marks once at entry so the first layer does not use a stale mark.
     * "moe": k_mark / k_pace_rel around TritonRunnerCore.run as graph nodes (the microbench form). M1 measured +1.11% at
       infinity (> 0.3%), so this needs a second, unpaced graph for the infinity rung; kept only for comparison.
- 2. SM axis (pm@92 / pm@64s / pm@40): DISABLED (VP_BWA_SMAXIS=1 forces the eager-on-green-context version for experiments only).
-    A graph captured on an ordinary stream ignores the green-context SM set when replayed on a green-context stream (MEASURE
-    847812, reproduced by M4 971803 on fused_moe: P40 10.36 ms vs whole card 10.40 ms). The working form is one prefill graph
-    captured per green-context stream; not implemented (memory x rungs; decision pending).
+ 2. SM axis (VP_BWA_SMAXIS=1; 12-05 user decision 1): rungs "part" (prefill on 92 SMs) and "pm@40" (40 SMs, spread over both L2
+    sides), placed by the per-node side check (sm_place.split; needs YS_LIB + VP_BWA_CTRL_DIR with yld_side / yld_place). After
+    SGLang's own graphs, ModelRunner.init_cuda_graphs captures one more PrefillCudaGraphRunner per rung ON that rung's green-context
+    stream (capture-stream override), logging memory and time; a graph captured elsewhere ignores the SM set (847812, M4), one
+    captured on it honours it (M6 971857: replay smids 92/40 within the set, pm@40 2.58x slower than whole card). The prefill call of
+    an SM rung swaps model_runner.prefill_cuda_graph_runner and runs on that stream (eager attention included).
+    Host lead limit (decision 2): VP_BWA_LEAD_K (default 4) -- at each attention break the host waits until <= k-1 launched layers
+    are unfinished, so a rung change reaches the GPU within k layers (M7: lag = k layers, overhead in noise for k >= 2).
+    Duty calibration (decision 3): VP_BWA_CALIB=1 uses k_mark2 / k_pace_rel2 + pace.Calib (W/T); off by default (M8: biased at 0.85).
  3. Controller (thread, 10 ms windows): completions are timed with CUDA events (decode: DecodeCudaGraphRunner.execute, bs tokens;
     prefill: the split-prefill call, extend tokens). T_v / T_l = window token rate / single-side rate; single-side rates are EMAs over
     windows where only that side had work. Only windows where both sides had work are contention windows (observe()); weights:
@@ -42,16 +47,19 @@ if os.environ.get("VP_BWA") == "1":
     import threading
     import time
 
-    _B = {"pacer": None, "pre_ptrs": set(), "gcs": {}, "rung": None, "ctrl": None, "lock": threading.Lock(),
+    _B = {"pacer": None, "runners": {}, "cap_override": None, "lead": collections.deque(), "calib": None, "pre_ptrs": set(), "gcs": {}, "rung": None, "ctrl": None, "lock": threading.Lock(),
           "q_dec": collections.deque(), "q_pre": collections.deque(), "q_lay": collections.deque(), "inflight_pre": 0,
           "inflight_dec": 0, "warned": set()}
     NLAYERS = int(os.environ.get("VP_BWA_NLAYERS", "48"))   # Qwen3-30B-A3B
     SMAXIS = os.environ.get("VP_BWA_SMAXIS") == "1"
     PACE_AT = os.environ.get("VP_BWA_PACE", "layer")
-    LADDER = ["pm@64s", "pm@92", "pmoe", "pm85", "pm70", "pm55", "pm40", "pm@40"] if SMAXIS else ["pmoe", "pm85", "pm70", "pm55", "pm40"]
-    ORIGIN = 2 if SMAXIS else 0
-    RUNG = {"pm@64s": ("P64s", 1.0), "pm@92": ("P92", 1.0), "pmoe": (None, 1.0), "pm85": (None, 0.85), "pm70": (None, 0.70),
-            "pm55": (None, 0.55), "pm40": (None, 0.40), "pm@40": ("P40", 1.0)}
+    LEAD_K = int(os.environ.get("VP_BWA_LEAD_K", "4"))      # M7: lag = k layers (0.43 ms each at 2048 tok), overhead in noise for k >= 2
+    CALIB = os.environ.get("VP_BWA_CALIB", "0") == "1"      # M8: W/T calibration; off by default (biased at duty 0.85, MEASURE G3 M8)
+    # 12-05 user decision 1: two SM rungs, each with its own prefill graph captured on its green-context stream (M6)
+    LADDER = ["part", "pmoe", "pm85", "pm70", "pm55", "pm40", "pm@40"] if SMAXIS else ["pmoe", "pm85", "pm70", "pm55", "pm40"]
+    ORIGIN = 1 if SMAXIS else 0
+    RUNG = {"part": ("part", 1.0), "pmoe": (None, 1.0), "pm85": (None, 0.85), "pm70": (None, 0.70),
+            "pm55": (None, 0.55), "pm40": (None, 0.40), "pm@40": ("pm@40", 1.0)}
 
     def _log(msg):
         print(f"[vp_bwa] {msg}", file=sys.stderr, flush=True)
@@ -77,29 +85,81 @@ if os.environ.get("VP_BWA") == "1":
 
     def _apply(idx):
         nm = LADDER[idx]; gc, duty = RUNG[nm]; P = _pacer()
-        P.set_rel(0, duty); P.set_rel(1, duty); _B["rung"] = idx
+        if CALIB:
+            if _B["calib"] is None:
+                from pace import Calib
+                _B["calib"] = Calib(P, 0)
+            _B["calib"].set_target(duty)
+        else:
+            P.set_rel(0, duty)
+        P.set_rel(1, duty); _B["rung"] = idx
 
     def _gc_streams():
+        """part / pm@40 green-context streams from the per-node side check (sm_place.split; 12-05 decision 1)."""
         if _B["gcs"] or not os.environ.get("VP_GC_LIB"):
             return _B["gcs"]
         import ctypes
         import torch
+        pd = os.environ.get("VP_BWA_CTRL_DIR")
+        if pd and pd not in sys.path:
+            sys.path.insert(0, pd)
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import sm_place
+        import yld_side
+        try:
+            side = yld_side.side_check(torch.device("cuda", torch.cuda.current_device()), lib=os.environ["YS_LIB"])
+        except Exception as e:
+            side = None; _log(f"side check failed ({e!r})")
+        spl = sm_place.split(side)
         lib = ctypes.CDLL(os.environ["VP_GC_LIB"])
-        p64s = [int(x) for x in os.environ.get("VP_BWA_P64S", "0,1,2,3,4,5,6,7").split(",")]
-        for a_nm, ga, b_nm, gb in (("P92", list(range(5, 16)), "P40", list(range(5))), ("P64s", p64s, None, [15])):
-            A_ = (ctypes.c_int * len(ga))(*ga); B_ = (ctypes.c_int * len(gb))(*gb)
-            o = (ctypes.c_ulonglong * 2)(); nn = (ctypes.c_int * 2)()
-            rc = lib.vp_gc_streams(A_, len(ga), B_, len(gb), o, nn)
-            if rc != 0:
-                _log(f"vp_gc_streams rc {rc} for {a_nm}: SM-axis rungs disabled"); return _B["gcs"]
-            _B["gcs"][a_nm] = (torch.cuda.ExternalStream(stream_ptr=o[0]), int(nn[0]))
-            if b_nm:
-                _B["gcs"][b_nm] = (torch.cuda.ExternalStream(stream_ptr=o[1]), int(nn[1]))
+        A_ = (ctypes.c_int * len(spl["part"]))(*spl["part"]); B_ = (ctypes.c_int * len(spl["p40"]))(*spl["p40"])
+        o = (ctypes.c_ulonglong * 2)(); nn = (ctypes.c_int * 2)()
+        rc = lib.vp_gc_streams(A_, len(spl["part"]), B_, len(spl["p40"]), o, nn)
+        if rc != 0:
+            _log(f"vp_gc_streams rc {rc}: SM-axis rungs disabled"); return _B["gcs"]
+        _B["gcs"]["part"] = (torch.cuda.ExternalStream(stream_ptr=o[0]), int(nn[0]))
+        _B["gcs"]["pm@40"] = (torch.cuda.ExternalStream(stream_ptr=o[1]), int(nn[1]))
         _B["pre_ptrs"] = set()
-        _log("WARNING: graph pieces replayed on a green-context stream do NOT honour its SM set (MEASURE 847812 / G3 M4); "
-             "only the eager parts are restricted -- experiment only")
-        _log("green contexts " + ", ".join(f"{k} {v[1]} SM" for k, v in _B["gcs"].items()) + f" (P64s groups {p64s}; side not verified)")
+        _log(f"green contexts part {nn[0]} SM groups {spl['part']}, pm@40 {nn[1]} SM groups {spl['p40']} (placement {spl['src']}, "
+             f"p40 sides {spl['p40_sides']}, {spl['why']})")
         return _B["gcs"]
+
+    def _p_mr(mod):
+        """after the normal graphs: one more prefill graph per SM rung, captured on that rung's green-context stream (M6: a graph
+        honours a green context only if captured on it)."""
+        o = mod.ModelRunner.init_cuda_graphs
+
+        def init_cuda_graphs(self, *a, **k):
+            r = o(self, *a, **k)
+            base = getattr(self, "prefill_cuda_graph_runner", None)
+            _B["runners"][None] = base
+            if not SMAXIS or base is None:
+                return r
+            import torch
+            from sglang.srt.model_executor.runner.prefill_cuda_graph_runner import PrefillCudaGraphRunner
+            for rung, (gs, nsm) in _gc_streams().items():
+                torch.cuda.synchronize(); f0, _ = torch.cuda.mem_get_info(); t0 = time.perf_counter()
+                _B["cap_override"] = gs
+                try:
+                    _B["runners"][rung] = PrefillCudaGraphRunner(self)
+                except Exception as e:
+                    _log(f"capture of the {rung} prefill graph FAILED ({e!r}): rung disabled")
+                finally:
+                    _B["cap_override"] = None
+                torch.cuda.synchronize(); f1, _ = torch.cuda.mem_get_info()
+                _log(f"prefill graph for {rung} ({nsm} SM): captured in {time.perf_counter() - t0:.1f} s, memory {(f0 - f1) / 2**30:.2f} GiB")
+            self.prefill_cuda_graph_runner = base
+            return r
+        mod.ModelRunner.init_cuda_graphs = init_cuda_graphs
+        _log("ModelRunner.init_cuda_graphs: + one prefill graph per SM rung" if SMAXIS else "ModelRunner.init_cuda_graphs: SM axis off")
+
+    def _p_pcr(mod):
+        og = mod.get_or_create_global_graph_capture_stream   # pyhook41's cap_stream (pdmux prefill stream)
+
+        def cap_stream():
+            return _B["cap_override"] if _B["cap_override"] is not None else og()
+        mod.get_or_create_global_graph_capture_stream = cap_stream
+        _log("prefill graph capture stream: overridable per SM rung")
 
     # ---- 1. pacing hooks
     def _pace_wrap(fn, slot):
@@ -116,9 +176,15 @@ if os.environ.get("VP_BWA") == "1":
 
     def _layer_ev(q):
         # progress of the prefill at layer granularity: an event at each attention break; the work before it (previous graph
-        # piece) is q.shape[0] tokens x 1/NLAYERS of a prefill pass
+        # piece) is q.shape[0] tokens x 1/NLAYERS of a prefill pass. The same events bound the host lead (M7): before this
+        # layer is launched at most LEAD_K - 1 launched layers may be unfinished.
         import torch
-        ev = torch.cuda.Event(); ev.record()
+        ld = _B["lead"]
+        if LEAD_K > 0 and len(ld) >= LEAD_K:
+            ld[-LEAD_K].synchronize()
+            while len(ld) > LEAD_K:
+                ld.popleft()
+        ev = torch.cuda.Event(); ev.record(); ld.append(ev)
         _B["q_lay"].append((ev, (int(q.shape[0]) if q is not None else 0) / NLAYERS, time.perf_counter()))
 
     def _layer_wrap(fn):
@@ -131,9 +197,15 @@ if os.environ.get("VP_BWA") == "1":
                 return fn(*a, **k)
             import torch
             s = torch.cuda.current_stream()
-            if _B.get("marked"):
-                P.pace_rel(s, 0)
-            P.mark(s, 0); _B["marked"] = True   # rung switched on mid-call: mark only, never pace against a stale mark
+            if CALIB:
+                if _B.get("marked"):
+                    P.pace_rel2(s, 0)
+                P.mark2(s, 0, acc_on=bool(_B.get("marked")))
+            else:
+                if _B.get("marked"):
+                    P.pace_rel(s, 0)
+                P.mark(s, 0)
+            _B["marked"] = True   # rung switched on mid-call: mark only, never pace against a stale mark
             return fn(*a, **k)
         return w
 
@@ -175,20 +247,25 @@ if os.environ.get("VP_BWA") == "1":
             if _B["ctrl"] is None:
                 _start()
             cur = torch.cuda.current_stream(); gc = RUNG[LADDER[_B["rung"]]][0]
-            gs = _gc_streams().get(gc, (None, 0))[0] if (gc and SMAXIS) else None
+            gs = _B["gcs"].get(gc, (None, 0))[0] if (gc and SMAXIS and gc in _B["runners"]) else None
             ntok = int(getattr(batch, "extend_num_tokens", 0) or sum(getattr(batch, "extend_lens", None) or [0]))
             if ntok == 0 and "ntok" not in _B["warned"]:
                 _B["warned"].add("ntok"); _log("WARNING: prefill extend_num_tokens / extend_lens is 0/missing")
             t0 = time.perf_counter(); _B["inflight_pre"] += 1
-            _B["marked"] = False
+            _B["marked"] = False; _B["lead"].clear()
             if PACE_AT == "layer" and _pacer().get(0) != 0:
-                _pacer().mark(gs if gs is not None else cur, 0); _B["marked"] = True
+                (_pacer().mark2 if CALIB else _pacer().mark)(gs if gs is not None else cur, 0); _B["marked"] = True
             if gs is None:
                 out = o(self, batch)
             else:
+                mr = self.model_runner; base = mr.prefill_cuda_graph_runner
+                mr.prefill_cuda_graph_runner = _B["runners"][gc]
                 gs.wait_stream(cur)
-                with torch.cuda.stream(gs):
-                    out = o(self, batch)
+                try:
+                    with torch.cuda.stream(gs):
+                        out = o(self, batch)
+                finally:
+                    mr.prefill_cuda_graph_runner = base
                 cur.wait_stream(gs)
             ev = torch.cuda.Event(); ev.record(cur)
             _B["q_pre"].append((ev, ntok, t0))
@@ -198,7 +275,9 @@ if os.environ.get("VP_BWA") == "1":
 
     _TG = {"sglang.srt.layers.attention.flashattention_backend": _p_fa3,
            "sglang.srt.model_executor.runner.decode_cuda_graph_runner": _p_dec,
-           "sglang.srt.managers.tp_worker": _p_tp}
+           "sglang.srt.managers.tp_worker": _p_tp,
+           "sglang.srt.model_executor.model_runner": _p_mr,
+           "sglang.srt.model_executor.runner.prefill_cuda_graph_runner": _p_pcr}
 
     class _Ld(importlib.abc.Loader):
         def __init__(self, inner, fn):
@@ -250,10 +329,8 @@ if os.environ.get("VP_BWA") == "1":
             _B["ctrl"] = ctrl
             fx = os.environ.get("VP_BWA_FIXED")
             _apply(LADDER.index(fx) if fx else ctrl.setting((1.0, 1.0)))
-            if SMAXIS:
-                _gc_streams()
             threading.Thread(target=_loop, name="vp_bwa", daemon=True).start()
-            _log(f"pacing at {PACE_AT}, SM axis {'on (experiment)' if SMAXIS else 'off'}; controller ES8 (C2, abort {os.environ.get('VP_BWA_ABORT', 'B0')}), ladder {LADDER} origin {ORIGIN}, fixed {fx}")
+            _log(f"pacing at {PACE_AT}, lead k {LEAD_K}, calib {CALIB}, SM axis {'on, runners ' + str([k for k in _B['runners'] if k]) if SMAXIS else 'off'}; controller ES8 (C2, abort {os.environ.get('VP_BWA_ABORT', 'B0')}), ladder {LADDER} origin {ORIGIN}, fixed {fx}")
 
     def _drain(q, t1, key=None):
         n = 0; lat = []
@@ -286,6 +363,8 @@ if os.environ.get("VP_BWA") == "1":
             tl = (npf / dt) / r_pre if (cont and r_pre) else None
             if wmode == "A" and cont and prev_cont and ld:
                 w = (dt / max(1, len(ld)) / s_tpot, (sum(lp) / len(lp) / s_ttft) if lp else w[1])
+            if CALIB and _B["calib"] is not None:
+                _B["calib"].update()
             rung = _B["rung"]
             if not fixed and tv is not None and tl is not None:
                 ctrl = _B["ctrl"]; ctrl.observe(w, tv, tl); nobs += 1

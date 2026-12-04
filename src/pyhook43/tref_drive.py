@@ -55,6 +55,19 @@ print("healthy", time.strftime("%T"), flush=True)
 gen(512, 4)   # warm-up (starts the controller thread)
 time.sleep(1.0)
 ph = []
+if len(sys.argv) > 5 and sys.argv[5] == "P4":
+    # 972203: concurrent bursts ran as 1 + (k-1) (the first request is admitted alone). Here a 4000-token blocker prefill is
+    # sent first and the k x 2046 burst 15 ms later, while the blocker runs, so the k requests queue and are batched together.
+    t0 = time.perf_counter()
+    for _ in range(4):
+        for k in (8, 7, 6):
+            b = threading.Thread(target=gen, args=(4000, 1)); b.start(); time.sleep(0.015)
+            par([(2046, 1)] * k); b.join(); time.sleep(0.1)
+    ph.append(dict(name="P", t0=t0, t1=time.perf_counter()))
+    ph.append(dict(name="D", t0=-2.0, t1=-1.0))
+    json.dump(ph, open(out, "w"))
+    print("requests done", time.strftime("%T"), flush=True)
+    sys.exit(0)
 if len(sys.argv) > 5 and sys.argv[5] == "P3":
     # 972191: 8 x 2048 = 16384 was split by the scheduler (14336 + 2048); the smoke ran 8 x 2046..2047 in one call.
     # k x 2046 for k = 6, 7, 8 (12276 / 14322 / 16368), 4 repetitions each

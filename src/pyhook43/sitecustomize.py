@@ -3,27 +3,28 @@
 Loads src/pyhook41/sitecustomize.py unchanged (exec of its source; pyhook41 is not modified), then, with VP_BWA=1 (requires
 VP_PDMUX_PRIO + VP_PDMUX_ASYNC + VP_PDMUX_PGRAPH, i.e. the pdpriogo arm), adds:
 
- 1. Pacing (bandwidth axis = the pm85 / pm70 / pm55 / pm40 rungs of the microbench pmoe ladder, which are duty cycles):
-    * TritonRunnerCore.run (the whole fused-MoE block: w13, act, w2, sum) on a prefill stream -> k_mark before, k_pace_rel after,
-      slot 0. Inside the breakable prefill graph these are two extra graph nodes; the duty is read at run time from host-mapped
-      memory (src/pyhook43/vp_pace.cu), so a rung change needs no re-capture.
-    * FlashAttentionBackend.forward_extend on a prefill stream (eager, between graph pieces) -> same, slot 1.
-    Decode calls (any other stream) are never paced.
- 2. SM axis (pm@92 / pm@64s / pm@40): the whole prefill call (graph pieces + eager attention) runs on a green-context stream
-    (vp_gc.so), ordered with events against the pdmux prefill stream. Placement groups: VP_BWA_P64S (default the table / measured
-    hgpn020-012 value 0..7). The per-node side check (yld_place) is NOT wired yet: the log says "side not verified".
+ 1. Pacing (bandwidth axis; duty cycle as the microbench pm85..pm40 rungs). VP_BWA_PACE selects where (MEASURE "G3 M1"):
+    * "layer" (default): at each eager attention break of the prefill (FlashAttentionBackend.forward_extend on a prefill stream)
+      launch k_pace_rel (sleep (now - mark) * f, i.e. the whole previous layer, graph piece included, gets duty 1/(1+f)) and then
+      k_mark. Decided on the host at launch: at the unthrottled rung nothing is launched, so the overhead at infinity is 0.
+      The prefill call marks once at entry so the first layer does not use a stale mark.
+    * "moe": k_mark / k_pace_rel around TritonRunnerCore.run as graph nodes (the microbench form). M1 measured +1.11% at
+      infinity (> 0.3%), so this needs a second, unpaced graph for the infinity rung; kept only for comparison.
+ 2. SM axis (pm@92 / pm@64s / pm@40): DISABLED (VP_BWA_SMAXIS=1 forces the eager-on-green-context version for experiments only).
+    A graph captured on an ordinary stream ignores the green-context SM set when replayed on a green-context stream (MEASURE
+    847812, reproduced by M4 971803 on fused_moe: P40 10.36 ms vs whole card 10.40 ms). The working form is one prefill graph
+    captured per green-context stream; not implemented (memory x rungs; decision pending).
  3. Controller (thread, 10 ms windows): completions are timed with CUDA events (decode: DecodeCudaGraphRunner.execute, bs tokens;
     prefill: the split-prefill call, extend tokens). T_v / T_l = window token rate / single-side rate; single-side rates are EMAs over
     windows where only that side had work. Only windows where both sides had work are contention windows (observe()); weights:
     VP_BWA_W=eq -> (1, 1); VP_BWA_W=A -> (TPOT / VP_BWA_SLO_TPOT_MS, prefill latency / VP_BWA_SLO_TTFT_MS), updated only on clean
     contention windows (this and the previous window contended). Controller = bwa_ctrl5.ES8 with NoReset, jlow=True (C2),
-    abort=VP_BWA_ABORT (default B0), eps 0.0005, VFIN (V51 + jump 1.2, seq, hk 6). Ladder (end, without "part", which would need
-    the decode graphs on a partition): [pm@64s, pm@92, pmoe, pm85, pm70, pm55, pm40, pm@40], origin 2 (= pmoe, the unthrottled
-    baseline). VP_BWA_FIXED=<rung> pins a rung (fixed arms / calibration).
+    abort=VP_BWA_ABORT (default B0), eps 0.0005, VFIN (V51 + jump 1.2, seq, hk 6). Ladder without the SM axis:
+    [pmoe, pm85, pm70, pm55, pm40], origin 0 (= unthrottled; index 0 = pressurer-best, n-1 = strongest victim protection).
+    With VP_BWA_SMAXIS=1: [pm@64s, pm@92, pmoe, pm85, pm70, pm55, pm40, pm@40], origin 2. VP_BWA_FIXED=<rung> pins a rung.
  4. Log: VP_BWA_LOG (jsonl, one line per window) and stderr summaries.
-Known gaps (to settle in the smoke): the rung's stream applies from the next prefill call (pacing applies at once); allocator
-reuse across the green-context stream (outputs are used on the pdmux stream after an event wait); green-context streams have the
-default (lowest) priority, the same as the pdmux prefill stream.
+Known gaps (to settle in the smoke): duty accuracy of "layer" pacing in serving; the rung's stream (SM axis) applies from the next
+prefill call; allocator reuse across the green-context stream; green-context streams have the default (lowest) priority.
 """
 import os
 import sys
@@ -43,8 +44,10 @@ if os.environ.get("VP_BWA") == "1":
 
     _B = {"pacer": None, "pre_ptrs": set(), "gcs": {}, "rung": None, "ctrl": None, "lock": threading.Lock(),
           "q_dec": collections.deque(), "q_pre": collections.deque(), "busy_pre": 0, "busy_dec": 0}
-    LADDER = ["pm@64s", "pm@92", "pmoe", "pm85", "pm70", "pm55", "pm40", "pm@40"]
-    ORIGIN = 2
+    SMAXIS = os.environ.get("VP_BWA_SMAXIS") == "1"
+    PACE_AT = os.environ.get("VP_BWA_PACE", "layer")
+    LADDER = ["pm@64s", "pm@92", "pmoe", "pm85", "pm70", "pm55", "pm40", "pm@40"] if SMAXIS else ["pmoe", "pm85", "pm70", "pm55", "pm40"]
+    ORIGIN = 2 if SMAXIS else 0
     RUNG = {"pm@64s": ("P64s", 1.0), "pm@92": ("P92", 1.0), "pmoe": (None, 1.0), "pm85": (None, 0.85), "pm70": (None, 0.70),
             "pm55": (None, 0.55), "pm40": (None, 0.40), "pm@40": ("P40", 1.0)}
 
@@ -91,6 +94,8 @@ if os.environ.get("VP_BWA") == "1":
             if b_nm:
                 _B["gcs"][b_nm] = (torch.cuda.ExternalStream(stream_ptr=o[1]), int(nn[1]))
         _B["pre_ptrs"] = set()
+        _log("WARNING: graph pieces replayed on a green-context stream do NOT honour its SM set (MEASURE 847812 / G3 M4); "
+             "only the eager parts are restricted -- experiment only")
         _log("green contexts " + ", ".join(f"{k} {v[1]} SM" for k, v in _B["gcs"].items()) + f" (P64s groups {p64s}; side not verified)")
         return _B["gcs"]
 
@@ -107,13 +112,32 @@ if os.environ.get("VP_BWA") == "1":
             return out
         return w
 
+    def _layer_wrap(fn):
+        def w(*a, **k):
+            if not _is_prefill_stream():
+                return fn(*a, **k)
+            P = _pacer()
+            if P.get(0) == 0:
+                return fn(*a, **k)
+            import torch
+            s = torch.cuda.current_stream()
+            if _B.get("marked"):
+                P.pace_rel(s, 0)
+            P.mark(s, 0); _B["marked"] = True   # rung switched on mid-call: mark only, never pace against a stale mark
+            return fn(*a, **k)
+        return w
+
     def _p_triton(mod):
         mod.TritonRunnerCore.run = _pace_wrap(mod.TritonRunnerCore.run, 0)
         _log("TritonRunnerCore.run: prefill-stream calls paced (slot 0)")
 
     def _p_fa3(mod):
-        mod.FlashAttentionBackend.forward_extend = _pace_wrap(mod.FlashAttentionBackend.forward_extend, 1)
-        _log("FlashAttentionBackend.forward_extend: prefill-stream calls paced (slot 1)")
+        if PACE_AT == "layer":
+            mod.FlashAttentionBackend.forward_extend = _layer_wrap(mod.FlashAttentionBackend.forward_extend)
+            _log("FlashAttentionBackend.forward_extend: layer pacing at the eager attention breaks (slot 0; nothing launched at infinity)")
+        else:
+            mod.FlashAttentionBackend.forward_extend = _pace_wrap(mod.FlashAttentionBackend.forward_extend, 1)
+            _log("FlashAttentionBackend.forward_extend: prefill-stream calls paced (slot 1)")
 
     # ---- 3. completion timing
     def _p_dec(mod):
@@ -138,9 +162,12 @@ if os.environ.get("VP_BWA") == "1":
             if _B["ctrl"] is None:
                 _start()
             cur = torch.cuda.current_stream(); gc = RUNG[LADDER[_B["rung"]]][0]
-            gs = _gc_streams().get(gc, (None, 0))[0] if gc else None
+            gs = _gc_streams().get(gc, (None, 0))[0] if (gc and SMAXIS) else None
             ntok = int(sum(getattr(batch, "extend_lens", []) or [0]))
             t0 = time.perf_counter(); _B["busy_pre"] += 1
+            _B["marked"] = False
+            if PACE_AT == "layer" and _pacer().get(0) != 0:
+                _pacer().mark(gs if gs is not None else cur, 0); _B["marked"] = True
             if gs is None:
                 out = o(self, batch)
             else:
@@ -154,8 +181,7 @@ if os.environ.get("VP_BWA") == "1":
         mod.TpModelWorker.forward_batch_split_prefill = fbsp
         _log("forward_batch_split_prefill: rung stream + completion timing")
 
-    _TG = {"sglang.srt.layers.moe.moe_runner.triton": _p_triton,
-           "sglang.srt.layers.attention.flashattention_backend": _p_fa3,
+    _TG = {"sglang.srt.layers.attention.flashattention_backend": _p_fa3,
            "sglang.srt.model_executor.runner.decode_cuda_graph_runner": _p_dec,
            "sglang.srt.managers.tp_worker": _p_tp}
 
@@ -186,6 +212,8 @@ if os.environ.get("VP_BWA") == "1":
                     return spec
             return None
 
+    if PACE_AT == "moe":
+        _TG["sglang.srt.layers.moe.moe_runner.triton"] = _p_triton
     sys.meta_path.insert(0, _Fd())
 
     # ---- controller
@@ -207,9 +235,10 @@ if os.environ.get("VP_BWA") == "1":
             _B["ctrl"] = ctrl
             fx = os.environ.get("VP_BWA_FIXED")
             _apply(LADDER.index(fx) if fx else ctrl.setting((1.0, 1.0)))
-            _gc_streams()
+            if SMAXIS:
+                _gc_streams()
             threading.Thread(target=_loop, name="vp_bwa", daemon=True).start()
-            _log(f"controller ES8 (C2, abort {os.environ.get('VP_BWA_ABORT', 'B0')}), ladder {LADDER} origin {ORIGIN}, fixed {fx}")
+            _log(f"pacing at {PACE_AT}, SM axis {'on (experiment)' if SMAXIS else 'off'}; controller ES8 (C2, abort {os.environ.get('VP_BWA_ABORT', 'B0')}), ladder {LADDER} origin {ORIGIN}, fixed {fx}")
 
     def _drain(q, t1):
         n = 0; lat = []

@@ -374,12 +374,19 @@
 
 **閉源或不值得改的 kernel**
 1. **SM 軸**：整段 prefill graph 換到 green-context stream 上 replay（G2b 已驗證 graph replay 會遵守 green context 的 SM 集合）。part／pm@92／pm@64s／pm@40 這幾階不必改 kernel，涵蓋所有 kernel，包括 DeepGEMM。
+   - > [!superseded] 12-05 更正（G3 M4 971803）：上一句的括號說錯了。G2b 的 graph 是**在 green-context stream 上 capture** 的。在一般 stream capture 的 graph 拿到 green-context stream 上 replay，**不受** SM 集合限制（MEASURE 847812；M4 用 fused_moe 重現：P40 10.36 ms 對整卡 10.40 ms）。
+   - SM 軸要成立，每個 SM 階都要在自己的 stream 上 capture 一份 prefill graph（記憶體 × 階數）。這還沒實作，pyhook43 預設關閉 SM 軸。
 2. **層邊界節流**：在可中斷 graph 的斷點（每層 attention 前）由 host 決定等一下或放行。這是 Y 的粗粒度版。
 3. **換成開源實作**：例如 attention 用 tree 內已有的 Triton v3 或 CUDA v6。
 
 **CUDA graph 的限制**
 - graph 裡無法在 launch 時選版本。所以要嘛每個 cap 階 capture 一份 graph（記憶體 × 階數），要嘛 kernel 讀裝置上的上限值。
 - 後者在上限 ∞ 時有開銷：k_rlb 每 64 次迭代讀一次是 +0.57%（§5 P1 不過），所以要先單卡量 fused_moe 版本的開銷。若 > 0.3%，改用「∞ 階用原版 graph、cap 階用限流版 graph」兩份 capture。
+- **12-05 M1 結果（971803）**：graph 內每次 MoE 前後各插一個節點（mark＋pace_rel），在 ∞ 時是 **+1.11%**（每次呼叫 4.8 µs），超過 0.3%。
+  - 改用**層級 pacing**：在每層 eager attention 的斷點，由 host 決定要不要發 pace。
+  - ∞ 階什麼都不發，所以開銷是 0。
+  - duty 涵蓋整層（graph 片段加 attention），不只 MoE。
+  - pyhook43 預設用這個；MoE 節點版只留作對照。
 
 **控制器接進 serving 要做的事**
 1. 每個 10 ms 窗口的進度計數：

@@ -7361,3 +7361,40 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 - **C2 在 GPU 上**：v6｜pmoe fb +14.50%（oracle +15.50%，保留率 0.94），7/7 趟跳到 part。其他格：eq 保留率 0.75～1.07，Dhi 0.93～1.08，fb 0.88～1.01。
 - **注意**：final 在 oracle≈0 格有 2/20 不過，量級 −0.08%，是 ε（0.05%）的 1.7 倍以內。G2d 是 0/36，那時重點格只有 2 rep。這是 rep 加多後才看到的尾巴，不是 C2 造成的（s8x4｜串流 eq 的梯子 C2 不影響：串流 index 0 是 part，eq 權重下 R3 不觸發）。【推論】要在 serving 前決定：是否接受約 10% 趟次有 ≤ 0.1% 的小幅下限不過。
 - **placement**：s8x4 的集中 vs 分散 J_eq 差 −0.073、v6 差 −0.040，同 G2d 方向。
+
+### G3 M1 結果（971803，hgpn005，0:25，0.07 SU；smoke 階段通過）
+
+**M1 ∞ 開銷**（24 次呼叫的 graph，各 45 次中位數）
+
+| 版本 | 時間 | 開銷 |
+|--|--|--|
+| A（原版） | 10.36 ms | — |
+| B（＋pace） | | +0.68%，每節點 2.9 µs |
+| C（＋mark＋pace_rel） | | **+1.11%**，每次呼叫 4.8 µs |
+
+- 單次 MoE 呼叫 432 µs；replay 的 sd 約 0.38 ms，所以中位數的誤差約 ±0.7%。
+- 判準 > 0.3%：**不用單一 graph 帶 pace 節點**。
+- 改用**層級 pacing**：只在 eager attention 斷點發 pace，∞ 階什麼都不發，開銷為 0（設計推論；serving 時要確認）。
+
+**M2 duty 準確度**（2048 token，C 版本）
+
+| 目標 duty | 實際 duty |
+|--|--|
+| 0.85 | 0.873 |
+| 0.70 | 0.717 |
+| 0.55 | 0.566 |
+| 0.40 | 0.412 |
+
+- 2048 token 時誤差 ≤ 0.023，過判準。B 版本（絕對 ns）誤差 ≤ 0.012。
+- **512 token 時：0.85 → 0.796（−0.054，不過判準）**；0.55 → 0.531，0.40 → 0.390。小 prefill 要校準，或梯子改用實測 T_l 排序（serving 本來就要重量）。
+
+**M3 eager**：每次呼叫後發 pace，開銷 +0.80%。
+
+**M4 green context：判準不過，graph 不受 SM 集合限制。**
+- graph 在 P40 上 replay 10.36 ms，P92 10.25 ms，整卡 10.40 ms。
+- 這重現了已知的 847812：在一般 stream capture 的 graph 不遵守 green context。BWA_PLAN §7a 原本寫「G2b 已驗證」是錯的，已加 superseded 更正。
+- SM 軸要在 serving 成立，需要每個 SM 階各 capture 一份 prefill graph。pyhook43 預設關閉 SM 軸。
+
+**對 pyhook43 的影響**
+- 預設梯子改成純頻寬軸：[pmoe, pm85, pm70, pm55, pm40]，origin 0。
+- 層級 pacing；SM 軸只在 `VP_BWA_SMAXIS=1` 時開，只限實驗用。

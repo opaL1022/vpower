@@ -514,9 +514,13 @@ for rep in range(G2_REPS):
                     sig = max(0.01, statistics.pstdev(js) / math.sqrt(2)) if len(js) > 3 else 0.02
                 emit(dict(kind="g2fix", rep=rep, victim=v, fam=fam, rung=r_, load=nm, recs=recs))
             cells = [(c, k) for c in ("v41", "beaver") for k in WK]; random.Random(rep * 7 + len(v)).shuffle(cells)
+            recs, _ = g2run(v, fam, None, "eq", G2_SECS, fixed=0)                  # contention run, same length, before ...
+            emit(dict(kind="g2cont", rep=rep, victim=v, fam=fam, idx=0, recs=recs))
             for c, k in cells:
                 recs, extra = g2run(v, fam, c, k, G2_SECS, sig=sig)
                 emit(dict(kind="g2run", rep=rep, victim=v, fam=fam, ctrl=c, wk=k, sig=sig, recs=recs, **extra))
+            recs, _ = g2run(v, fam, None, "eq", G2_SECS, fixed=0)                  # ... and after the controller runs
+            emit(dict(kind="g2cont", rep=rep, victim=v, fam=fam, idx=1, recs=recs))
             print(f"   {v}|{fam} done ({el()}), sigma_T {sig:.3f}", flush=True)
         except Exception as ex:
             print(f"pair {v}|{fam} FAILED {ex!r}", flush=True)

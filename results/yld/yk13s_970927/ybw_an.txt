@@ -1,0 +1,77 @@
+gate: {"s8x4_ref_GBs": 4047, "anchor": 4044.0, "ok": true, "smoke": true}
+
+== fixed rungs (mean T_v, T_l, J_eq) per rep
+-- rep 0 moe_128|pmoe: pmoe 0.427/0.554  pm85 0.541/0.468  pm70 0.621/0.404  pm55 0.678/0.351  pm40 0.750/0.276
+-- rep 0 moe_128|stream: inf 0.346/0.600  c4000 0.566/0.429  c3500 0.531/0.459  c3000 0.557/0.414  c2500 0.476/0.497  c2000 0.528/0.400  c1500 0.570/0.298
+-- rep 0 s8x4|pmoe: pmoe 0.419/0.575  pm85 0.468/0.525  pm70 0.546/0.449  pm55 0.622/0.372  pm40 0.706/0.288
+-- rep 0 s8x4|stream: inf 0.319/0.720  c4000 0.357/0.683  c3500 0.375/0.657  c3000 0.389/0.643  c2500 0.481/0.547  c2000 0.566/0.440  c1500 0.684/0.330
+-- rep 0 v6_128|pmoe: pmoe 0.895/0.222  pm85 0.899/0.212  pm70 0.906/0.198  pm55 0.915/0.178  pm40 0.910/0.145
+-- rep 0 v6_128|stream: inf 0.368/0.610  c4000 0.611/0.389  c3500 0.630/0.379  c3000 0.679/0.334  c2500 0.661/0.337  c2000 0.646/0.346  c1500 0.667/0.305
+
+== controller runs: gain vs contention [noise floor], retention of the oracle gain, verdict (gain >= -nf)
+   rep 0 moe_128 |pmoe   beaver Dhi   gain +51.05% [nf 0.82%]  oracle pm40 +49.69%  retention  1.03  -> PASS  windows 39  capped 1.00
+   rep 0 moe_128 |pmoe   beaver Phi   gain  +3.94% [nf 0.46%]  oracle pmoe  +0.00%  retention     —  -> PASS  windows 39  capped 0.00
+   rep 0 moe_128 |pmoe   beaver eq    gain  +3.25% [nf 0.65%]  oracle pm55  +4.90%  retention  0.66  -> PASS  windows 39  capped 1.00
+   rep 0 moe_128 |pmoe   beaver fb    gain  +5.35% [nf 2.24%]  oracle pm40  +9.50%  retention  0.56  -> PASS  windows 39  capped 0.31  SLO hit 0.45  T_l 0.475
+   rep 0 moe_128 |pmoe   beaver sw200 gain +24.78% [nf 4.67%]  oracle pm55  +5.70%  retention  4.35  -> PASS  windows 39  capped 0.51
+   rep 0 moe_128 |pmoe   v41    Dhi   gain +30.16% [nf 5.23%]  oracle pm40 +49.69%  retention  0.61  -> PASS  windows 39  capped 0.79  probes 6 aborts 0 resets 0
+   rep 0 moe_128 |pmoe   v41    Phi   gain  +2.55% [nf 0.59%]  oracle pmoe  +0.00%  retention     —  -> PASS  windows 39  capped 0.00  probes 0 aborts 0 resets 0
+   rep 0 moe_128 |pmoe   v41    eq    gain  +2.39% [nf 0.69%]  oracle pm55  +4.90%  retention  0.49  -> PASS  windows 39  capped 0.08  probes 3 aborts 3 resets 0
+   rep 0 moe_128 |pmoe   v41    fb    gain  +1.70% [nf 0.60%]  oracle pm40  +9.50%  retention  0.18  -> PASS  windows 39  capped 0.05  SLO hit 0.06  T_l 0.558  probes 1 aborts 0 resets 0
+   rep 0 moe_128 |pmoe   v41    sw200 gain  +5.67% [nf 3.50%]  oracle pm55  +5.70%  retention  0.99  -> PASS  windows 39  capped 0.54  probes 5 aborts 0 resets 0
+   rep 0 moe_128 |stream beaver Dhi   gain +33.84% [nf 2.23%]  oracle c4000 +40.06%  retention  0.84  -> PASS  windows 39  capped 1.00
+   rep 0 moe_128 |stream beaver Phi   gain  -1.07% [nf 1.76%]  oracle inf  +0.00%  retention     —  -> PASS  windows 39  capped 0.00
+   rep 0 moe_128 |stream beaver eq    gain  -8.42% [nf 0.95%]  oracle c4000  +5.26%  retention -1.60  -> FAIL  windows 39  capped 1.00
+   rep 0 moe_128 |stream beaver fb    gain  +0.13% [nf 1.74%]  oracle c4000 +13.49%  retention  0.01  -> PASS  windows 39  capped 0.77  SLO hit 0.77  T_l 0.369
+   rep 0 moe_128 |stream beaver sw200 gain +13.64% [nf 1.83%]  oracle c4000  +5.99%  retention  2.28  -> PASS  windows 39  capped 0.51
+   rep 0 moe_128 |stream v41    Dhi   gain +24.14% [nf 5.21%]  oracle c4000 +40.06%  retention  0.60  -> PASS  windows 39  capped 0.69  probes 7 aborts 0 resets 0
+   rep 0 moe_128 |stream v41    Phi   gain  +0.55% [nf 1.77%]  oracle inf  +0.00%  retention     —  -> PASS  windows 39  capped 0.00  probes 0 aborts 0 resets 0
+   rep 0 moe_128 |stream v41    eq    gain  +2.63% [nf 1.18%]  oracle c4000  +5.26%  retention  0.50  -> PASS  windows 39  capped 0.56  probes 7 aborts 1 resets 0
+   rep 0 moe_128 |stream v41    fb    gain  +7.10% [nf 1.93%]  oracle c4000 +13.49%  retention  0.53  -> PASS  windows 39  capped 0.62  SLO hit 0.65  T_l 0.493  probes 5 aborts 0 resets 0
+   rep 0 moe_128 |stream v41    sw200 gain  +0.27% [nf 5.86%]  oracle c4000  +5.99%  retention  0.05  -> PASS  windows 39  capped 0.00  probes 0 aborts 0 resets 0
+   rep 0 s8x4    |pmoe   beaver Dhi   gain +44.04% [nf 0.84%]  oracle pm40 +43.10%  retention  1.02  -> PASS  windows 39  capped 1.00
+   rep 0 s8x4    |pmoe   beaver Phi   gain  -1.25% [nf 0.94%]  oracle pmoe  +0.00%  retention     —  -> FAIL  windows 39  capped 0.00
+   rep 0 s8x4    |pmoe   beaver eq    gain  +0.09% [nf 0.55%]  oracle pm70  +0.09%  retention     —  -> PASS  windows 39  capped 1.00
+   rep 0 s8x4    |pmoe   beaver fb    gain  +1.71% [nf 2.35%]  oracle pm40  +5.25%  retention  0.33  -> PASS  windows 39  capped 0.38  SLO hit 0.54  T_l 0.462
+   rep 0 s8x4    |pmoe   beaver sw200 gain +19.74% [nf 2.94%]  oracle pm40  +1.06%  retention 18.70  -> PASS  windows 39  capped 0.51
+   rep 0 s8x4    |pmoe   v41    Dhi   gain  +7.49% [nf 3.38%]  oracle pm40 +43.10%  retention  0.17  -> PASS  windows 39  capped 0.38  probes 4 aborts 0 resets 0
+   rep 0 s8x4    |pmoe   v41    Phi   gain  -0.53% [nf 0.99%]  oracle pmoe  +0.00%  retention     —  -> PASS  windows 39  capped 0.00  probes 0 aborts 0 resets 0
+   rep 0 s8x4    |pmoe   v41    eq    gain  -1.25% [nf 0.48%]  oracle pm70  +0.09%  retention     —  -> FAIL  windows 39  capped 0.00  probes 0 aborts 0 resets 0
+   rep 0 s8x4    |pmoe   v41    fb    gain  -0.02% [nf 0.47%]  oracle pm40  +5.25%  retention -0.00  -> PASS  windows 39  capped 0.05  SLO hit 0.00  T_l 0.569  probes 2 aborts 2 resets 0
+   rep 0 s8x4    |pmoe   v41    sw200 gain  +0.95% [nf 2.65%]  oracle pm40  +1.06%  retention  0.90  -> PASS  windows 39  capped 0.51  probes 5 aborts 0 resets 0
+   rep 0 s8x4    |stream beaver Dhi   gain +60.62% [nf 1.73%]  oracle c1500 +62.20%  retention  0.97  -> PASS  windows 39  capped 1.00
+   rep 0 s8x4    |stream beaver Phi   gain  -0.03% [nf 0.16%]  oracle inf  +0.00%  retention     —  -> PASS  windows 39  capped 0.00
+   rep 0 s8x4    |stream beaver eq    gain  -3.12% [nf 0.56%]  oracle c4000  +0.11%  retention     —  -> FAIL  windows 39  capped 1.00
+   rep 0 s8x4    |stream beaver fb    gain  +7.71% [nf 2.36%]  oracle c1500 +15.07%  retention  0.51  -> PASS  windows 39  capped 0.62  SLO hit 0.73  T_l 0.480
+   rep 0 s8x4    |stream beaver sw200 gain +24.15% [nf 0.89%]  oracle c4000  +0.24%  retention     —  -> PASS  windows 39  capped 0.51
+   rep 0 s8x4    |stream v41    Dhi   gain +22.15% [nf 7.23%]  oracle c1500 +62.20%  retention  0.36  -> PASS  windows 39  capped 0.77  probes 6 aborts 0 resets 0
+   rep 0 s8x4    |stream v41    Phi   gain  -0.00% [nf 0.15%]  oracle inf  +0.00%  retention     —  -> PASS  windows 39  capped 0.00  probes 0 aborts 0 resets 0
+   rep 0 s8x4    |stream v41    eq    gain  +0.01% [nf 0.23%]  oracle c4000  +0.11%  retention     —  -> PASS  windows 39  capped 0.18  probes 4 aborts 4 resets 0
+   rep 0 s8x4    |stream v41    fb    gain  +3.06% [nf 1.12%]  oracle c1500 +15.07%  retention  0.20  -> PASS  windows 39  capped 0.69  SLO hit 0.15  T_l 0.620  probes 7 aborts 1 resets 0
+   rep 0 s8x4    |stream v41    sw200 gain  +1.43% [nf 7.65%]  oracle c4000  +0.24%  retention     —  -> PASS  windows 39  capped 0.41  probes 4 aborts 0 resets 0
+   rep 0 v6_128  |pmoe   beaver Dhi   gain  +1.78% [nf 0.17%]  oracle pm55  +1.24%  retention  1.44  -> PASS  windows 39  capped 1.00
+   rep 0 v6_128  |pmoe   beaver Phi   gain  -2.24% [nf 0.31%]  oracle pmoe  +0.00%  retention     —  -> FAIL  windows 39  capped 0.00
+   rep 0 v6_128  |pmoe   beaver eq    gain  -5.96% [nf 0.74%]  oracle pmoe  +0.00%  retention     —  -> FAIL  windows 39  capped 1.00
+   rep 0 v6_128  |pmoe   beaver fb    gain  -1.65% [nf 0.56%]  oracle pmoe  +0.00%  retention     —  -> FAIL  windows 39  capped 0.05  SLO hit 1.00  T_l 0.216
+   rep 0 v6_128  |pmoe   beaver sw200 gain  +1.26% [nf 13.14%]  oracle pmoe  +0.00%  retention     —  -> PASS  windows 39  capped 0.51
+   rep 0 v6_128  |pmoe   v41    Dhi   gain  -0.24% [nf 0.39%]  oracle pm55  +1.24%  retention -0.19  -> PASS  windows 39  capped 0.64  probes 7 aborts 0 resets 0
+   rep 0 v6_128  |pmoe   v41    Phi   gain  -2.06% [nf 0.39%]  oracle pmoe  +0.00%  retention     —  -> FAIL  windows 39  capped 0.00  probes 0 aborts 0 resets 0
+   rep 0 v6_128  |pmoe   v41    eq    gain  -1.47% [nf 0.40%]  oracle pmoe  +0.00%  retention     —  -> FAIL  windows 39  capped 0.05  probes 2 aborts 2 resets 0
+   rep 0 v6_128  |pmoe   v41    fb    gain  -1.38% [nf 0.36%]  oracle pmoe  +0.00%  retention     —  -> FAIL  windows 37  capped 0.41  SLO hit 1.00  T_l 0.216  probes 6 aborts 3 resets 0
+   rep 0 v6_128  |pmoe   v41    sw200 gain  -2.83% [nf 12.48%]  oracle pmoe  +0.00%  retention     —  -> PASS  windows 39  capped 0.00  probes 0 aborts 0 resets 0
+   rep 0 v6_128  |stream beaver Dhi   gain +49.91% [nf 2.18%]  oracle c3000 +52.12%  retention  0.96  -> PASS  windows 39  capped 1.00
+   rep 0 v6_128  |stream beaver Phi   gain  +0.58% [nf 0.81%]  oracle inf  +0.00%  retention     —  -> PASS  windows 39  capped 0.00
+   rep 0 v6_128  |stream beaver eq    gain  -2.42% [nf 1.29%]  oracle c3000  +3.53%  retention -0.69  -> FAIL  windows 39  capped 1.00
+   rep 0 v6_128  |stream beaver fb    gain  +2.34% [nf 2.93%]  oracle c3000 +13.14%  retention  0.18  -> PASS  windows 39  capped 0.64  SLO hit 0.67  T_l 0.414
+   rep 0 v6_128  |stream beaver sw200 gain +20.10% [nf 1.67%]  oracle c3000  +4.57%  retention  4.40  -> PASS  windows 39  capped 0.51
+   rep 0 v6_128  |stream v41    Dhi   gain +34.31% [nf 6.42%]  oracle c3000 +52.12%  retention  0.66  -> PASS  windows 39  capped 0.79  probes 7 aborts 0 resets 0
+   rep 0 v6_128  |stream v41    Phi   gain  +0.69% [nf 0.82%]  oracle inf  +0.00%  retention     —  -> PASS  windows 39  capped 0.00  probes 0 aborts 0 resets 0
+   rep 0 v6_128  |stream v41    eq    gain  +0.90% [nf 2.12%]  oracle c3000  +3.53%  retention  0.26  -> PASS  windows 39  capped 0.15  probes 3 aborts 2 resets 0
+   rep 0 v6_128  |stream v41    fb    gain  +5.97% [nf 2.28%]  oracle c3000 +13.14%  retention  0.45  -> PASS  windows 39  capped 0.49  SLO hit 0.63  T_l 0.502  probes 6 aborts 1 resets 0
+   rep 0 v6_128  |stream v41    sw200 gain  +7.65% [nf 5.09%]  oracle c3000  +4.57%  retention  1.67  -> PASS  windows 39  capped 0.41  probes 4 aborts 0 resets 0
+
+== verdict per cell (pre-registered: pass in every rep) and median retention
+   v41   : cells 30, failing 4 [('s8x4', 'pmoe', 'v41', 'eq'), ('v6_128', 'pmoe', 'v41', 'Phi'), ('v6_128', 'pmoe', 'v41', 'eq'), ('v6_128', 'pmoe', 'v41', 'fb')]; median retention 0.47 (n 18); median gain +1.19%
+   beaver: cells 30, failing 7 [('moe_128', 'stream', 'beaver', 'eq'), ('s8x4', 'pmoe', 'beaver', 'Phi'), ('s8x4', 'stream', 'beaver', 'eq'), ('v6_128', 'pmoe', 'beaver', 'Phi'), ('v6_128', 'pmoe', 'beaver', 'eq'), ('v6_128', 'pmoe', 'beaver', 'fb'), ('v6_128', 'stream', 'beaver', 'eq')]; median retention 0.90 (n 18); median gain +2.06%
+
+== origin overhead (as G1b): c99k +0.208%, f0 +4.682%, b1 +2.725%, b8 +0.875%, b8on +1.181%, b64 +0.602%

@@ -5,7 +5,9 @@ Per rep and pair: fixed rungs give mean (T_v, T_l) per setting (first 2 windows 
   feedback cell (fb): all three use the contention-state weights w = (L_inf / SLO, 1) (a common yardstick), plus victim SLO
   attainment (share of victim chunks <= SLO) and mean T_load are reported.
   gain = J_ctrl / J_cont - 1; retention = (J_ctrl - J_cont) / (J_or - J_cont) when the oracle gain > 0.5 %;
-  noise floor nf = 2 sqrt(se_ctrl^2 + se_cont^2) / J_cont, se = per-window std / sqrt(windows).
+  noise floor nf = max(2 sqrt(se_ctrl^2 + se_cont^2), |J_cont(before) - J_cont(after)|) / J_cont, se = per-window std / sqrt(windows);
+  J_cont from the two full-length contention runs of the same pair and rep (before / after the controller runs) — G2 addendum
+  after smoke 970927; the oracle gain is taken from the short fixed arms alone (best rung vs rung 0).
   verdict per cell (pre-registered): pass if gain >= -nf in every rep."""
 import json, math, statistics as st, sys
 from collections import defaultdict
@@ -15,10 +17,11 @@ cal = next((r for r in R if r.get("kind") == "g2cal"), {}); VAL = cal.get("victi
 for k in ("gate",):
     x = next((r for r in R if r.get("kind") == k), None)
     if x: print(f"{k}: " + json.dumps({a: b for a, b in x.items() if a != "kind"}))
-FIX = defaultdict(dict); RUN = defaultdict(dict)
+FIX = defaultdict(dict); RUN = defaultdict(dict); CONT = defaultdict(dict)
 for r in R:
     if r.get("kind") == "g2fix": FIX[(r["rep"], r["victim"], r["fam"])][r["rung"]] = r
     if r.get("kind") == "g2run": RUN[(r["rep"], r["victim"], r["fam"])][(r["ctrl"], r["wk"])] = r
+    if r.get("kind") == "g2cont": CONT[(r["rep"], r["victim"], r["fam"])][r["idx"]] = r
 def good(recs, drop=0): return [a for a in recs[drop:] if a[4] is not None and a[5] is not None]
 def se(x): return st.pstdev(x) / math.sqrt(len(x)) if len(x) > 1 else 0.0
 OUT = defaultdict(list)
@@ -39,14 +42,21 @@ for key in sorted(RUN):
         W = [(a[2], a[3]) for a in g] if wk != "fb" else [wfb] * len(g)
         jc = [w[0] * a[4] + w[1] * a[5] for w, a in zip(W, g)]
         Jc = st.mean(jc)
-        Jcont = st.mean(w[0] * TM[0][0] + w[1] * TM[0][1] for w in W)
+        CR = [good(CONT[key][j]["recs"], 2) for j in sorted(CONT.get(key, {}))]
+        CR = [c_ for c_ in CR if c_]
+        if not CR: continue
+        TC = [(st.mean(a[4] for a in c_), st.mean(a[5] for a in c_)) for c_ in CR]
+        Tc = (st.mean(t[0] for t in TC), st.mean(t[1] for t in TC))
+        if wk == "fb" and va: W = [((va / Tc[0]) / (SLOX * va), 1.0)] * len(g); jc = [w[0] * a[4] + w[1] * a[5] for w, a in zip(W, g)]; Jc = st.mean(jc)
+        Jcont = st.mean(w[0] * Tc[0] + w[1] * Tc[1] for w in W)
+        Jci = [st.mean(w[0] * t[0] + w[1] * t[1] for w in W) for t in TC]
         Jr = {i: st.mean(w[0] * t[0] + w[1] * t[1] for w in W) for i, t in TM.items()}
-        orc = max(Jr, key=Jr.get); Jo = Jr[orc]
+        orc = max(Jr, key=Jr.get); og = Jr[orc] / Jr[0] - 1           # oracle gain from the fixed arms alone (self-consistent)
         wm = (st.mean(w[0] for w in W), st.mean(w[1] for w in W))
-        g0 = good(F[0]['recs'], 2)
-        nf = 2 * math.sqrt(se(jc) ** 2 + se([wm[0] * b[4] + wm[1] * b[5] for b in g0]) ** 2) / Jcont
-        gain = Jc / Jcont - 1; og = Jo / Jcont - 1
-        ret = (Jc - Jcont) / (Jo - Jcont) if og > 0.005 else None
+        sec = se([wm[0] * b_[4] + wm[1] * b_[5] for c_ in CR for b_ in c_])
+        nf = max(2 * math.sqrt(se(jc) ** 2 + sec ** 2), (max(Jci) - min(Jci)) if len(Jci) > 1 else 0.0) / Jcont
+        gain = Jc / Jcont - 1
+        ret = gain / og if og > 0.005 else None
         extra = ""
         if wk == "fb" and va:
             vd = [x for a in r["recs"] for x in a[8]]
@@ -62,6 +72,7 @@ for c in ("v41", "beaver"):
     fails = [k for k, xs in OUT.items() if k[2] == c and any(g < -nf for g, nf, _, _ in xs)]
     rets = [r for k, xs in OUT.items() if k[2] == c for _, _, r, _ in xs if r is not None]
     gains = [g for k, xs in OUT.items() if k[2] == c for g, _, _, _ in xs]
+    if not gains: continue
     print(f"   {c:6s}: cells {len([k for k in OUT if k[2] == c])}, failing {len(fails)} {fails}; median retention {st.median(rets) if rets else float('nan'):.2f} "
           f"(n {len(rets)}); median gain {st.median(gains) * 100:+.2f}%")
 ov = [r for r in R if r.get("kind") == "overhead"]

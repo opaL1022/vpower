@@ -6607,3 +6607,8 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 - 第一個施壓者的量測一開始就出現 illegal memory access，之後全部臂失敗。
 - 【已證，讀碼】原因是 `k_tprobe` 寫了 `dsm[0]`（動態 shared memory），但 s8x4 足跡的 probe 動態 smem 是 0，這個 kernel 也沒有靜態 shared，等於越界寫入。校準階段沒有跑過 probe，所以沒抓到。
 - **修正**：刪掉所有 `dsm[0]` 寫入。動態 smem 的佔用由 launch 參數決定，不需要碰它。另外在量測迴圈前加一次儀器自檢（三種 probe＋chase＋clk 各跑一次並同步），不過就 `exit 7`。量測設計不變。
+
+**smoke 971381（hgpn025，1:27；1 個 rep、每臂 0.15 s，數字不引用）**
+- 自檢過，閘門 4,040（−0.1%），11 個施壓者都有輸出。
+- 標記：v6 足跡的 probe 在 none 下最後一個 block 要等 105 µs，超過登記的 50 µs。原因是設計本身：512 個 block 大於每 SM 3 個 × 132＝396，所以有第二波，等的就是第一波 100 µs 的 block 長度。分析一律用「on − none」的增量，所以不影響。照跑。
+- 正式改用 `--time 00:06:00`、`BW_BUDGET_S=200`，讓本輪最壞 SU ≤ 1.5（兩個 smoke 已用 0.49）。

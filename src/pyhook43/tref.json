@@ -38,10 +38,12 @@
   "8192": 1.8778,
   "10240": 2.3903,
   "12288": 2.86815,
-  "14336": 3.3343
+  "14336": 3.3343,
+  "16368": 3.841,
+  "16384": 3.8447546432062563
  },
  "meta": {
-  "src": "decode + prefill <=4000: 972148 (hgpn037, even solo windows); prefill k x 2048 (4096..14336): 972191 (hgpn017); k x 4000 points (8000, 12000) left out: other composition (2 x 4000 is ~10% slower per token than 4 x 2048)",
+  "src": "decode + prefill <=4000: 972148 (hgpn037, even solo windows); prefill k x 2048 (4096..14336): 972191 (hgpn017); k x 4000 points (8000, 12000) left out: other composition (2 x 4000 is ~10% slower per token than 4 x 2048); 16368 (8 x 2046 queued behind a 4000-token blocker): 972205 (hgpn023)",
   "m972148": {
    "src": "even solo windows of D / P",
    "n_dec": {
@@ -105,6 +107,21 @@
    },
    "dropped_dec": {},
    "dropped_pre": {}
+  },
+  "m972205": {
+   "src": "even solo windows of D / P",
+   "n_dec": {},
+   "n_pre": {
+    "4000": 247,
+    "16368": 97,
+    "14322": 98,
+    "12276": 102
+   },
+   "dropped_dec": {},
+   "dropped_pre": {}
+  },
+  "extrapolated": {
+   "16384": "constant rate of the measured 16368 point (+16 tokens, 0.1%): serving ran 8 x 2046.5..2047 = 16372..16375, just above the measured 8 x 2046"
   }
  }
 }

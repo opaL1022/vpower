@@ -1,0 +1,46 @@
+== node 25a-hgpn023 2026-12-05T07:03:30+08:00 reasons 0x0000000000000001
+   08f3fa99a63d66c1d9c41d4196e7ac71  /work/$USER/vp/pyhook43/bwa_ctrl2.py
+   5276dc50858635ba774be9ab61e8988c  /work/$USER/vp/pyhook43/bwa_ctrl4.py
+   ffedfd82851122c63a2f431e43f2bb6f  /work/$USER/vp/pyhook43/bwa_ctrl5.py
+   1e93ecda9a677a3453828aa9303cbc1d  /work/$USER/vp/pyhook43/bwa_ctrl.py
+   4ec64d9717def3106c81525191fd6227  /work/$USER/vp/pyhook43/bwa_tref.py
+   c3ea74c3c10f980c10207ae15ea3c699  /work/$USER/vp/pyhook43/mb_pool.py
+   a0a1d17f04a594041fcec1cea4d20c6b  /work/$USER/vp/pyhook43/pace.py
+   8ebf7b220095cd11609d9b6f0b3e67e7  /work/$USER/vp/pyhook43/sitecustomize.py
+   c576e4709dedbe9f9c2c002ee9a32e64  /work/$USER/vp/pyhook43/sm_place.py
+   7d01f52de4df073fde05bf17e3443b39  /work/$USER/vp/pyhook43/tref_drive.py
+   c5b14214845ab17f7229f57640a1c554  /work/$USER/vp/pyhook43/tref_tool.py
+   0a0580b04fa290dacbee33c8b7299868  /work/$USER/vp/pyhook43/yld_place.py
+   4c83a364d2886eb8810f45923a0a0660  /work/$USER/vp/pyhook43/yld_side.py
+   5e928e98e2ef7995f897ca9a2e6a20e8  /work/$USER/vp/pyhook43/vp_pace.cu
+   43badae68718fabcb1b7deab66029545  /work/$USER/vp/pyhook43/yld_side_k.cu
+== server 07:03:33
+== server stopped 07:06:48 after ~186 s
+text tokens 819035
+healthy 07:06:36
+requests done 07:06:41
+/var/spool/slurmd/job972205/slurm_script: line 50: 289550 Killed                  env PYTHONPATH=$VP_DIR/pyhook43 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=$VP_DIR/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_PGRAPH=1 VP_PDMUX_OVERLAP=1 VP_PDMUX_LOG=$OUT/ctl.csv VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 VP_BWA=1 VP_BWA_SMAXIS=0 VP_BWA_LEAD_K=4 VP_PACE_LIB=$OUT/vp_pace.so YS_LIB=$OUT/yld_side_k.so VP_BWA_CTRL_DIR=$VP_DIR/pyhook43 VP_BWA_LOG=$OUT/bwa.jsonl VP_PD_REUSECHK=1 VP_PD_ADAPT=4 VP_PD_PIPE=1 VP_PD_SJF=1 VP_PD_CHUNK=4096 VP_PD_FENCE=4 VP_PD_DEFER=1 VP_PD_ADAPT_LOG=$OUT/adapt.csv VP_BWA_FIXED=pmoe VP_BWA_STEPLOG=$OUT/steplog.jsonl timeout 480 $PY -m sglang.launch_server --model-path /work/$USER/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port $PORT --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size -1 --enable-pdmux --pdmux-config-path $OUT/pdmux.yaml --cuda-graph-bs-prefill 128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3328 3584 3840 4096 4608 5120 5632 6144 6656 7168 7680 8192 8704 9216 9728 10240 10752 11264 11776 12288 12800 13312 13824 14336 14848 15360 15872 16384 --page-size 256 > $OUT/server.log 2>&1
+[vp_bwa] installed (pyhook41 loaded from /work/$USER/vp/pyhook43/../pyhook41/sitecustomize.py)
+[vp_bwa] DecodeCudaGraphRunner.execute: completions timed
+[vp_bwa] prefill graph capture stream: overridable per SM rung
+[vp_bwa] installed (pyhook41 loaded from /work/$USER/vp/pyhook43/../pyhook41/sitecustomize.py)
+[vp_bwa] installed (pyhook41 loaded from /work/$USER/vp/pyhook43/../pyhook41/sitecustomize.py)
+[vp_bwa] installed (pyhook41 loaded from /work/$USER/vp/pyhook43/../pyhook41/sitecustomize.py)
+[vp_bwa] DecodeCudaGraphRunner.execute: completions timed
+[vp_bwa] prefill graph capture stream: overridable per SM rung
+[vp_bwa] forward_batch_split_prefill: rung stream + completion timing
+[vp_bwa] ModelRunner.init_cuda_graphs: SM axis off
+[2026-12-05 07:04:31] Load weight end. elapsed=13.48 s, type=Qwen3MoeForCausalLM, quant=fp8, fmt=e4m3, avail mem=109.82 GB, mem usage=29.23 GB.
+[vp_bwa] FlashAttentionBackend.forward_extend: layer pacing at the eager attention breaks (slot 0; nothing launched at infinity)
+[2026-12-05 07:04:32] Capture target prefill CUDA graph begin. backend=breakable, num_tokens=[128, 256, 384, 512, 640, 768, 896, 1024, 1280, 1536, 1792, 2048, 2304, 2560, 2816, 3072, 3328, 3584, 3840, 4096, 4608, 5120, 5632, 6144, 6656, 7168, 7680, 8192, 8704, 9216, 9728, 10240, 10752, 11264, 11776, 12288, 12800, 13312, 13824, 14336, 14848, 15360, 15872, 16384], avail mem=27.56 GB
+[vp_bwa] pacer ready (/work/$USER/vp/g3/yk28_972205/vp_pace.so)
+[2026-12-05 07:06:07] Capture target prefill CUDA graph end. elapsed=94.45 s, mem usage=2.62 GB, avail mem=24.94 GB.
+[vp_bwa] pacing at layer, lead k 4, calib False, SM axis off; controller ES8 (C2, abort B0), ladder ['pmoe', 'pm85', 'pm70', 'pm55', 'pm40'] origin 0, fixed pmoe
+[vp_bwa] WARNING: no reference table (KeyError('VP_BWA_TREF')): T is not formed, nothing observed
+== table + replay 07:06:48
+70 /work/$USER/vp/g3/yk28_972205/steplog.jsonl
+TABLE decode step ms: {}
+TABLE prefill per-layer ms: {4000: 1.0791, 12276: 2.9227, 14322: 3.3731, 16368: 3.841}
+TABLE prefill solo tok/s: {4000: 77225, 12276: 87503, 14322: 88457, 16368: 88779}
+TABLE dropped (too few samples): {} {}
+REPLAY P cont=False windows 30: T_v None T_l {'n': 30, 'p10': 0.988, 'med': 0.999, 'p90': 1.025} decode busy/window-time None prefill busy/time 0.8288340847251604 out-of-table d 0 p 0

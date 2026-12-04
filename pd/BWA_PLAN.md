@@ -431,6 +431,14 @@
 
 - 合計約 410～415 SU。§7 G3 那一列原本寫的「~15–30」低估了一個數量級，以本表為準（送前仍要問）。
 
+**SM 階 graph 記憶體與 (a) 的偏差（2026-12-05 使用者決定；MEASURE「G3 SM 階 graph 記憶體與共用 pool」）**
+- 三份 prefill graph 已經共用同一個 pool（handle 相同，【已證】，971970）。但清掉暖機快取後，每個 SM 階仍多佔約 2.6 GiB，兩階合計約 5 GiB。
+  - 【推論】原因：free block 依 stream 分開，各階在不同的 green-context stream 上 capture，所以重用不到彼此釋放的空間。
+- 使用者決定接受這個代價：SM 階 capture 所有 batch size，`VP_BWA_SM_BS` 不開。
+- **對 (a) 判讀的影響**：
+  - 控制器臂的 KV pool 會比 baseline 臂少約 5 GiB，這對控制器臂不利。
+  - 所以 (a) 若顯示控制器臂不輸 baseline，這個結論是**偏保守**的；若控制器臂輸了，要先排除 KV 容量的影響，例如看 KV 是否用滿、有沒有搶占（preemption）。
+
 ## 8. 新穎度定位（2026-12-04 查核狀態）
 
 - **同卡 PD**：Nexus、Bullet、DuetServe 用頻寬**模型**決定 SM 比例；MuxWise 明說頻寬 unmanaged；RAPID-Serve 量了但沒緩解。

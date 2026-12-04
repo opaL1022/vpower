@@ -1,0 +1,24 @@
+Config file not found at /home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_7_1/E=128,N=768,device_name=NVIDIA_H200,dtype=fp8_w8a8,block_shape=[128, 128].json. Fallback to triton version 3.2.0 and use MoE kernel config from /home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_2_0/E=128,N=768,device_name=NVIDIA_H200,dtype=fp8_w8a8,block_shape=[128, 128].json. Performance might be sub-optimal!
+Down MoE config file not found at /home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_7_1/E=128,N=768,device_name=NVIDIA_H200,dtype=fp8_w8a8,block_shape=[128, 128]_down.json; reusing the tuned up-projection config without TMA. Performance might be sub-optimal.
+Traceback (most recent call last):
+  File "/work/<user>/vp/g3/mb_layer.py", line 67, in <module>
+    sm = duty(2048, 0.55, 2)
+         ^^^^^^^^^^^^^^^^^^^
+  File "/work/<user>/vp/g3/mb_layer.py", line 61, in duty
+    P.set(0, 0); t0 = st.median([run_pass(G[T], "check")[0] for _ in range(n)])
+                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/work/<user>/vp/g3/mb_layer.py", line 61, in <listcomp>
+    P.set(0, 0); t0 = st.median([run_pass(G[T], "check")[0] for _ in range(n)])
+                                 ^^^^^^^^^^^^^^^^^^^^^^^
+  File "/work/<user>/vp/g3/mb_layer.py", line 59, in run_pass
+    e1.synchronize(); return e0.elapsed_time(e1), th * 1e3
+    ^^^^^^^^^^^^^^^^
+  File "/home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/torch/cuda/streams.py", line 254, in synchronize
+    super().synchronize()
+torch.AcceleratorError: CUDA error: an illegal memory access was encountered
+Search for `cudaErrorIllegalAddress' in https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__TYPES.html for more information.
+CUDA kernel errors might be asynchronously reported at some other API call, so the stacktrace below might be incorrect.
+For debugging consider passing CUDA_LAUNCH_BLOCKING=1
+
+[W1205 03:42:46.825759377 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1205 03:42:46.825801137 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)

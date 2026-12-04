@@ -34,6 +34,40 @@ extern "C" int vpp_mark(void* s, void* marks, int slot) { k_mark<<<1, 32, 0, (cu
 extern "C" int vpp_pace_rel(void* s, const void* dev, const void* marks, int slot) {
     k_pace_rel<<<1, 32, 0, (cudaStream_t)s>>>((const volatile unsigned long long*)dev, (const unsigned long long*)marks, slot); return (int)cudaGetLastError();
 }
+// ---- 12-05 (G3 M6-M8): online duty calibration + SM-id recording.
+// k_mark2: marks[slot] = now; if acc_on, acc[2*slot+1] += now - previous mark (the layer period T, pace included).
+// k_pace_rel2: as k_pace_rel, f read at run time; adds W = start - mark (the work part of the period) to acc[2*slot].
+// acc is host-mapped, so the host reads the realised duty W/T without a sync. The calibration itself (scaling f) is on the host.
+__global__ void k_mark2(unsigned long long* marks, volatile unsigned long long* acc, int slot, int acc_on) {
+    if (threadIdx.x != 0) return;
+    unsigned long long now = gtimer();
+    if (acc_on) acc[2 * slot + 1] += now - marks[slot];
+    marks[slot] = now;
+}
+__global__ void k_pace_rel2(const volatile unsigned long long* slots, const unsigned long long* marks, volatile unsigned long long* acc, int slot) {
+    if (threadIdx.x != 0) return;
+    unsigned long long f = slots[slot], t0 = gtimer(), w = t0 - marks[slot];
+    acc[2 * slot] += w;
+    if (f == 0ull) return;
+    unsigned long long ns = (w * f) >> 16, now = t0;
+    while (now - t0 < ns) {
+        unsigned long long d = ns - (now - t0); __nanosleep((unsigned)(d < 20000ull ? d : 20000ull)); now = gtimer();
+    }
+}
+__global__ void k_smid_rec(int* out) {
+    unsigned id; asm volatile("mov.u32 %0, %%smid;" : "=r"(id));
+    if (threadIdx.x == 0) out[blockIdx.x] = (int)id;
+    unsigned long long t0 = gtimer();
+    while (gtimer() - t0 < 20000ull) __nanosleep(1000);   // keep blocks resident so they spread over all allowed SMs
+}
+extern "C" int vpp_mark2(void* s, void* marks, void* acc, int slot, int acc_on) {
+    k_mark2<<<1, 32, 0, (cudaStream_t)s>>>((unsigned long long*)marks, (volatile unsigned long long*)acc, slot, acc_on); return (int)cudaGetLastError();
+}
+extern "C" int vpp_pace_rel2(void* s, const void* dev, const void* marks, void* acc, int slot) {
+    k_pace_rel2<<<1, 32, 0, (cudaStream_t)s>>>((const volatile unsigned long long*)dev, (const unsigned long long*)marks, (volatile unsigned long long*)acc, slot);
+    return (int)cudaGetLastError();
+}
+extern "C" int vpp_smids(void* s, int blocks, void* out) { k_smid_rec<<<blocks, 32, 0, (cudaStream_t)s>>>((int*)out); return (int)cudaGetLastError(); }
 extern "C" int vpp_alloc(int nslots, void** host, void** dev) {
     cudaError_t e = cudaHostAlloc(host, sizeof(unsigned long long) * nslots, cudaHostAllocMapped);
     if (e != cudaSuccess) return (int)e;

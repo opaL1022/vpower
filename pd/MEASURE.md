@@ -7443,3 +7443,28 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
   - 限制 host 超前，例如每 k 層同步一次。
 
 **M1 標記更正**：M1 的 +1.11% 約只有 1.5 個標準誤（A 本身在 smoke 與正式之間從 10.02 漂到 10.36 ms），列為「未定」，不算【已證】。M5b 的 +1.88% 方向一致。設計選擇不依賴這個數字：反正都避開了 graph 內節點。
+
+## G3 M6～M8（2026-12-05 登記；使用者 12-05 決定 1～3；`jobs/yk23.job.sh`，`src/pyhook43/{mb_sm.py,sm_place.py,pace.py,vp_pace.cu}`）
+
+**M6 SM 軸**
+- 擺放：先跑側別驗證，再由 `sm_place.split` 生成兩階。
+  - pm@40：5 組、兩側分散。
+  - part：其餘 11 組（92 SM）。
+- 模擬 prefill graph：48 次 fused_moe（2048 token），graph 頭尾各有一個 smid 記錄 kernel。分別在整卡、part、pm@40 三條 stream 上 capture。
+- 驗證是在 **replay 時**記錄 smid，要求屬於該 green context 的 SM 集合；集合用 eager `vp_gc_smids` 和組表兩邊交叉確認。整卡 graph 要 > 92 SM。
+- **停止條件**：任何一份越界；或 pm@40 沒有慢於整卡 1.5 倍。
+- 記錄每份額外 capture 的記憶體增量（cudaMemGetInfo）與 capture 時間，分兩種：自有 pool、和整卡共用 pool。
+
+**M7 host 超前上限 k**
+- 每層發出前用事件同步，確保未完成的層 ≤ k−1。
+- k ∈ {1, 2, 4, 8, 16, ∞}，報兩個量：
+  - 一次 pass 的時間開銷；
+  - 換階延遲：host 看到 ≥ 16 層完成時把 duty 從 1 切到 0.55，量從 GPU 當時的位置到第一個變慢的層，相隔幾層、幾 ms。
+
+**M8 線上校準**
+- k_mark2／k_pace_rel2 在 host-mapped 記憶體累計 W（工作）與 T（週期）。`pace.Calib` 每次 pass 後依實現 duty W/T 修正 f 的倍率（乘法、gain 0.5、限制在 0.5～2）。
+- 這是作用器的修正，不是控制規則。
+- 目標 0.85／0.70／0.55／0.40 × 512／2048 token：校準 6 次 pass 後量 5 次，報實際 duty（原版 pass 時間 ÷ 限流 pass 時間）的誤差，並和未校準的比。
+- 判準：誤差 ≤ 0.03。
+
+**流程與 SU**：同一個 job 裡先跑 smoke（`--smoke 1`），不過就 exit 8。`--time 00:07:00`，最壞 1.17 SU。G3 microbench 至今已用約 0.14 SU。

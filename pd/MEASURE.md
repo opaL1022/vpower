@@ -6814,3 +6814,7 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
   - Y 三種模式的 coverage 全是 1、bytes 與 checksum 都對（強制 5 次、隨機 8 次讓路）。
   - Y 單跑 4,495 GB/s，是 inf 的 1.005 倍。閘門 +0.0%。
 - 所有對都在第一個固定臂失敗：`g2run` 對固定臂算 `len(None)`。已改成 `len(ladder) if ladder else 0`，其他不變，重送 smoke。
+
+**smoke 971540（hgpn003，2:02）：全部檢查通過，6 對 × 所有臂都有輸出，進入正式。**
+- 依登記，smoke 數字不引用（每格 0.4 s，1 個 rep）。
+- 擺放對照在 smoke 裡 |ΔJ_eq| ≤ 0.010。

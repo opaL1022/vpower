@@ -1,0 +1,40 @@
+gate: {"s8x4_ref_GBs": 4034, "anchor": 4044.0, "ok": true, "smoke": false}
+deccal: {"cal": {"inf": 4453, "meml132": 3360, "meml264": 4303, "smids_grid132": {"n": 132, "lo": 0, "hi": 131}, "smids_grid264": {"n": 132, "lo": 0, "hi": 131}, "meml_blocks": 264, "meml_pm_nominal": 2270, "meml_pm_GBs": 2243, "l2_str_launch_ms": 0.298, "l2_pm_launch_ms": 0.658, "inf_call_ms": 0.2401, "inf_k": 4, "pmoe_call_ms": 0.4783, "pmoe_k": 2, "occ_str_call_ms": 0.2424, "occ_str_k": 4, "alu_str_call_ms": 0.2495, "alu_str_k": 4, "l2_str_call_ms": 0.2974, "l2_str_k": 3, "occ_pm_call_ms": 0.226, "occ_pm_k": 4, "alu_pm_call_ms": 0.2857, "alu_pm_k": 3, "l2_pm_call_ms": 0.6564, "l2_pm_k": 2, "meml_call_ms": 0.2506, "meml_k": 4, "meml_pm_call_ms": 0.4784, "meml_pm_k": 2}, "victims_alone_ms": {"s8x4": 1.2572799921035767, "v6_128": 1.4961280226707458, "moe_128": 0.6362720131874084}, "vfp": {"s8x4": [320, 256, 0, 73000], "v6_128": [512, 160, 68096, 100000], "moe_128": [264, 128, 112640, 20000]}, "fp": {"str": [736, 256, 0, 237000], "pm": [4600, 128, 112640, 12000]}, "hops": 3000, "secs": 0.4, "nev": 40}
+
+== per pressurer (mean over reps; [rep std])
+| pressurer | T s8x4 | T v6 | T moe | probe s8x4 med/last us | probe v6 med/last | probe moe med/last | chase ns | clk MHz | smi MHz |
+|--|--|--|--|--|--|--|--|--|--|
+| none | 1.003 [0.000] | 1.002 [0.000] | 1.004 [0.000] | 3.7/3.7 | 4.0/104.6 | 4.0/4.1 | 143 | 1980 | 1980 |
+| inf | 0.316 [0.000] | 0.372 [0.001] | 0.327 [0.001] | 8.6/8.8 | 123.7/222.9 | 130.5/132.2 | 1473 | 1977 | 1980 |
+| meml | 0.567 [0.000] | 0.525 [0.003] | 0.366 [0.000] | 3.9/3.9 | 127.2/225.9 | 102.3/107.7 | 587 | 1980 | 1980 |
+| occ_str | 0.919 [0.013] | 0.962 [0.000] | 0.292 [0.000] | 3.7/3.8 | 112.9/213.1 | 129.6/129.7 | 146 | 1978 | 1980 |
+| alu_str | 0.252 [0.000] | 0.466 [0.000] | 0.187 [0.000] | 5.2/26.5 | 140.4/239.8 | 127.8/129.1 | 187 | 1977 | 1980 |
+| l2_str | 0.559 [0.001] | 0.561 [0.002] | 0.519 [0.001] | 3.8/3.8 | 136.2/219.5 | 111.8/119.4 | 377 | 1979 | 1980 |
+| pmoe | 0.421 [0.001] | 0.905 [0.001] | 0.422 [0.001] | 3.9/4.9 | 9.6/108.3 | 7.8/11.9 | 529 | 1777 | 1910 |
+| meml_pm | 0.745 [0.001] | 0.592 [0.017] | 0.619 [0.002] | 4.4/4.4 | 301.0/392.5 | 59.3/59.8 | 355 | 1979 | 1980 |
+| occ_pm | 0.891 [0.001] | 0.998 [0.000] | 0.457 [0.000] | 3.8/3.8 | 12.2/108.2 | 10.2/13.0 | 143 | 1980 | 1980 |
+| alu_pm | 0.785 [0.001] | 0.991 [0.000] | 0.401 [0.000] | 3.8/3.8 | 11.5/110.8 | 10.8/13.3 | 144 | 1980 | 1980 |
+| l2_pm | 0.726 [0.001] | 0.889 [0.000] | 0.206 [0.000] | 3.7/3.7 | 23.7/117.6 | 21.2/28.8 | 146 | 1980 | 1980 |
+
+== decomposition of L = 1 - T_v (pre-registered single-source definitions)
+| pair | L(all) | (a) DRAM | (b) issue | (c) residency | (d) L2/xbar | (e) clock | a+b+c+d | sum / L | probe +wait med / last (us) | latency x |
+|--|--|--|--|--|--|--|--|--|--|--|
+| s8x4｜stream | 0.684 | 0.433 | 0.667 | 0.081 | 0.360 | 0.001 | 1.542 | 2.25 | +4.9 / +5.1 | 10.28 |
+| v6_128｜stream | 0.628 | 0.475 | 0.497 | 0.038 | 0.401 | 0.001 | 1.411 | 2.25 | +119.7 / +118.2 | 10.28 |
+| moe_128｜stream | 0.673 | 0.634 | 0.105 | 0.708 | -0.227 | 0.001 | 1.219 | 1.81 | +126.5 / +128.1 | 10.28 |
+| s8x4｜pmoe | 0.579 | 0.255 | 0.106 | 0.109 | 0.165 | 0.103 | 0.634 | 1.10 | +0.2 / +1.2 | 3.69 |
+| v6_128｜pmoe | 0.095 | 0.408 | 0.007 | 0.002 | 0.109 | 0.103 | 0.526 | 5.52 | +5.6 / +3.7 | 3.69 |
+| moe_128｜pmoe | 0.578 | 0.381 | 0.056 | 0.543 | 0.251 | 0.103 | 1.231 | 2.13 | +3.8 / +7.8 | 3.69 |
+
+== single-source probes of each pressurer (residency wait and latency)
+   none     latency x 1.00  s8x4 wait med +0.0 us last +0.0 us  v6_128 wait med +0.0 us last +0.0 us  moe_128 wait med +0.0 us last +0.0 us
+   inf      latency x 10.28  s8x4 wait med +4.9 us last +5.1 us  v6_128 wait med +119.7 us last +118.2 us  moe_128 wait med +126.5 us last +128.1 us
+   meml     latency x 4.10  s8x4 wait med +0.2 us last +0.2 us  v6_128 wait med +123.1 us last +121.3 us  moe_128 wait med +98.3 us last +103.6 us
+   occ_str  latency x 1.02  s8x4 wait med +0.0 us last +0.0 us  v6_128 wait med +108.8 us last +108.5 us  moe_128 wait med +125.6 us last +125.7 us
+   alu_str  latency x 1.30  s8x4 wait med +1.5 us last +22.8 us  v6_128 wait med +136.3 us last +135.1 us  moe_128 wait med +123.8 us last +125.1 us
+   l2_str   latency x 2.63  s8x4 wait med +0.1 us last +0.1 us  v6_128 wait med +132.2 us last +114.9 us  moe_128 wait med +107.7 us last +115.3 us
+   pmoe     latency x 3.69  s8x4 wait med +0.2 us last +1.2 us  v6_128 wait med +5.6 us last +3.7 us  moe_128 wait med +3.8 us last +7.8 us
+   meml_pm  latency x 2.48  s8x4 wait med +0.7 us last +0.7 us  v6_128 wait med +296.9 us last +287.9 us  moe_128 wait med +55.3 us last +55.8 us
+   occ_pm   latency x 1.00  s8x4 wait med +0.1 us last +0.1 us  v6_128 wait med +8.2 us last +3.6 us  moe_128 wait med +6.1 us last +8.9 us
+   alu_pm   latency x 1.00  s8x4 wait med +0.1 us last +0.1 us  v6_128 wait med +7.5 us last +6.1 us  moe_128 wait med +6.8 us last +9.2 us
+   l2_pm    latency x 1.02  s8x4 wait med -0.0 us last +0.0 us  v6_128 wait med +19.7 us last +12.9 us  moe_128 wait med +17.1 us last +24.8 us

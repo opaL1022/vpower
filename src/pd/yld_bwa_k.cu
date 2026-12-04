@@ -209,3 +209,62 @@ extern "C" int yk_flag(void* s, unsigned* ctrl, unsigned v, unsigned seq, unsign
 extern "C" int yk_maxe() { return MAXE; }
 extern "C" int yk_samp() { return SAMP; }
 extern "C" int yk_nrep() { return NREP; }
+
+// ---- G1b (2026-12-04 night): flag-gated token bucket with the flag read OFF the critical path ("k_rlb").
+// 970667 measured +4.0 % (flag 0) for k_rlf. [inferred] k_rlf's per-iteration volatile read is a dependent L2 round trip
+// in front of every iteration's loads. Here lane 0 issues the volatile read AFTER this iteration's data loads and only uses the
+// value at the next check (latency overlapped), and only every `pmask + 1` iterations (pmask = 2^k - 1). While the word is 0 and
+// was 0, the iteration does no timer read and no sleep logic. While it is non-zero the bucket logic is identical to k_rlf.
+__global__ void __launch_bounds__(256) k_rlb(const uint4* __restrict__ a, size_t n16, const unsigned* ctrl, unsigned pmask,
+                                             unsigned long long* obs, int ns, unsigned* out) {
+    unsigned acc = 0;
+    const size_t stride = (size_t)gridDim.x * blockDim.x;
+    size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+    const unsigned lane = threadIdx.x & 31u;
+    const unsigned w = blockIdx.x * (blockDim.x >> 5) + (threadIdx.x >> 5);
+    const bool samp = (w % SAMP) == 0 && (int)(w / SAMP) < ns;
+    const unsigned* myc = ctrl + (w % NREP) * 32;
+    const double jfrac = (double)((w * 2654435761u) >> 8) * (1.0 / 16777216.0);
+    long long t_due = 0; unsigned seen = 0, v = 0, it = 0;
+    if (lane == 0) { v = ldvol(myc); seen = v; t_due = (long long)gtimer() + (long long)(jfrac * (double)v); }
+    const int U = 4;
+    for (; i + (U - 1) * stride < n16; i += U * stride) {
+        if (lane == 0 && (v | seen)) {
+            long long now = (long long)gtimer();
+            if ((v != 0) != (seen != 0)) {
+                if (samp) { unsigned sq = ldvol(ctrl + NREP * 32); obs[(size_t)(sq % MAXE) * ns + w / SAMP] = (unsigned long long)now; }
+                t_due = now + (v ? (long long)(jfrac * (double)v) : 0);
+            }
+            seen = v;
+            if (v) {
+                long long q = (long long)v;
+                long long chunk = q / 4; if (chunk > 20000) chunk = 20000; if (chunk < 250) chunk = 250;
+                if (now > t_due + q) t_due = now - q;
+                while (now < t_due) {
+                    long long d = t_due - now; __nanosleep((unsigned)(d < chunk ? d : chunk));
+                    unsigned v2 = ldvol(myc);
+                    now = (long long)gtimer();
+                    if (v2 == 0) {
+                        if (samp) { unsigned sq = ldvol(ctrl + NREP * 32); obs[(size_t)(sq % MAXE) * ns + w / SAMP] = (unsigned long long)now; }
+                        seen = 0; v = 0; t_due = now; break;
+                    }
+                }
+                if (v) t_due += q;
+            }
+        }
+        __syncwarp();
+        uint4 vv[U];
+#pragma unroll
+        for (int u = 0; u < U; ++u) vv[u] = ld16p(a + i + u * stride);
+        if (lane == 0 && ((it++ & pmask) == 0)) v = ldvol(myc);        // issued after the data loads; consumed next iteration
+#pragma unroll
+        for (int u = 0; u < U; ++u) acc += vv[u].x ^ vv[u].y ^ vv[u].z ^ vv[u].w;
+    }
+    for (; i < n16; i += stride) { uint4 x = ld16p(a + i); acc += x.x ^ x.y ^ x.z ^ x.w; }
+    if (acc == 0x9e3779b9u) out[2] = acc;
+}
+extern "C" int yk_rlb(void* s, int blocks, const void* a, size_t bytes, const unsigned* ctrl, unsigned pmask,
+                      unsigned long long* obs, int ns, unsigned* out) {
+    k_rlb<<<blocks, 256, 0, (cudaStream_t)s>>>((const uint4*)a, bytes / 16, ctrl, pmask, obs, ns, out);
+    return (int)cudaGetLastError();
+}

@@ -128,6 +128,20 @@
 2. v6｜pmoe fb（oracle +14.3%，part）拿不到。
 3. 側別表因節點而異（hgpn003 不同），擺放相關的梯子要先跑逐節點側別驗證。
 
+**12-05 晚補充（0 SU 回放與讀碼；MEASURE「BWA 開場中止連鎖」「BWA v6｜pmoe fb 缺口」「BWA 側別生成擺放」）**
+- **梯子建構約定（更新）**
+  - SM 軸的擺放由**逐節點側別驗證直接生成**（`yld_place.make_placements`）：分散＝每側各半，集中＝同一側。不再查固定表，因為 hgpn003 的側別和表格只有 68/132 一致，表格的「集中」在那裡其實是分散的。
+  - 側別不可用（gap 不清楚）時才退回固定表，並標「側別未驗證」。
+  - 端點約定：n−1＝受害者保護最強的設定；**index 0＝對施壓者最有利（T_l 最高）的設定**（(2c) 梯子已滿足，pmoe 是 part）。
+- **R3 對稱化（候選 C2，回放，未上 GPU）**：r ≤ 1/1.2 時第一步跳到 index 0，原本只「回互搶」。
+  - 回放 v6｜pmoe fb：+0.03% → +12.4%（oracle +14.9%），其他格逐格不變。沒有新增規則，只是 R3 補成對稱。
+  - r < 1/2 時仍被模型閘門擋住。
+- **中止併入 R1（候選 (b)，回放，未採用）**：探測中不因 B<0 中止，只由 SPRT 決定。
+  - 開場連鎖率 32% → 5%，平均保留率 +0.03，規則少一段。
+  - 但 oracle≈0 格的下限不過率 eq 11.8% → 17%（回放的 GPU 暫態模型偏悲觀）。
+  - 用下限換收益，要使用者決定或上 GPU 量下限。
+  - (a)「開場累積 k 窗」無效（連鎖率 30%、保留率 −0.11），不採用。
+
 
 **留下的規則，以及各自對應的實測現象**
 
@@ -330,6 +344,55 @@
 
 - G2 任何一格輸 ⇒ 依「查清機制才能關線」：先拆是模型誤差、致動延遲還是目標函數錯，帳寫「暫停」不寫「關」。
 - G3 之前要先過 G2，所以真正要花 SU 的只在設計站得住之後。
+
+## 7a. G3 serving 準備清單（草案，2026-12-05；0 SU 讀碼，未實作）
+
+**引擎與現況**
+- H200 上的 serving 是 SGLang 0.5.19＋`--enable-pdmux`，Qwen3-30B-A3B-Instruct-2507-FP8，hook 是 `src/pyhook41/sitecustomize.py`。baseline 臂 `pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC`（`jobs/jsrv42.job.sh`）。
+- prefill 和 decode 各在一條 stream 上，都用整張卡；prefill 是低優先、decode 高優先（`VP_PDMUX_PRIO`，sitecustomize.py:1112）。
+- prefill 用可中斷的 CUDA graph（`VP_PDMUX_PGRAPH`，:1169），attention 每層回 Python eager 執行；約 17% 的 prefill 不走 graph。
+- decode 是各 batch size 的 CUDA graph，跑在高優先 stream 上。
+- （`pd/pdserver.cpp`、`pd/dualctx.cpp` 是 mini（AMD APU）的 llama.cpp 移植，不是 H200 路徑。）
+
+**prefill 各 kernel 要怎麼裝限流**（時間占比引自 MEASURE:314-336、5163-5180）
+
+| kernel（占比） | 來源 | 可改？ | 啟動方式 | 限流做法 |
+|--|--|--|--|--|
+| `fused_moe_kernel` w13＋w2（約 48%） | SGLang Triton（`fused_moe_triton_kernels.py:325`，K 迴圈 :246） | 可改（venv 裡的 Python 原始碼），從沒 patch 過 | graph 片段，prefill stream | 在 K-tile 迴圈裡讀**裝置記憶體上的上限**（k_rlb 式，因為 graph 裡不能在 launch 時選版本）。microbench 的 pmoe 系列就是它的替身，cap 階直接對應 |
+| FA3 extend（約 11～12%） | sgl-attn FA3，從 nano4 上的 tarball 建（不在 repo） | 可改：已有 `src/pd/fa3vp/apply_vp.py`、`apply_yld.py`（bounded yield `VP_YIELD`） | eager（graph 片段之間） | 在每個 tile 的 claim 點加 token bucket；eager 執行，可以在 launch 時選版本，上限 ∞ 時開銷為 0（P1） |
+| qkv／o DeepGEMM fp8（約 12%） | JIT header，不在 repo | 實質上算閉源 | graph | 只能用 SM 軸：green context，或 `VP_DG_SMS_TABLE` 改 num_sms（capture 時固定） |
+| 小 kernel：act_and_mul、moe_sum、align／sort、quant、norm、rope、router、topk（合計 15～20%） | sgl_kernel CUDA／Triton | 要重建 | graph | 不單獨限流，由 SM 軸涵蓋。注意 qknorm、act_and_mul 在重疊時變慢最多（×1.5～2.5，MEASURE:3187-3223） |
+
+**閉源或不值得改的 kernel**
+1. **SM 軸**：整段 prefill graph 換到 green-context stream 上 replay（G2b 已驗證 graph replay 會遵守 green context 的 SM 集合）。part／pm@92／pm@64s／pm@40 這幾階不必改 kernel，涵蓋所有 kernel，包括 DeepGEMM。
+2. **層邊界節流**：在可中斷 graph 的斷點（每層 attention 前）由 host 決定等一下或放行。這是 Y 的粗粒度版。
+3. **換成開源實作**：例如 attention 用 tree 內已有的 Triton v3 或 CUDA v6。
+
+**CUDA graph 的限制**
+- graph 裡無法在 launch 時選版本。所以要嘛每個 cap 階 capture 一份 graph（記憶體 × 階數），要嘛 kernel 讀裝置上的上限值。
+- 後者在上限 ∞ 時有開銷：k_rlb 每 64 次迭代讀一次是 +0.57%（§5 P1 不過），所以要先單卡量 fused_moe 版本的開銷。若 > 0.3%，改用「∞ 階用原版 graph、cap 階用限流版 graph」兩份 capture。
+
+**控制器接進 serving 要做的事**
+1. 每個 10 ms 窗口的進度計數：
+   - decode：完成的步數 × batch，除以單跑速率得到 T_v。
+   - prefill：處理的 token 數，除以單跑速率得到 T_l。
+   - 單跑速率在 server 啟動時校準。
+2. 權重 (A)：w_decode＝TPOT／SLO，w_prefill＝TTFT／SLO（或排隊時間），**只在乾淨的互搶窗口更新**，用暖啟動。
+3. server 啟動時跑逐節點側別驗證（約 0.2 s），再用 `yld_place` 生成 SM 軸的 green context。
+4. 預算、SPRT、R3（含 C2 候選）照 §4.0 最終規則表。
+5. 換階暫態：換階後第 1 窗殘差是穩態的 4.6 倍。serving 的窗口若比 microbench 長，要重量。
+
+**SU 估計**（依帳本：SU＝billing × 小時 × 5；4 卡 job 每臂一卡、約 25～33 分鐘、每點 1,000 request，約 80～110 SU，AUDIT_primary_metric:205；單卡 smoke 約 7～12 SU）
+
+| 步驟 | 內容 | SU |
+|--|--|--|
+| S0 | 寫碼：fused_moe 讀上限、FA3 claim 點限流、prefill 的 green-context 階、hook 裡的控制器與計數 | 0 |
+| S1 | 單卡 microbench：限流版 fused_moe 在 ∞ 的開銷、cap 的速率準確度、兩份 graph 的記憶體 | 約 1～2 |
+| S2 | 單卡 serving smoke（pyhook41 對 ＋BWA） | 約 11 |
+| S3 | (a) 一個 4 卡 job，同 job 同節點對照；閘門：不低於 baseline 超過節點散布 | 約 100 |
+| S4 | 過閘門後跑 (b)(c)(d) 各一個 4 卡 job | 約 300 |
+
+- 合計約 410～415 SU。§7 G3 那一列原本寫的「~15–30」低估了一個數量級，以本表為準（送前仍要問）。
 
 ## 8. 新穎度定位（2026-12-04 查核狀態）
 

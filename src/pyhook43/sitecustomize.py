@@ -58,6 +58,8 @@ if os.environ.get("VP_BWA") == "1":
     # 12-05 user decision 1: two SM rungs, each with its own prefill graph captured on its green-context stream (M6)
     LADDER = ["part", "pmoe", "pm85", "pm70", "pm55", "pm40", "pm@40"] if SMAXIS else ["pmoe", "pm85", "pm70", "pm55", "pm40"]
     ORIGIN = 1 if SMAXIS else 0
+    if os.environ.get("VP_BWA_LADDER"):   # 12-05 decision: rungs ordered by MEASURED pressurer speed T_l (fixed-rung runs), not by name
+        LADDER = os.environ["VP_BWA_LADDER"].split(","); ORIGIN = LADDER.index(os.environ.get("VP_BWA_ORIGIN", "pmoe"))
     RUNG = {"part": ("part", 1.0), "pmoe": (None, 1.0), "pm85": (None, 0.85), "pm70": (None, 0.70),
             "pm55": (None, 0.55), "pm40": (None, 0.40), "pm@40": ("pm@40", 1.0)}
 

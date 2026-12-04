@@ -7522,3 +7522,25 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
   - (ii) 用吞吐量當校準目標：同 token 數下，未限流的層時間做參考（∞ 階的完成事件），處理 1。
   - (iii) 梯子不依賴名目 duty，由控制器依實測 T_l 排序（G2 本來就如此）。
 - pyhook43 預設 `VP_BWA_CALIB=0`。
+
+## G3 serving smoke（2026-12-05 登記，使用者核可；`jobs/jsrv43.job.sh`，包檔 `results/a0q/packfiles/bwa/pack_bsm.lst`，`src/pyhook43`）
+**內容**
+- 單卡，兩臂依序跑：
+  - 臂 1：`pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC`。HOOK＝pyhook43 但不設 VP_BWA，等同 pyhook41。
+  - 臂 2：同上＋`_kb`：BWA 開、SM 軸開（part／pm@40）、k＝4、不校準、eq 權重、名目梯子順序。
+- 其餘同 962263：(a) 真實文本，warm、solo 64、13 req/s × 600、LPCHECK、MAXRUN 256、moecfg_tuned。
+- 投遞：pack5.job.sh，經 opsec-submit 去語意化，`--time 00:20:00`，10 CPU。
+
+**通過條件**（任一不符就停下回報，不送 4 卡）
+1. 臂 2 的兩份額外 prefill graph（part、pm@40）都 capture 成功，記憶體增量與時間都有印出。
+2. 兩臂 server log 都是 0 個 Traceback。
+3. 臂 2 的 bwa.jsonl 有互搶窗口，且 observed > 0。換階紀錄照實報；沒換階不算失敗，但要說明原因。
+4. solo 64 條輸出：兩臂相同，也和 962263／883011 的 pd_prio_go 相同；LPCHECK 正常。
+
+**只報方向的**：13 req/s 的 TTFT／TPOT／P99 ITL，臂 2 對臂 1。
+
+**監看**：背景監看。
+- 2～3 分鐘內要看到模型載入或 graph capture 完成，否則就去檢查。
+- 出現 Traceback 或該有的里程碑沒出現，就 scancel。
+
+**SU**：預估約 15 分鐘、約 12.5 SU，最壞 16.7 SU。今日先前已用 11.36 SU。

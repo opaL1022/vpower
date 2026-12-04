@@ -413,7 +413,10 @@ G2_V2 = os.environ.get("G2_V2", "0") == "1"                      # harness v2: T
                                                                  # after a rung change); fb latency EMA seeded by the first measured window;
                                                                  # windows longer than 3 x WIN (host stall) and the one after are flagged
                                                                  # stall (rec[9] = 1) and not shown to the controller
-CTRL_OPTS = {"v41": dict(bmode="all"), "v42e": dict(bmode="capped", jump=3.0, cool=True, lag=True, lossmem=True)}[G2_CTRL]
+from bwa_ctrl import VERSIONS
+CTRL_OPTS = VERSIONS[G2_CTRL]
+G2_ARMS = [a for a in os.environ.get("G2_ARMS", "").split(",") if a]     # ablation run: these controller versions instead of {v41-slot, beaver}
+G2_NO_OVH = os.environ.get("G2_NO_OVH", "0") == "1"
 FAM = {"stream": ["inf"] + [f"c{int(c):04d}" for c in CAPS], "pmoe": ["pmoe", "pm85", "pm70", "pm55", "pm40"]}
 CH = {}
 for fam, lad in FAM.items():
@@ -440,8 +443,8 @@ for v in ("s8x4", "v6_128", "moe_128"):
             e0 = torch.cuda.Event(enable_timing=True); e0.record(S_DEC); VG[v].replay(); e1 = torch.cuda.Event(enable_timing=True); e1.record(S_DEC)
         torch.cuda.synchronize(); ts.append(e0.elapsed_time(e1))
     VAL[v] = statistics.median(ts[2:]); print(f"victim {v}: chunk alone {VAL[v]:.3f} ms", flush=True)
-emit(dict(kind="g2cfg", ctrl=G2_CTRL, eps=G2_EPS, v2=G2_V2, opts=CTRL_OPTS))
-print(f"g2 config: controller {G2_CTRL} eps {G2_EPS} harness v2 {G2_V2} {CTRL_OPTS}", flush=True)
+emit(dict(kind="g2cfg", ctrl=G2_CTRL, eps=G2_EPS, v2=G2_V2, opts=CTRL_OPTS, arms={a: VERSIONS[a] for a in G2_ARMS}))
+print(f"g2 config: controller {G2_CTRL} eps {G2_EPS} harness v2 {G2_V2} {CTRL_OPTS} arms {G2_ARMS}", flush=True)
 emit(dict(kind="g2cal", chunks={k: dict(k=v["k"], bytes=v["bytes"], alone_ms=v["alone_ms"]) for k, v in CH.items()}, victims=VAL,
           win_ms=WIN_MS, secs=G2_SECS, fix=G2_FIX, slo_x=SLO_X))
 
@@ -456,7 +459,9 @@ def wtraj(kind):
 def g2run(v, fam, ctrl_kind, wkind, secs, sig=0.02, fixed=None):
     """one continuous run; returns per-window records [t_ms, rung, w_v, w_l, T_v, T_l, n_v, n_l, victim chunk ms list]."""
     lad = FAM[fam]; n = len(lad); vg = VG[v]; va = VAL[v]; r0 = RATE0[fam]
-    ctrl = ES41(n, sig=sig, eps=G2_EPS, wtol=(0.25 if wkind == "fb" else 0.0), **CTRL_OPTS) if ctrl_kind == "v41" else (Beaver(n) if ctrl_kind == "beaver" else None)
+    if ctrl_kind == "v41": ctrl = ES41(n, sig=sig, eps=G2_EPS, wtol=(0.25 if wkind == "fb" else 0.0), **CTRL_OPTS)
+    elif ctrl_kind in VERSIONS: ctrl = ES41(n, sig=sig, eps=G2_EPS, wtol=(0.25 if wkind == "fb" else 0.0), **VERSIONS[ctrl_kind])
+    else: ctrl = Beaver(n) if ctrl_kind == "beaver" else None
     wf = wtraj(wkind); state = dict(lat_ema=va / 0.35, slo=SLO_X * va); seeded = not G2_V2; stall_next = False
     qv, ql = collections.deque(), collections.deque()
     torch.cuda.synchronize()
@@ -526,7 +531,7 @@ for rep in range(G2_REPS):
                     js = [a[4] + a[5] for a in recs[2:] if a[4] is not None and a[5] is not None]
                     sig = max(0.01, statistics.pstdev(js) / math.sqrt(2)) if len(js) > 3 else 0.02
                 emit(dict(kind="g2fix", rep=rep, victim=v, fam=fam, rung=r_, load=nm, recs=recs))
-            cells = [(c, k) for c in ("v41", "beaver") for k in WK]; random.Random(rep * 7 + len(v)).shuffle(cells)
+            cells = [(c, k) for c in (G2_ARMS or ("v41", "beaver")) for k in WK]; random.Random(rep * 7 + len(v)).shuffle(cells)
             recs, _ = g2run(v, fam, None, "eq", G2_SECS, fixed=0)                  # contention run, same length, before ...
             emit(dict(kind="g2cont", rep=rep, victim=v, fam=fam, idx=0, recs=recs))
             for c, k in cells:
@@ -538,7 +543,7 @@ for rep in range(G2_REPS):
         except Exception as ex:
             print(f"pair {v}|{fam} FAILED {ex!r}", flush=True)
     try:
-        overhead_rounds(rep)
+        if not G2_NO_OVH: overhead_rounds(rep)
     except Exception as ex:
         print(f"overhead rep {rep} FAILED {ex!r}", flush=True)
 print(f"g2 done {el()}", flush=True)

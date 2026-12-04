@@ -25,6 +25,8 @@ v4.2 options (2026-12-05, after G2 970963), all off by default so v4.1 stays rep
   - cool=True: a rung whose probe failed is not probed again for cd[r] windows (P, doubling per failure of that rung).
   - lag=True: the first window back at inf after a capped window still carries the cap's effect (chunks in flight on the GPU),
     so with bmode="capped" it is charged like a capped window and kept out of the T_inf mean.
+  - backoff / gate / bdir (default True = v4.1 behaviour): False drops, respectively, the waiting after failed probes, the model
+    gate at inf (no probe while w_v beta_d < w_l / 2) and the beta-model first direction on a weight change (keeps the old one).
   - lossmem=True ("first-step loss bound" by experience): remember the worst single-window loss [J_inf - J] seen at a rung in a
     failed probe; a new probe of that rung starts only when B covers it, so a repeat probe cannot overdraw the budget.
 """
@@ -32,7 +34,7 @@ import math, statistics as st
 
 
 class ES41:
-    def __init__(self, n, P=4, sig=0.02, margin=None, beta_d=1.0, bmax=128, eps=0.001, wtol=0.0, bmode="all", jump=None, cool=False, lag=False, lossmem=False):
+    def __init__(self, n, P=4, sig=0.02, margin=None, beta_d=1.0, bmax=128, eps=0.001, wtol=0.0, bmode="all", jump=None, cool=False, lag=False, lossmem=False, backoff=True, gate=True, bdir=True):
         self.n, self.P, self.beta_d, self.bmax, self.eps, self.wtol = n, P, beta_d, bmax, eps, wtol
         self.m = margin if margin is not None else 3 * sig / math.sqrt(P)
         self.i = 0; self.cand = None; self.dirn = -1; self.step = 1; self.acc_cur = []; self.acc_c = []
@@ -40,7 +42,7 @@ class ES41:
         self.sv = self.sl = 0.0; self.ni = 0; self.B = 0.0; self.NI0 = 2 * P
         self.aborts = 0; self.resets = 0; self.probes = 0; self.cur = 0
         self.bmode, self.jump, self.cool = bmode, jump, cool; self.jnext = False; self.t = 0; self.cd = {}; self.cdu = {}
-        self.lag, self.lossmem = lag, lossmem; self.prev = 0; self.lm = {}; self.wl = 0.0
+        self.lag, self.lossmem = lag, lossmem; self.use_backoff, self.gate, self.bdir = backoff, gate, bdir; self.prev = 0; self.lm = {}; self.wl = 0.0
 
     def _changed(self, w):
         if self.lastw is None: return True
@@ -49,7 +51,8 @@ class ES41:
 
     def setting(self, w):
         if self._changed(w):
-            self.dirn = +1 if w[0] * self.beta_d > w[1] else -1; self.acc_cur = []; self.cand = None; self.lastw = w
+            if self.bdir: self.dirn = +1 if w[0] * self.beta_d > w[1] else -1
+            self.acc_cur = []; self.cand = None; self.lastw = w
             self.fails = 0; self.backoff = 1; self.wait = 0; self.step = 1; self.jnext = False; self.cdu = {}; self.cd = {}
             if self.jump is not None:
                 if w[0] * self.beta_d >= self.jump * w[1]: self.jnext = True
@@ -77,8 +80,8 @@ class ES41:
                 self.backoff = min(2 * self.backoff, self.bmax); self.resets += 1; return
             if len(self.acc_cur) >= P:
                 self.acc_cur = self.acc_cur[-P:]
-                if self.wait > 0: self.wait -= 1; return
-                if self.i == 0 and w[0] * self.beta_d < w[1] / 2: return
+                if self.wait > 0 and self.use_backoff: self.wait -= 1; return
+                if self.gate and self.i == 0 and w[0] * self.beta_d < w[1] / 2: return
                 if self.eps is not None and (self.ni < self.NI0 or self.B < 0): return
                 jmp = self.jnext and self.i == 0
                 if jmp: nxt = n - 1
@@ -117,3 +120,16 @@ class Beaver:
     def __init__(self, n): self.n = n
     def setting(self, w): return self.n - 1 if w[0] >= w[1] else 0
     def observe(self, w, mv, ml): pass
+
+
+# Named versions (kept reproducible). eps is passed separately (v4.1: 0.001; v4.2e and v5: 0.0005).
+VERSIONS = {
+    "v41":  dict(bmode="all"),
+    "v42e": dict(bmode="capped", jump=3.0, cool=True, lag=True, lossmem=True),
+    # v5 (2026-12-05 ablation, results/yld/bwa_g0/ablate_v42.txt, ablate_v5.txt): core (J, start at contention, uphill only,
+    # step doubling when inconclusive, budget on capped windows) + jump + backoff + model gate + lossmem; cool, lag and the
+    # beta first direction were cut (no change in replay retention, lower bound kept).
+    "v5":   dict(bmode="capped", jump=3.0, cool=False, lag=False, lossmem=True, backoff=True, gate=True, bdir=False),
+    "v5-lossmem": dict(bmode="capped", jump=3.0, cool=False, lag=False, lossmem=False, backoff=True, gate=True, bdir=False),
+    "v5+lag": dict(bmode="capped", jump=3.0, cool=False, lag=True, lossmem=True, backoff=True, gate=True, bdir=False),
+}

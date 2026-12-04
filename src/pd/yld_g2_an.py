@@ -12,6 +12,7 @@ Per rep and pair: fixed rungs give mean (T_v, T_l) per setting (first 2 windows 
 import json, math, statistics as st, sys
 from collections import defaultdict
 D = sys.argv[1]
+EPSN = 0.0005          # user decision 2026-12-05: pass if gain >= -max(nf, eps); the old -nf verdict is still printed
 R = [json.loads(l) for l in open(f"{D}/ybw.jsonl")]
 cal = next((r for r in R if r.get("kind") == "g2cal"), {}); VAL = cal.get("victims", {}); SLOX = cal.get("slo_x", 2.0)
 for k in ("gate", "g2cfg"):
@@ -67,12 +68,16 @@ for key in sorted(RUN):
               f"windows {len(g)}/{len(r['recs'])}  capped {sum(1 for x in rungs if x) / len(rungs):.2f}{extra}"
               + (f"  probes {r.get('probes')} aborts {r.get('aborts')} resets {r.get('resets')}" if c == "v41" else ""))
         OUT[(v, fam, c, wk)].append((gain, nf, ret, og))
+        if gain < -nf and gain >= -max(nf, EPSN): print(f"      (passes the 12-05 criterion -max(nf, eps {EPSN * 100:.2f}%))")
 print("\n== verdict per cell (pre-registered: pass in every rep) and median retention")
-for c in ("v41", "beaver"):
+CTRLS = sorted({k[2] for k in OUT})
+for c in CTRLS:
     fails = [k for k, xs in OUT.items() if k[2] == c and any(g < -nf for g, nf, _, _ in xs)]
     rets = [r for k, xs in OUT.items() if k[2] == c for _, _, r, _ in xs if r is not None]
     gains = [g for k, xs in OUT.items() if k[2] == c for g, _, _, _ in xs]
     if not gains: continue
+    fails2 = [k for k, xs in OUT.items() if k[2] == c and any(g < -max(nf, EPSN) for g, nf, _, _ in xs)]
+    print(f"   {c:6s}: [12-05 criterion -max(nf, eps)] failing {len(fails2)} {fails2}")
     print(f"   {c:6s}: cells {len([k for k in OUT if k[2] == c])}, failing {len(fails)} {fails}; median retention {st.median(rets) if rets else float('nan'):.2f} "
           f"(n {len(rets)}); median gain {st.median(gains) * 100:+.2f}%")
 ov = [r for r in R if r.get("kind") == "overhead"]

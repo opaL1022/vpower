@@ -142,6 +142,15 @@
   - 用下限換收益，要使用者決定或上 GPU 量下限。
   - (a)「開場累積 k 窗」無效（連鎖率 30%、保留率 −0.11），不採用。
 
+**12-05 G2f 定案（GPU 971790，hgpn020；MEASURE「BWA G2f」）**
+- **C2 採用（使用者決定，GPU 已證）**：R3 對稱跳躍。實作是 `bwa_ctrl5.ES8(jlow=True)`。
+  - v6｜pmoe fb：+14.50%（oracle +15.50%，保留率 0.94），7/7 趟都跳到 part。
+  - 其他格沒有退化。
+- **(b) 不採用（預先登記判準）**：三個 oracle≈0 格的下限不過次數 finalb 7/20 vs final 2/20，超過容許的 +1。
+  - s8x4｜pmoe eq 的收益確實較高：+10.20% vs +8.92%，連鎖 0/7 vs 1/7。但判準要求下限和收益兩者都過。
+  - 預算中止維持 B0。
+- **最終控制器**＝G2d final＋C2：ES8n（NoReset）、jlow=True、abort B0、ε 0.0005、V51＋jump 1.2＋SPRT h 6σ、梯子 (2c) end、權重 (A)。
+
 
 **留下的規則，以及各自對應的實測現象**
 
@@ -379,7 +388,7 @@
    - 單跑速率在 server 啟動時校準。
 2. 權重 (A)：w_decode＝TPOT／SLO，w_prefill＝TTFT／SLO（或排隊時間），**只在乾淨的互搶窗口更新**，用暖啟動。
 3. server 啟動時跑逐節點側別驗證（約 0.2 s），再用 `yld_place` 生成 SM 軸的 green context。
-4. 預算、SPRT、R3（含 C2 候選）照 §4.0 最終規則表。
+4. 預算、SPRT、R3（含 C2，12-05 G2f 已採用；(b) 不採用）照 §4.0 最終規則表。
 5. 換階暫態：換階後第 1 窗殘差是穩態的 4.6 倍。serving 的窗口若比 microbench 長，要重量。
 
 **SU 估計**（依帳本：SU＝billing × 小時 × 5；4 卡 job 每臂一卡、約 25～33 分鐘、每點 1,000 request，約 80～110 SU，AUDIT_primary_metric:205；單卡 smoke 約 7～12 SU）

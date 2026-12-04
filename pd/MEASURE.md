@@ -7315,3 +7315,49 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
   - 側別可用，132/132；擺放來源 measured，P64s／P64c 和固定表相同，兩者是 32/32 對 0/64。
   - 閘門 −0.1%，切換檢查過，a_viol 都是 0。
   - **發現 bug**：ES8 不是 ES5 的子類別，extra 沒有收到 aborts，所以「finalb 有中止就停」的檢查實際上沒有作用。正式跑前已修正（`isinstance(ctrl, (ES41, ES5, ES8))`），只改記錄，不改控制行為。
+
+## G3 M1：serving 限流碼的單卡 microbench（2026-12-05 登記；`jobs/yk21.job.sh`，`src/pyhook43/{vp_pace.cu,pace.py,mb_pace.py}`；使用者授權 ≤ 2 SU 直接做）
+
+**設計轉向（相對 BWA_PLAN §7a 草案）**
+- microbench 的 pmoe 頻寬軸（pm85／pm70／pm55／pm40）本來就是「每次 fused_moe 後睡一段」的工作週期，不是 kernel 內的 token bucket。
+- 所以 serving 版不改 Triton 原始碼，改在 MoE 區塊前後各插一個 1-thread kernel：
+  - `k_mark` 記錄 globaltimer。
+  - `k_pace_rel` 睡 (now − mark) × f，f＝(1/duty − 1)，從 host-mapped 記憶體讀。
+  - 效果：duty 和 prefill 大小無關，換階不用重新 capture。
+- FA3 extend 用同一組 kernel（slot 1）。
+- 另有絕對模式 `k_pace`：睡固定 ns，host 要先知道單次呼叫時間，留作對照。
+
+**量什麼**（Qwen3-30B-A3B FP8 形狀，2048 token，24 次呼叫 capture 成一個 graph）
+- **M1**：在 ∞（f＝0）時，B（＋pace）、C（＋mark＋pace_rel）相對 A（原版）的開銷。三者輪替，各 45 次，取中位數。
+- **M2**：duty 0.85／0.70／0.55／0.40 的實際 duty（B、C）。另跑 C 在 512 token 的情況，驗證 duty 和大小無關。
+- **M3**：eager 呼叫加 pace 的開銷。
+- **M4**：graph 在 P92／P40 green-context stream 上 replay 的時間，對照整卡。
+
+**預先登記判準**
+- M1 的 C 開銷 ≤ 0.3%：serving 用單一 graph（∞ 階也帶 pace 節點）。
+- M1 的 C 開銷 > 0.3%：∞ 階用原版 graph，限流階另外 capture 一份（BWA_PLAN §7a）。
+- M2：各 duty 的誤差 ≤ 0.03（絕對值）才可以直接當梯子用；否則先校準。
+- M4：P40 要明顯慢於整卡（> 1.5×）才算 green context 在 graph replay 下有效。
+
+**流程與 SU**
+- 同一個 job 裡先跑 smoke 階段，不過就 exit 8。
+- `--time 00:06:00`，最壞 1.0 SU。
+
+### BWA G2f 結果（971790，hgpn020，8:40；smoke 971785 1:18；合計 1.66 SU）
+- **側別**：132/132 一致，擺放來源 measured，P64s [0..7]、P64c [1,2,3,7,8,9,10,14]。生成擺放的 harness 首次實跑正常。
+- **健全性**：a_viol 0；finalb 預算中止 0 次（final 57 次）；沒有觸發任何停止條件。
+- **rep 數**：重點格 6～7 rep（s8x4｜串流 eq 6，其餘三格 7），其他格 2 rep。
+- **預先登記判準**（下限不過 ＝ 收益 < −max(nf, 0.0005)）
+
+| 格 | final 不過 | finalb 不過 | final 平均（最差） | finalb 平均（最差） |
+|--|--|--|--|--|
+| s8x4｜串流 eq | 1/6 | 5/6 | −0.052%（−0.085%） | −0.059%（−0.079%） |
+| v6｜pmoe eq | 1/7 | 2/7 | −0.036%（−0.078%） | −0.052%（−0.105%） |
+| v6｜pmoe fb | 0/7 | 0/7 | +14.50%（+14.46%） | +14.50%（+14.39%） |
+| 合計 | 2/20 | 7/20 | | |
+| s8x4｜pmoe eq（連鎖） | 連鎖 1/7 | 連鎖 0/7 | +8.92% | +10.20% |
+
+- **結論：(b) 不採用**。不過次數 7 > 2＋1；s8x4｜pmoe eq 的收益條件過了，但判準要兩者都過。
+- **C2 在 GPU 上**：v6｜pmoe fb +14.50%（oracle +15.50%，保留率 0.94），7/7 趟跳到 part。其他格：eq 保留率 0.75～1.07，Dhi 0.93～1.08，fb 0.88～1.01。
+- **注意**：final 在 oracle≈0 格有 2/20 不過，量級 −0.08%，是 ε（0.05%）的 1.7 倍以內。G2d 是 0/36，那時重點格只有 2 rep。這是 rep 加多後才看到的尾巴，不是 C2 造成的（s8x4｜串流 eq 的梯子 C2 不影響：串流 index 0 是 part，eq 權重下 R3 不觸發）。【推論】要在 serving 前決定：是否接受約 10% 趟次有 ≤ 0.1% 的小幅下限不過。
+- **placement**：s8x4 的集中 vs 分散 J_eq 差 −0.073、v6 差 −0.040，同 G2d 方向。

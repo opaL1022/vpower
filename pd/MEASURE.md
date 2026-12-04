@@ -7583,3 +7583,25 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 - graph capture 中（`torch.cuda.is_current_stream_capturing()`）不記錄層事件。
 - 控制器啟動時清空三個佇列與在途計數。
 - 單側速率改用前 5 個樣本的中位數當初值，之後才用 EMA；兩側速率都有初值後才形成 T_v／T_l。
+
+## G3 SM 階 graph 記憶體與共用 pool（2026-12-05 登記；使用者決定；`jobs/yk24.job.sh`，pyhook43 `VP_BWA_SELFTEST`）
+
+**讀碼結論【已證，讀碼】**
+- breakable 後端在 `capture_session` 用 `get_or_create_global_graph_memory_pool` 取 pool。pyhook41 已把這個函式（在 breakable 後端模組裡）改成回傳**同一個**私有 prefill pool。所以整卡、part、pm@40 三份 prefill graph 本來就共用一個 pool；這次會把 pool handle 印出來確認。
+- 共用 pool 的風險：後一份 graph 可能重用前一份 graph 的中間值或輸出所在的記憶體。serving 裡安全的前提是先後順序：
+  - SM 階呼叫一開始 `gs.wait_stream(cur)`，結束時 `cur.wait_stream(gs)`；
+  - 取樣在同一次 split-prefill 呼叫內、在下一次 prefill 之前完成。
+  - 所以一份 graph 的輸出被讀完之前，另一份不會開始 replay。
+  - 這次也直接量「replay part 之後，整卡 graph 的輸出 buffer 有沒有被改寫」。
+- 【推論】971953 的 +4.6 GiB／份，主要可能不是 graph pool，而是 capture 前的 eager warm-up（每個 shape 跑 2 次，最大 16,384 token）。warm-up 在 green-context stream 上跑，激活值留在 caching allocator 的**分 stream 快取**裡。整卡 prefill graph 本身只有 2.62 GB。
+- 處理：每份額外 capture 後做 `torch.cuda.empty_cache()`，前後各量一次。另外提供 `VP_BWA_SM_BS`，讓 SM 階只 capture 指定的 token 數。是否要用，看 log 中逐 shape 的 avail_mem 軌跡。
+
+**單卡驗證**（不送流量；server 初始化完跑 selftest 就退出；2 CPU，`--time 6`，最壞 1.0 SU）
+1. 記憶體：每份額外 capture 的增量（empty_cache 前、後），以及 pool handle 是否相同。
+2. 三份 graph 交替 replay（整卡、part、pm@40、整卡、pm@40、part），取 3 個 shape（最小、中間、最大），用共用的靜態輸入，輸出要**逐位元一致**。另報整卡 graph 重複 replay 是否一致，以及「replay part 後整卡的輸出 buffer 是否被改寫」。
+3. smid：只在驗證時開 `VP_BWA_SMIDCHK`，在每個被 capture 的 MoE 呼叫前插一個 smid 探針節點。整卡要 > 92 SM；part、pm@40 要在各自的集合內。
+
+**判準**
+- 第 2、3 項任一不符：停下回報，不送 smoke。
+- 第 1 項 empty_cache 後的增量照實報。若仍大，先回報 `VP_BWA_SM_BS` 的評估，不擅自改 smoke 內容。
+- 「輸出被改寫」若成立，只要 serving 的先後順序保證成立就不算失敗，但要記錄。

@@ -2,9 +2,9 @@
 // Pre-registration: pd/MEASURE.md "BWA G1：整卡共用組態下的響應曲線、token bucket 開銷與重疊旗標". yld_k.cu / yld_rl_k.cu are NOT
 // modified; the helpers below are copied from yld_rl_k.cu unchanged (probe, stream_u, spin, clk, smids, rl) so this file stands alone.
 //   yk_rl     : as yld_rl_k.cu (per-warp token bucket, cap fixed at launch; cap <= 0 -> no pacing code)
-//   yk_rlf    : NEW. Same streaming loop, but the bucket is gated by an overlap flag and the cap is read at run time:
-//               ctrl[0] = flag (0 = do not limit, 1 = limit), ctrl[1] = event sequence number, ctrl[2] = q (ns per iteration per
-//               warp, as float bits). Lane 0 of every warp, once per iteration (= one quantum of 2 KB / warp):
+//   yk_rlf    : NEW. Same streaming loop, but the bucket is gated by an overlap flag and the cap is read at run time
+//               (layout revised after smoke 970627, see below: one replicated word v = q ns, 0 = do not limit).
+//               Original description (v1 layout): Lane 0 of every warp, once per iteration (= one quantum of 2 KB / warp):
 //                 now = %globaltimer; f = volatile load ctrl[0]
 //                 f != last seen -> (sampled warps) obs[seq * NS + w / SAMP] = now (first observation of event seq); t_due = now
 //                 f == 1 -> bounded catch-up (<= 1 quantum, as yk_rl), sleep (__nanosleep in chunks <= min(q/4, 20 us), re-reading
@@ -136,8 +136,13 @@ extern "C" int yk_rl(void* s, int blocks, const void* a, size_t bytes, float cap
 extern "C" float yk_rl_q_ns(int blocks, float cap_gbps) { return (float)(32.0 * 16.0 * 4.0 * blocks * 8.0 / (double)cap_gbps); }
 
 // ---- new: flag-gated token bucket with run-time cap
+// 2026-12-04 revision after smoke 970627: the first version had every warp volatile-load the SAME 4-byte flag (and q) once per
+// 2 KB, i.e. ~2 G loads/s to one L2 line -> +11 % with the flag off and +54 % with it on (same-address hot spot). Now the
+// control word is ONE 32-bit value v = q in ns (0 = do not limit), replicated NREP times on separate 128-byte lines; warp w reads
+// copy w % NREP. The setter writes all copies. First-observation time is read AFTER the change is detected.
 #define SAMP 64      // every 64th warp records first-observation times
 #define MAXE 512     // events per observation buffer (seq is taken modulo MAXE)
+#define NREP 64      // replicas of the control word, 128 B apart (ctrl[k * 32]); seq at ctrl[NREP * 32]
 __global__ void __launch_bounds__(256) k_rlf(const uint4* __restrict__ a, size_t n16, const unsigned* ctrl, unsigned long long* obs,
                                              int ns, unsigned* out) {
     unsigned acc = 0;
@@ -146,44 +151,42 @@ __global__ void __launch_bounds__(256) k_rlf(const uint4* __restrict__ a, size_t
     const unsigned lane = threadIdx.x & 31u;
     const unsigned w = blockIdx.x * (blockDim.x >> 5) + (threadIdx.x >> 5);
     const bool samp = (w % SAMP) == 0 && (int)(w / SAMP) < ns;
-    long long t_due = 0; unsigned seen = 0;
+    const unsigned* myc = ctrl + (w % NREP) * 32;
     const double jfrac = (double)((w * 2654435761u) >> 8) * (1.0 / 16777216.0);     // per-warp stagger in [0, 1) quantum (as yk_rl)
-    if (lane == 0) {
-        seen = ldvol(ctrl); t_due = (long long)gtimer();
-        if (seen) t_due += (long long)(jfrac * (double)__uint_as_float(ldvol(ctrl + 2)));
-    }
+    long long t_due = 0; unsigned seen = 0;
+    if (lane == 0) { seen = ldvol(myc); t_due = (long long)gtimer() + (long long)(jfrac * (double)seen); }
     const int U = 4;
     for (; i + (U - 1) * stride < n16; i += U * stride) {
         if (lane == 0) {
+            unsigned v = ldvol(myc);
             long long now = (long long)gtimer();
-            unsigned f = ldvol(ctrl);
-            if (f != seen) {
-                if (samp) { unsigned sq = ldvol(ctrl + 1); obs[(size_t)(sq % MAXE) * ns + w / SAMP] = (unsigned long long)now; }
-                seen = f; t_due = now;                                           // no credit carried across a flag change
-                if (f) t_due += (long long)(jfrac * (double)__uint_as_float(ldvol(ctrl + 2)));   // re-stagger on 0 -> 1
+            if ((v != 0) != (seen != 0)) {                                       // on <-> off transition
+                if (samp) { unsigned sq = ldvol(ctrl + NREP * 32); obs[(size_t)(sq % MAXE) * ns + w / SAMP] = (unsigned long long)now; }
+                t_due = now + (v ? (long long)(jfrac * (double)v) : 0);          // no credit; re-stagger on 0 -> 1
             }
-            if (f) {
-                long long q = (long long)__uint_as_float(ldvol(ctrl + 2));
+            seen = v;
+            if (v) {
+                long long q = (long long)v;
                 long long chunk = q / 4; if (chunk > 20000) chunk = 20000; if (chunk < 250) chunk = 250;
                 if (now > t_due + q) t_due = now - q;
                 while (now < t_due) {
                     long long d = t_due - now; __nanosleep((unsigned)(d < chunk ? d : chunk));   // <= q/4: a clear is seen within q/4
+                    unsigned v2 = ldvol(myc);
                     now = (long long)gtimer();
-                    unsigned f2 = ldvol(ctrl);
-                    if (f2 != seen) {                                                // cleared (or re-set) while asleep
-                        if (samp) { unsigned sq = ldvol(ctrl + 1); obs[(size_t)(sq % MAXE) * ns + w / SAMP] = (unsigned long long)now; }
-                        seen = f2; t_due = now; break;
+                    if (v2 == 0) {                                               // cleared while asleep
+                        if (samp) { unsigned sq = ldvol(ctrl + NREP * 32); obs[(size_t)(sq % MAXE) * ns + w / SAMP] = (unsigned long long)now; }
+                        seen = 0; t_due = now; break;
                     }
                 }
                 t_due += q;
             }
         }
         __syncwarp();
-        uint4 v[U];
+        uint4 vv[U];
 #pragma unroll
-        for (int u = 0; u < U; ++u) v[u] = ld16p(a + i + u * stride);
+        for (int u = 0; u < U; ++u) vv[u] = ld16p(a + i + u * stride);
 #pragma unroll
-        for (int u = 0; u < U; ++u) acc += v[u].x ^ v[u].y ^ v[u].z ^ v[u].w;
+        for (int u = 0; u < U; ++u) acc += vv[u].x ^ vv[u].y ^ vv[u].z ^ vv[u].w;
     }
     for (; i < n16; i += stride) { uint4 v = ld16p(a + i); acc += v.x ^ v.y ^ v.z ^ v.w; }
     if (acc == 0x9e3779b9u) out[2] = acc;
@@ -192,14 +195,12 @@ extern "C" int yk_rlf(void* s, int blocks, const void* a, size_t bytes, const un
     k_rlf<<<blocks, 256, 0, (cudaStream_t)s>>>((const uint4*)a, bytes / 16, ctrl, obs, ns, out);
     return (int)cudaGetLastError();
 }
+// setter: one warp; lane 0 logs the write time and the sequence number, then every lane writes 2 of the 64 replicas.
 __global__ void k_flag(unsigned* ctrl, unsigned v, unsigned seq, unsigned long long* wlog) {
-    if (threadIdx.x == 0) {
-        wlog[seq % MAXE] = gtimer();
-        *(volatile unsigned*)(ctrl + 1) = seq;
-        __threadfence();
-        *(volatile unsigned*)(ctrl) = v;
-        __threadfence();
-    }
+    if (threadIdx.x == 0) { wlog[seq % MAXE] = gtimer(); *(volatile unsigned*)(ctrl + NREP * 32) = seq; }
+    __threadfence(); __syncwarp();
+    for (int k = threadIdx.x; k < NREP; k += 32) *(volatile unsigned*)(ctrl + k * 32) = v;
+    __threadfence();
 }
 extern "C" int yk_flag(void* s, unsigned* ctrl, unsigned v, unsigned seq, unsigned long long* wlog) {
     k_flag<<<1, 32, 0, (cudaStream_t)s>>>(ctrl, v, seq, wlog);
@@ -207,3 +208,4 @@ extern "C" int yk_flag(void* s, unsigned* ctrl, unsigned v, unsigned seq, unsign
 }
 extern "C" int yk_maxe() { return MAXE; }
 extern "C" int yk_samp() { return SAMP; }
+extern "C" int yk_nrep() { return NREP; }

@@ -163,3 +163,33 @@ for cap in sorted({r["cap"] for r in LT}, reverse=True):
         ok = p99 is not None and p99 < q
         print(f"   cap {cap:6.0f} (q {q:,.0f} ns) {kind:5s}: p50 {i0(p50)}  p99 {i0(p99)}  max {i0(mx)}  n {n}  neg {neg}  -> p99 < q: {ok}")
     print(f"      events/rep {[r['nev'] for r in rs]}, median sampled warps observing an event {[r['cover_med'] for r in rs]} of {rs[0]['ns']}")
+
+# ---- single-parameter model check (coordinator / user request 2026-12-04, registered as an addendum before the formal job):
+#      T = 1 - beta * B (victim progress vs the OTHER side's delivered GB/s), least squares through the origin; no piecewise fits.
+print("\n== single-parameter model: 1 - T = beta * B through the origin (3-rep medians); max |residual|; linear holds if <= 0.05; beta * d")
+def fit(pts):
+    pts = [(x, z) for x, z in pts if x is not None and z is not None]
+    if not pts: return None, None, 0
+    sxx = sum(x * x for x, _ in pts); b = sum(x * z for x, z in pts) / sxx
+    return b, max(abs(z - b * x) for x, z in pts), len(pts)
+dP = palone("inf"); dD = palone("dinf")
+for v in ["s8x4", "v6_128", "moe_128"]:
+    pts = [(TAB[(v, l)]["x"], 1 - TAB[(v, l)]["y"]) for l in ["inf", "c3000", "c2400", "c1800", "c1100", "c0500"] if (v, l) in TAB and TAB[(v, l)]["y"]]
+    b, res, n = fit(pts)
+    if b is None: continue
+    print(f"   forward {v:8s}| stream : beta {b:.3e}  max|res| {res:.3f} (n {n}) -> {'linear holds' if res <= 0.05 else 'LINEAR DOES NOT HOLD'}  beta*d_P {b * dP:.2f} (d_P {dP:,.0f})")
+    t = TAB.get((v, "pmoe"))
+    if t and t["y"] and t["x"]:
+        bp = (1 - t["y"]) / t["x"]; print(f"   forward {v:8s}| pmoe   : beta {bp:.3e} (one point, NCU bytes)  beta*d_pmoe {bp * palone('pmoe'):.2f}")
+for v in ["pmoe", "pstr"]:
+    pts = []
+    for l in LD:
+        if (v, l) in A:
+            pts.append((md([lgbs(v, l, r) for r in REPS]), 1 - (md([ratio(v, l, r) for r in REPS]) or 1)))
+    b, res, n = fit(pts)
+    if b is None: continue
+    print(f"   reverse {v:8s}| dec-str: beta {b:.3e}  max|res| {res:.3f} (n {n}) -> {'linear holds' if res <= 0.05 else 'LINEAR DOES NOT HOLD'}  beta*d_D {b * dD:.2f} (d_D {dD:,.0f})")
+pts = [(md([lgbs("s8x4@ref", l, r) for r in REPS]), 1 - (md([ratio("s8x4@ref", l, r) for r in REPS]) or 1)) for l in ("rinf", "rc1800") if ("s8x4@ref", l) in A]
+b, res, n = fit(pts)
+if b is not None:
+    print(f"   partition reference s8x4 (rinf, rc1800): beta {b:.3e}  max|res| {res:.3f} (n {n})  beta*d {b * palone('rinf'):.2f}")

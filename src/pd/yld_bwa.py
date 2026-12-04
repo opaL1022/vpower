@@ -98,12 +98,12 @@ gen = torch.Generator(device=dev); gen.manual_seed(7)
 MAXS = 40000
 pb_v = torch.zeros(4 * MAXS + 8, dtype=torch.int64, device=dev); pb_l = torch.zeros(4 * 4096, dtype=torch.int64, device=dev)
 cbuf = torch.zeros(2 * MAXS + 8, dtype=torch.int64, device=dev)
-ctrl = torch.zeros(4, dtype=torch.int32, device=dev)                       # [flag, seq, q bits, -]
+NREP = yk.yk_nrep(); ctrl = torch.zeros(NREP * 32 + 32, dtype=torch.int32, device=dev)   # replicated control word v = q ns (0 = off); seq at [NREP*32]
 obs = torch.zeros(MAXE * NS, dtype=torch.int64, device=dev); wlog = torch.zeros(MAXE, dtype=torch.int64, device=dev)
 SEQ = [0]
 def probe(s, buf, i): yk.yk_probe(sp(s), vp(buf), i)
 def set_q(q_ns, s):
-    with torch.cuda.stream(s): ctrl[2] = int(torch.tensor([q_ns], dtype=torch.float32).view(torch.int32).item())
+    pass                                                                    # (layout v2: q travels in the control word itself)
 def flag(s, v):
     SEQ[0] += 1; yk.yk_flag(sp(s), vp(ctrl), ctypes.c_uint(v), ctypes.c_uint(SEQ[0]), vp(wlog))
 
@@ -247,7 +247,7 @@ def arm(vname, lname, secs, rep, vstream=None, vkey=None):
     vstream = vstream or S_DEC; vkey = vkey or vname
     isclk = vname == "clk"
     gated = lname != "none" and LMETA[lname].get("gated", False)
-    if lname != "none" and LMETA[lname].get("gated"): set_q(LMETA[lname]["q_ns"], LS[lname])
+    GQ = int(LMETA[lname]["q_ns"]) if lname != "none" and LMETA[lname].get("gated") else 0
     if vname == "none": fn = None
     elif isclk: fn = lambda i: yk.yk_clk(sp(vstream), CLK_IT, vp(cbuf), i)
     else: fn = lambda i: VG[vkey].replay()
@@ -271,7 +271,7 @@ def arm(vname, lname, secs, rep, vstream=None, vkey=None):
             i = len(samples)
             with torch.cuda.stream(vstream):
                 probe(vstream, pb_v, 2 * i); torch.cuda._sleep(40000)
-                if gated: flag(vstream, 1)
+                if gated: flag(vstream, GQ)
                 e0 = torch.cuda.Event(enable_timing=True); e0.record(vstream)
                 fn(i)
                 e1 = torch.cuda.Event(enable_timing=True); e1.record(vstream)
@@ -320,8 +320,7 @@ def overhead_rounds(rep):
     q99 = yk.yk_rl_q_ns(NBP, ctypes.c_float(99000.0))
     G = {}
     for nm, fn in fns.items():
-        set_q(q99, S_PRE)
-        with torch.cuda.stream(S_PRE): ctrl[0] = 1 if nm == "f1" else 0
+        flag(S_PRE, int(q99) if nm == "f1" else 0)
         k = 30
         with torch.cuda.stream(S_PRE):
             g = torch.cuda.CUDAGraph()
@@ -335,20 +334,19 @@ def overhead_rounds(rep):
         for nm in order:
             g, k = G[nm]
             with torch.cuda.stream(S_PRE):
-                ctrl[0] = 1 if nm == "f1" else 0
+                flag(S_PRE, int(q99) if nm == "f1" else 0)
                 g.replay()
                 e0 = torch.cuda.Event(enable_timing=True); e1 = torch.cuda.Event(enable_timing=True)
                 e0.record(S_PRE); g.replay(); e1.record(S_PRE)
             torch.cuda.synchronize(); res[nm].append(e0.elapsed_time(e1) / k * 1e3)
-    with torch.cuda.stream(S_PRE): ctrl[0] = 0
+    flag(S_PRE, 0)
     torch.cuda.synchronize()
     emit(dict(kind="overhead", rep=rep, rounds=ROUNDS, us_per_call=res, q99_ns=q99))
 
 def latency_arm(cap, rep):
     """(d): yk_rlf at nominal cap runs back to back on S_PRE; S_DEC issues NEV set/clear pairs ~150 us apart."""
     nom = NOM.get(cap) or calib(S_PRE, NBP, psbuf, PSB, cap)[0]; q = yk.yk_rl_q_ns(NBP, ctypes.c_float(nom))
-    set_q(q, S_PRE)
-    with torch.cuda.stream(S_PRE): ctrl[0] = 0
+    flag(S_PRE, 0)
     obs.zero_(); wlog.zero_(); torch.cuda.synchronize()
     SEQ[0] = 0
     g = GRAPH["g1800"]                                                          # yk_rlf graph (reads q from ctrl at run time)
@@ -360,7 +358,7 @@ def latency_arm(cap, rep):
     with torch.cuda.stream(S_DEC):
         torch.cuda._sleep(2_000_000)                                            # let the pressurer get going
         for _ in range(min(NEV, MAXE // 2 - 1)):
-            flag(S_DEC, 1); torch.cuda._sleep(300_000); flag(S_DEC, 0); torch.cuda._sleep(300_000)
+            flag(S_DEC, int(q)); torch.cuda._sleep(300_000); flag(S_DEC, 0); torch.cuda._sleep(300_000)
     torch.cuda.synchronize()
     nseq = SEQ[0]
     O = obs.view(MAXE, NS).cpu().tolist(); Wl = wlog.cpu().tolist()
@@ -377,7 +375,7 @@ def latency_arm(cap, rep):
     for k_, v in lat.items():
         neg = sum(1 for x in v if x < 0)
         r[k_] = dict(n=len(v), neg=neg, p50=pct(v, 0.5), p90=pct(v, 0.9), p99=pct(v, 0.99), max=max(v) if v else None)
-    with torch.cuda.stream(S_PRE): ctrl[0] = 0
+    flag(S_PRE, 0)
     torch.cuda.synchronize()
     return r
 

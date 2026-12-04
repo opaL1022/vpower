@@ -716,9 +716,9 @@ extended：`intra-GPU prefill decode colocation 2026 arXiv deadline slack priori
 
 | BWA 主張（BWA_PLAN §8） | 判定 | 最接近 | 差異 |
 |--|--|--|--|
-| 1. GPU 上以合作式 kernel token bucket 做「只在重疊時生效」、可借用、原點可達的頻寬分配 | **【部分有人做】** | **Beaver**（2610.02522，2026-10）：PTX 改寫 co-tenant kernel，在 vRAN 的 HBM 關鍵階段輪詢共享 bitmap 並 back off；SGDRC bimodal tensor（共置才切 channel）；BWLOCK++（GPU kernel 執行期間才節流 CPU 核） | Beaver 是**二元閘門**（有旗標就停），沒有速率、沒有比例份額、沒有借用量、沒有 SLO 連續調整；SGDRC 是 channel 空間切分、Ch_BE 固定；BWLOCK++ 被限的是 CPU。**per-warp 速率型 token bucket＋份額＋借用**：針對性搜尋沒找到（只有硬體／模擬器版：CCBP TACO'18、NVIDIA MIG throttle counter 專利） |
-| 2. 把有損轉移 η 與功耗副通道納入決策 | η：**【針對性搜尋沒找到】**；功耗副通道：**未做針對性搜尋**（缺口） | Nexus 的頻寬模型（反例：假設總頻寬 B 固定、按流量比例分，等於 η＝1）；Jog et al. MEMSYS'15（各應用頻寬價值不同、FR-FCFS 偏斜）；Sohal et al. RTNS'22（MBA 保護效果非線性） | 沒有人量化「讓出 X 對方只拿回 ηX」並拿來做分配決策 |
-| 3. 與優先權反轉共用 SLO 餘裕訊號的多通道分配 | **【部分有人做】** | Festina（slack 同時驅動 SM 分區＋GPU 頻率，目標省能源）；Beaver（deadline 驅動 SM sizing＋HBM guard 兩個通道）；Gpulets（SLO 驅動 SM 分區、干擾模型含 DRAM 頻寬）；Aghilinasab TCAD'20（RT GPU kernel 的進度餘裕回收 CPU 頻寬份額） | 沒有一篇是「同一個連續的每請求 SLO 餘裕訊號，同時驅動 phase 優先權（時間）與頻寬速率」；Beaver／Festina 的通道是 SM 與頻率，頻寬只有 Beaver 的開關式 |
+| 1. GPU 上以合作式 kernel token bucket 做「只在重疊時生效」、可借用、原點可達的頻寬分配 | **【部分有人做】** | **Beaver**（2610.02522，2026-10）：PTX 改寫 co-tenant kernel，在 vRAN 的 HBM 關鍵階段輪詢共享 bitmap 並 back off；SGDRC bimodal tensor（共置才切 channel）；BWLOCK++（GPU kernel 執行期間才節流 CPU 核） | Beaver 是**二元閘門**（有旗標就停），沒有比例份額、沒有借用量、沒有 SLO 連續調整；它**拿固定 duty 的 uniform-throttle（跑一段、停一段）當對照並勝過它**（Fig. 9b），所以「時間平均的速率節流」不是空白；SGDRC 是 channel 空間切分、Ch_BE 固定；BWLOCK++ 被限的是 CPU。**per-warp 速率型 token bucket＋份額＋借用**：針對性搜尋沒找到（只有硬體／模擬器版：CCBP TACO'18、NVIDIA MIG throttle counter 專利） |
+| 2. 把有損轉移 η 與功耗副通道納入決策 | η：**【針對性搜尋沒找到】**；功耗副通道：**【部分有人做】**（共置×功耗上限有人做，但「限頻寬→省功耗→時脈回升」當決策輸入：針對性搜尋沒找到） | Nexus 的頻寬模型（總頻寬固定為 B、按流量比例零和分配，隱含讓出多少對方就拿回多少，與 η<1 的觀察不符）；PEACE（SoCC'26，功耗上限下選 MPS SM 分區）；Jog et al. MEMSYS'15（各應用頻寬價值不同、FR-FCFS 偏斜）；Sohal et al. RTNS'22（MBA 保護效果非線性） | 沒有人量化「讓出 X 對方只拿回 ηX」並拿來做分配決策 |
+| 3. 與優先權反轉共用 SLO 餘裕訊號的多通道分配 | **【部分有人做】** | Festina（slack 同時驅動 SM 分區＋GPU 頻率，目標省能源）；Beaver（SM 依每 slot 排程工作量定大小＋HBM guard 依離線 profile 的 memory-critical 階段觸發，兩個通道，但**不是餘裕訊號**）；Gpulets（SLO 驅動 SM 分區、干擾模型含 DRAM 頻寬）；Aghilinasab TCAD'20（RT GPU kernel 的進度餘裕回收 CPU 頻寬份額） | 沒有一篇是「同一個連續的每請求 SLO 餘裕訊號，同時驅動 phase 優先權（時間）與頻寬速率」；Beaver／Festina 的通道是 SM 與頻率，頻寬只有 Beaver 的開關式 |
 
 一句話：**「GPU 租戶間的合作式頻寬節流、只在重疊時生效」已有 Beaver（2026-10）佔走概念**，BWA 能主張的是更細的部分：
 **速率型份額＋work-conserving 借用＋以 SLO 價值連續調整＋有損轉移 η 進入決策**，而且要拿 Beaver 式開關閘門當對照臂。
@@ -755,6 +755,9 @@ Orion、TGS 是間接（互補配對、launch 速率）；其餘只切 SM／時�
    - 另有 slot 級 SM sizing＋在預建的 green context 對之間切換（µs 級）。H200 上 vRAN p99.9 守住 1.5 ms，保留 Llama-3.3-70B 74% serving 吞吐。
    - 自承：guard「cannot preempt requests already in flight」；需要 PTX（fat binary 或 JIT 路徑）；future work 列「hardware support for finer-grained HBM bandwidth control」。子代理 grep 全文沒有 cuBLAS。
    - **和 BWA 的差異**：(a) 開關閘門 vs 速率份額（BWA 可以只讓出一部分頻寬）；(b) 單向保護（vRAN 永遠優先）vs 對稱、依雙方 SLO 價值連續調整；(c) 沒有借用量、沒有 η、沒有功耗副通道；(d) 情境是 vRAN＋ML，不是 PD 或 LLM 多租戶。
+   - **Beaver 也比過速率式節流**：Fig. 9(b) 的「uniform-throttling frontier」是「repeatedly running the co-tenant for a fixed interval and then idling it for a configurable interval」掃 idle 長度得到的取捨曲線；
+     「Even the safest uniform-throttling point remains above 0.1% miss rate」，Beaver 0% miss、保留 64.1% 吞吐，是唯一越過 frontier 的系統（23 cells、FP8 GEMM、104:28 SM）。
+     ⇒ 對 hard deadline、單向保護的情境，作者的證據是**相位對齊的閘門勝過固定 duty 的速率節流**。BWA 要回答：對軟 SLO、雙向價值，連續份額＋借用為何（或何時）優於閘門。
      **概念重疊最大**：「kernel 內輪詢 device-mapped 旗標、只在對方關鍵時讓出 HBM」與 BWA 的重疊旗標＋token bucket 是同一族。**報告必須引用並當對照臂**（BWA 在 φ→0 時退化成 Beaver 式開關）。
    - 它的 Table 1 自稱其他 GPU sharing 系統都沒有「slot-granular adaptation with HBM protection」；GPCPlace（2611.24458）把既有作法歸成三類，其中「modify background kernels to limit their memory accesses」指的就是 Beaver。
 2. **SGDRC**（PPoPP'25）：bimodal tensor 是「共置時才切、不共置時全用」的 coloring 版，最像 BWA 的 P1／P2（原點可達、時間上 work-conserving），但共置期間是硬切、不能借，Ch_BE 是固定參數；
@@ -796,14 +799,21 @@ Orion、TGS 是間接（互補配對、launch 速率）；其餘只切 SM／時�
   - Sohal et al.「A Closer Look at Intel RDT」（RTNS'22）【原文】：co-runner 被設 10% 時 victim 頻寬降幅只從 40% 縮到 20%，MBA 反應非線性；只顯示保護有限，沒算轉移率。
   - EMBA（ICPP'19）【搜尋摘要，未查證】宣稱輕微節流就有大收益，方向與「有損」相反。
   - SBA／IQ-MemGuard（arXiv 2611.16189，CPU）【原文 grep】：主張只看頻寬總量的隔離（如 MBA）會失效，改看 WPQ 佔用與 ToR 延遲；支持「頻寬不是可加的單一量」，但沒有 η。
-  - **Nexus 的頻寬模型是反例**：兩個 phase 按流量比例分一個固定總頻寬 B，隱含 η＝1【原文】。BWA 的 962035（η＝0.19～0.88）可以直接反駁這個假設。
-- 功耗→時脈副通道（限流降功耗、時脈回升）：**本輪沒有做針對性搜尋**，不能判。已知鄰近：Festina、AdaptShift（2611.41045）【只讀摘要】做 SLO 內的頻率選擇，但不和頻寬節流耦合。
+  - **Nexus 的頻寬模型**【原文 §4.1.1，對照本檔 §2.1 卡片】：「Assuming full bandwidth saturation during each overlap window, we allocate effective bandwidth to decode based on its share of memory traffic」，B_decode＝m_d/(m_d+m_p)·B，總和固定為 B（零和，隱含讓出多少對方拿回多少）。
+    962035 量到的 η＝0.19～0.88 來自分區 harness；**若 G1 在整卡共用組態下仍量到 η<1，則與此假設不符**，現在還不能說已反駁。
+- 功耗→時脈副通道（限流降功耗、時脈回升；survey §4.3 已記同卡 PD 圈沒人做功耗）——補搜 3 組（見 9.7）：
+  - **PEACE**（SoCC'26，Stony Brook）【原文：摘要＋grep】https://www3.cs.stonybrook.edu/~anshul/socc26_peace.pdf ：功耗上限下為共置工作選 MPS SM 分區；指出既有共置法在 power capping 下只拿到約 75% 可達效能，因為 cap 會動態改頻率。致動器是 SM %，沒有頻寬節流。
+  - iGniter（2211.01713）【搜尋摘要，未查證】把 GPU 功耗列為共置干擾來源之一；2405.03838【搜尋摘要，未查證】聯合調 MIG 分區、擺放與功耗上限。
+  - H100／H200 power-capping 比較（2604.11391）【搜尋摘要，未查證】：H200 記憶體功耗較高、壓縮 SM 的功耗預算而降低 SM 頻率——支持「記憶體流量↔SM 時脈」的機制，但是單一工作負載。
+  - Festina、AdaptShift（2611.41045）【只讀摘要】做 SLO 內頻率選擇，不和頻寬節流耦合。
+  - ⇒ 「共置×功耗上限」**有人做**；「把限頻寬造成的時脈回升當成分配決策的一項」**針對性搜尋沒找到**。
 
 **(e) 2026-11 之後的新論文**（arXiv API，`submittedDate:[202611010000 TO 202612042359]`，19 組查詢見 9.7）
 - 同卡 PD：SiblingAttention（2612.05716）【只讀摘要】同 SM 內 P／D attention warpgroup 分工；SubGPU Pipelining（2611.14904）【原文 grep】decode operator 綁不重疊 SM pool，DRAM 利用率 71.8%→83.6%，頻寬是結果不是致動量；
   VelServe（2611.18392）、Headway（2611.36722）、AdaptShift（2611.41045）【只讀摘要】都沒有頻寬控制。
 - GPU 多租戶：GPCPlace（2611.24458）【原文命中段】green context 的 SM 散布讓 GPC crossbar port 被塞、pack 又限頻寬，改 QMD TPC mask 擇一——**間接**（擺放）；
   Berth（2611.25091）【原文命中段】明寫「does not manage … L2 and memory bandwidth」；CAFEML（2611.26840，MI300X）只分 CU；CTRL、Rose、BubbleTea、Dubot【只讀摘要】無頻寬控制。
+  DetShare（2603.15042）v4 已改名 **Vitamin-E**（§7.2 仍用舊名）【v4 原文 grep】：late-bind launch 到 pooled context，全文沒有 HBM／DRAM，不處理頻寬。
   安全面：2611.23022【只讀摘要】MPS 下一個 warp 能讓共置 cuBLAS GEMM 慢 750×（A100）。
 - **結論：2026-11-01 之後沒有找到直接分配或節流 GPU HBM 頻寬的論文。**
 
@@ -811,7 +821,7 @@ Orion、TGS 是間接（互補配對、launch 速率）；其餘只切 SM／時�
 - 真正限流的只有 **Beaver**（PTX 層，需要 PTX；grep 不到 cuBLAS）。
 - 只做搶佔／切片：Hummingbird（2601.04071）【原文 grep】PTX kernel 切分、SLO 驅動 µs 級搶佔，頻寬只用來算切分大小；Tally（PTX）。
 - 只做隔離／安全：Guardian（2401.09290）、AgileOS（2606.06697）、WarpGuard（2606.11871，SASS）【只讀摘要】。只做 profiling／C/R：Xtrace（2609.28769，SASS splicing 可追閉源 cuDNN）、PhoenixOS、Concordia【只讀摘要】。
-- **用 NVBit 或 SASS 改寫在閉源（SASS-only，如 cuBLAS）kernel 注入頻寬限流：針對性搜尋沒找到。** 這是 BWA「閉源 kernel 只能用 SM 數／pacing」的可能突破口，也是 Beaver 沒覆蓋的地方。
+- **用 NVBit 或 SASS 改寫在閉源（SASS-only，如 cuBLAS）kernel 注入頻寬限流：針對性搜尋沒找到。**（推論）這可能是 BWA「閉源 kernel 只能用 SM 數／pacing」的突破口，也是 Beaver（需要 PTX）沒覆蓋的地方；可行性與開銷未評估。
 
 ### 9.5 專利（只列實際打開過的 Google Patents 頁，claim 全文多未讀完）
 
@@ -837,6 +847,7 @@ GPU 上「per-context 動態頻寬份額＋work-conserving 借用＋SLO 驅動�
 
 **評審最可能問、報告要先答的：**
 1. 和 Beaver 差在哪？——要有同 harness 的開關閘門臂（φ 只取 0／1）對照連續份額；這是 G2 該加的臂。
+   Beaver 已證明相位對齊的閘門勝過固定 duty 節流，所以還要答：連續份額＋借用在軟 SLO、雙向價值下為什麼不輸閘門。
 2. 和 BWLOCK++／MemGuard 差在哪？——GPU 租戶對 GPU 租戶、kernel 內速率致動器、對稱價值分配。
 3. η 是不是 harness 假象？——962035 的 η 來自分區 harness（BWA_PLAN §7 G1 已列要在整卡共用組態重量）。
 
@@ -880,8 +891,12 @@ GPU 上「per-context 動態頻寬份額＋work-conserving 借用＋SLO 驅動�
 `abs:PTX AND (abs:isolation OR abs:preemption OR abs:throttling) AND abs:GPU`；`abs:"closed-source" AND abs:GPU AND (abs:kernels OR abs:libraries) AND (abs:preemption OR abs:isolation OR abs:interference)`；`ti:Guardian AND abs:GPU`；
 web：`GPU binary rewriting closed-source kernels cuBLAS throttle memory bandwidth co-located workloads`；`NVBit instrumentation preemption points GPU sharing closed-source kernels`；`SASS rewriting rate limiting memory requests GPU kernel interference isolation`。
 
+**功耗副通道**：`GPU power cap co-located kernels memory bandwidth throttling raises clock frequency multi-tenant interference`；
+`power-aware GPU sharing co-location power capping frequency interference between tenants spatial sharing`；
+`throttling memory traffic reduces GPU power frees power budget higher SM clock co-runner DVFS`（extended）。
+
 **缺口（未做）**：
-- 功耗→時脈副通道與頻寬節流耦合：沒有做針對性搜尋。
+- 功耗副通道只搜 3 組、只讀 PEACE 原文；2604.11391、iGniter、2405.03838 未讀原文。
 - 只用 web search 與 arXiv API；沒查 IEEE Xplore／ACM DL 全文索引，也沒逐一翻 RTSS、EMSOFT、ECRTS 目錄；專利沒用 USPTO 全文檢索。
 - FGPU 只讀摘要；GPUguard、HePREM、MemPol、Dai HPCA'18、EMBA、2508.20274 只有搜尋摘要；Beaver 沒有逐段讀完（評估節只讀命中段）。
 - Caladan、Twig 未查；Intel 兩件專利的 claim 未讀完。

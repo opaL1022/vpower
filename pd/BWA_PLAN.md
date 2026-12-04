@@ -130,6 +130,7 @@
 
 - **同卡 PD**：Nexus、Bullet、DuetServe 用頻寬**模型**決定 SM 比例；MuxWise 明說頻寬 unmanaged；RAPID-Serve 量了但沒緩解。
   沒有人把頻寬當成獨立於 SM 的致動量，也沒有人量或使用轉移效率 η（survey §4.2）。
+  ⚠ 這句只在同卡 PD 圈內成立：圈外 Beaver（vRAN＋ML 共卡）已把 HBM 當獨立致動量（PTX 注入的開關閘門），見下與 survey §9。
   ~~⚠ 「頻寬節流」只搜過 1 次，寫進報告前要補搜。~~ 已補搜（survey §9，2026-12-04）。
 - **CPU／虛擬化（要引用，不能宣稱）**：
   - MemGuard（保留＋回收）、Heracles、PARTIES（依 SLO 餘裕收放）、UCP（邊際效益）。
@@ -139,11 +140,13 @@
   1. 在 GPU 上以合作式 kernel token bucket 做「只在重疊時生效」的頻寬分配，原點可達。
      **【部分有人做】**：Beaver（arXiv 2610.02522，2026-10）已用 PTX 改寫讓 co-tenant kernel 在對方 HBM 關鍵階段輪詢旗標並 back off（開關式、單向保護）；
      SGDRC bimodal tensor（共置才切 channel）；BWLOCK++（GPU kernel 執行時才節流 CPU 核）。
-     能主張的只剩「速率型 per-warp 份額＋借用＋對稱」——要加 Beaver 式開關閘門（φ∈{0,1}）對照臂。
+     Beaver 還拿固定 duty 的 uniform-throttle 當對照並勝過它（hard deadline、單向）。
+     能主張的只剩「連續速率份額＋借用＋對稱、依 SLO 價值」——要加 Beaver 式開關閘門（φ∈{0,1}）對照臂，並說明軟 SLO 下為何不輸閘門。
   2. 把有損轉移 η 與功耗副通道納入決策。
-     η：**【針對性搜尋沒找到】**（Nexus 的頻寬模型隱含 η＝1，可當反例）；功耗副通道：**未做針對性搜尋**。
+     η：**【針對性搜尋沒找到】**（Nexus 的頻寬模型是零和固定總量 B，隱含讓出多少拿回多少；G1 在整卡共用下仍量到 η<1 才算與它不符）。
+     功耗副通道：**【部分有人做】**——共置×功耗上限有 PEACE（SoCC'26，選 MPS SM 分區）等；「限頻寬→時脈回升」當決策項：針對性搜尋沒找到（只搜 3 組）。
   3. 和優先權反轉共用 SLO 餘裕訊號的多通道分配。
-     **【部分有人做】**：Festina（slack 驅動 SM＋頻率）、Beaver（deadline 驅動 SM＋HBM 閘門）、Aghilinasab TCAD'20（CPU 側餘裕回收頻寬）；
+     **【部分有人做】**：Festina（slack 驅動 SM＋頻率）、Beaver（SM 依每 slot 工作量定大小＋HBM 閘門依離線 profile 的關鍵階段觸發，非餘裕訊號）、Aghilinasab TCAD'20（CPU 側餘裕回收頻寬）；
      「同一個連續每請求餘裕同時驅動 phase 優先權與頻寬速率」沒找到。
 
   上面三點都要在 G2／G3 有數據才能寫。不要主張「第一個 GPU 頻寬節流／只在重疊時節流／依 slack 調頻寬」（survey §9.6）。

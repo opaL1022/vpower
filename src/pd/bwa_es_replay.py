@@ -69,18 +69,22 @@ def J(w, t): return w[0] * t[0] + w[1] * t[1]
 
 
 def run(T, wt, ctrl, seed, sig=0.02, P=4, margin=None, beta_d=1.0, fixed=0, bmax=128):
-    """v4 extremum seeking on the cap ladder (index 0 = inf). Uphill-only acceptance; after both neighbours fail, wait `backoff`
-    holds (doubling up to bmax) before probing again; a weight change resets the backoff and takes the first direction from the
-    beta-linear model. At inf the model also gates probing: no probe while w_v * beta_d < w_l / 2 (the model says capping
-    would lose by more than a factor 2)."""
+    """v4 extremum seeking on the cap ladder (index 0 = inf, then caps descending). Each probe holds the candidate P windows and
+    compares mean J (controller's own current weights) with the last P windows at the current setting:
+      - uphill by > margin: move there, keep direction and step;
+      - inconclusive (|diff| <= margin): stay, double the step (multiplicative step on the cap) and probe again the same way --
+        this is what gets across flat stretches and shallow dips (970823 moe: c4000 -0.9 %, c3500 +6.4 %);
+      - downhill by > margin: stay, flip direction, step back to 1; after two failures, wait `backoff` holds (doubling up to bmax).
+    A weight change resets step, backoff and the first direction (beta-linear model). At inf the model gates probing: none while
+    w_v * beta_d < w_l / 2."""
     rng = random.Random(seed); n = len(T.ladder); out = []
     if ctrl == "fixed":
         return [J(w, T.at(fixed)) for w in wt]
-    i = 0; cand = None; dirn = -1; acc_cur = []; acc_c = []; lastw = None; fails = 0; backoff = 1; wait = 0
+    i = 0; cand = None; dirn = -1; step = 1; acc_cur = []; acc_c = []; lastw = None; fails = 0; backoff = 1; wait = 0
     m = margin if margin is not None else 3 * sig / math.sqrt(P)
     for k, w in enumerate(wt):
         if w != lastw:
-            dirn = +1 if w[0] * beta_d > w[1] else -1; acc_cur = []; cand = None; lastw = w; fails = 0; backoff = 1; wait = 0
+            dirn = +1 if w[0] * beta_d > w[1] else -1; acc_cur = []; cand = None; lastw = w; fails = 0; backoff = 1; wait = 0; step = 1
         cur = cand if cand is not None else i
         tv, tl = T.at(cur)
         out.append(J(w, (tv, tl)))
@@ -90,19 +94,22 @@ def run(T, wt, ctrl, seed, sig=0.02, P=4, margin=None, beta_d=1.0, fixed=0, bmax
             if len(acc_cur) >= P:
                 acc_cur = acc_cur[-P:]
                 if wait > 0: wait -= 1; continue
-                if i == 0 and w[0] * beta_d < w[1] / 2: continue            # model gate at contention
-                nxt = i + dirn
-                if not (0 <= nxt < n): dirn = -dirn; nxt = i + dirn
-                if not (0 <= nxt < n): continue
+                if i == 0 and w[0] * beta_d < w[1] / 2: continue
+                nxt = max(0, min(n - 1, i + dirn * step))
+                if nxt == i: dirn = -dirn; step = 1; nxt = max(0, min(n - 1, i + dirn))
+                if nxt == i: continue
                 cand = nxt; acc_c = []
         else:
             acc_c.append(meas)
             if len(acc_c) >= P:
-                if st.mean(acc_c) > st.mean(acc_cur) + m:
-                    dirn = cand - i; i = cand; acc_cur = acc_c[:]; fails = 0; backoff = 1
+                d = st.mean(acc_c) - st.mean(acc_cur)
+                if d > m:
+                    dirn = 1 if cand > i else -1; i = cand; acc_cur = acc_c[:]; fails = 0; backoff = 1
+                elif d >= -m and abs(cand - i) < n - 1 and 0 < cand < n - 1:
+                    step = 2 * abs(cand - i)
                 else:
-                    dirn = -(cand - i); fails += 1
-                    if fails >= 2 or (i == 0) or (i == n - 1):
+                    dirn = -1 if cand > i else 1; step = 1; fails += 1
+                    if fails >= 2 or i == 0 or i == n - 1:
                         wait = backoff; backoff = min(2 * backoff, bmax); fails = 0
                 cand = None
     return out

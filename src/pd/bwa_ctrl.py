@@ -27,6 +27,12 @@ v4.2 options (2026-12-05, after G2 970963), all off by default so v4.1 stays rep
     so with bmode="capped" it is charged like a capped window and kept out of the T_inf mean.
   - backoff / gate / bdir (default True = v4.1 behaviour): False drops, respectively, the waiting after failed probes, the model
     gate at inf (no probe while w_v beta_d < w_l / 2) and the beta-model first direction on a weight change (keeps the old one).
+  - rprop=True (Rprop-style step, replaces "double the step when inconclusive" and backoff): an accepted probe multiplies the step
+    by 1.5 (rounded, >= 1 rung); a rejected or inconclusive one flips the direction and halves it (>= 1).
+  - seq=True (sequential test instead of a fixed P-window hold): S = sum over the probe's windows of [J(cand) - mean J(current)];
+    S > +h accepts, S < -h rejects, pmax windows without a decision = inconclusive. h = hk x sigma_J.
+  - sig_online=True: sigma_J (for the margin 3 sigma_J / sqrt(P) and for h) is estimated by the controller from the spread of the
+    T's measured at inf (Welford), sigma_J = sqrt(w_v^2 var(T_v) + w_l^2 var(T_l)); the harness's sig is then unused.
   - lossmem=True ("first-step loss bound" by experience): remember the worst single-window loss [J_inf - J] seen at a rung in a
     failed probe; a new probe of that rung starts only when B covers it, so a repeat probe cannot overdraw the budget.
 """
@@ -34,7 +40,7 @@ import math, statistics as st
 
 
 class ES41:
-    def __init__(self, n, P=4, sig=0.02, margin=None, beta_d=1.0, bmax=128, eps=0.001, wtol=0.0, bmode="all", jump=None, cool=False, lag=False, lossmem=False, backoff=True, gate=True, bdir=True):
+    def __init__(self, n, P=4, sig=0.02, margin=None, beta_d=1.0, bmax=128, eps=0.001, wtol=0.0, bmode="all", jump=None, cool=False, lag=False, lossmem=False, backoff=True, gate=True, bdir=True, rprop=False, seq=False, sig_online=False, hk=4.0, pmax=8):
         self.n, self.P, self.beta_d, self.bmax, self.eps, self.wtol = n, P, beta_d, bmax, eps, wtol
         self.m = margin if margin is not None else 3 * sig / math.sqrt(P)
         self.i = 0; self.cand = None; self.dirn = -1; self.step = 1; self.acc_cur = []; self.acc_c = []
@@ -42,7 +48,7 @@ class ES41:
         self.sv = self.sl = 0.0; self.ni = 0; self.B = 0.0; self.NI0 = 2 * P
         self.aborts = 0; self.resets = 0; self.probes = 0; self.cur = 0
         self.bmode, self.jump, self.cool = bmode, jump, cool; self.jnext = False; self.t = 0; self.cd = {}; self.cdu = {}
-        self.lag, self.lossmem = lag, lossmem; self.use_backoff, self.gate, self.bdir = backoff, gate, bdir; self.prev = 0; self.lm = {}; self.wl = 0.0
+        self.lag, self.lossmem = lag, lossmem; self.use_backoff, self.gate, self.bdir = backoff, gate, bdir; self.rprop, self.seq, self.sigon, self.hk, self.pmax = rprop, seq, sig_online, hk, pmax; self.wn = 0; self.wmv = self.wml = self.wsv = self.wsl = 0.0; self.S = 0.0; self.decide_w = []; self.prev = 0; self.lm = {}; self.wl = 0.0
 
     def _changed(self, w):
         if self.lastw is None: return True
@@ -60,12 +66,19 @@ class ES41:
         self.cur = self.cand if self.cand is not None else self.i
         return self.cur
 
+    def sigJ(self, w):
+        if not self.sigon or self.wn < 2: return None
+        return math.sqrt(w[0] ** 2 * self.wsv / (self.wn - 1) + w[1] ** 2 * self.wsl / (self.wn - 1))
+
     def observe(self, w, mv, ml):
         w = self.lastw if self.wtol > 0 else w                  # with a tolerance, J uses the weights frozen at the last change
         J = lambda tv, tl: w[0] * tv + w[1] * tl
         meas = J(mv, ml); P, n = self.P, self.n
         mixed = self.lag and self.cur == 0 and self.prev != 0
-        if self.cur == 0 and not mixed: self.sv += mv; self.sl += ml; self.ni += 1
+        if self.cur == 0 and not mixed:
+            self.sv += mv; self.sl += ml; self.ni += 1
+            self.wn += 1; dv = mv - self.wmv; self.wmv += dv / self.wn; self.wsv += dv * (mv - self.wmv)
+            dl = ml - self.wml; self.wml += dl / self.wn; self.wsl += dl * (ml - self.wml)
         if self.eps is not None and self.ni >= self.NI0:
             jinf = J(self.sv / self.ni, self.sl / self.ni)
             if self.bmode == "capped" and self.cur == 0 and not mixed: self.B += self.eps * jinf
@@ -92,17 +105,34 @@ class ES41:
                 if self.cool and nxt != 0 and self.cdu.get(nxt, -1) > self.t: return
                 if self.lossmem and self.B < self.lm.get(nxt, 0.0): return
                 if jmp: self.jnext = False
-                self.cand = nxt; self.acc_c = []; self.probes += 1; self.wl = 0.0
+                self.cand = nxt; self.acc_c = []; self.probes += 1; self.wl = 0.0; self.S = 0.0
         else:
             self.acc_c.append(meas)
             abort = self.eps is not None and self.B < 0
-            if abort or len(self.acc_c) >= P:
+            sj = self.sigJ(w); m = 3 * sj / math.sqrt(P) if sj is not None else self.m
+            if self.seq:
+                ref = st.mean(self.acc_cur) if self.acc_cur else meas
+                self.S += meas - ref; h = self.hk * (sj if sj is not None else self.m * math.sqrt(P) / 3)
+                done = abort or self.S > h or self.S < -h or len(self.acc_c) >= self.pmax
+            else:
+                done = abort or len(self.acc_c) >= P
+            if done:
                 d = st.mean(self.acc_c) - st.mean(self.acc_cur) if self.acc_cur else -1
+                if self.seq: d = (2 * m if self.S > h else (-2 * m if self.S < -h else 0.0))
                 if abort: self.aborts += 1; d = -9
-                if d > self.m:
+                self.decide_w.append(len(self.acc_c))
+                if self.rprop:
+                    if d > m:
+                        self.dirn = 1 if self.cand > self.i else -1; self.i = self.cand; self.acc_cur = self.acc_c[:]
+                        self.step = max(1, round(abs(self.step) * 1.5))
+                    else:
+                        if self.lossmem and d < -m: self.lm[self.cand] = max(self.lm.get(self.cand, 0.0), self.wl)
+                        self.dirn = -1 if self.cand > self.i else 1; self.step = max(1, round(self.step * 0.5))
+                    self.cand = None; return
+                if d > m:
                     self.dirn = 1 if self.cand > self.i else -1; self.i = self.cand; self.acc_cur = self.acc_c[:]
                     self.fails = 0; self.backoff = 1
-                elif d >= -self.m and abs(self.cand - self.i) < n - 1 and 0 < self.cand < n - 1:
+                elif d >= -m and abs(self.cand - self.i) < n - 1 and 0 < self.cand < n - 1:
                     self.step = 2 * abs(self.cand - self.i)
                 else:
                     if self.lossmem: self.lm[self.cand] = max(self.lm.get(self.cand, 0.0), self.wl)
@@ -119,6 +149,10 @@ class Beaver:
     value is at least the pressurer's (w_v >= w_l), otherwise inf. No measurement feedback."""
     def __init__(self, n): self.n = n
     def setting(self, w): return self.n - 1 if w[0] >= w[1] else 0
+    def sigJ(self, w):
+        if not self.sigon or self.wn < 2: return None
+        return math.sqrt(w[0] ** 2 * self.wsv / (self.wn - 1) + w[1] ** 2 * self.wsl / (self.wn - 1))
+
     def observe(self, w, mv, ml): pass
 
 
@@ -133,3 +167,6 @@ VERSIONS = {
     "v5-lossmem": dict(bmode="capped", jump=3.0, cool=False, lag=False, lossmem=False, backoff=True, gate=True, bdir=False),
     "v5+lag": dict(bmode="capped", jump=3.0, cool=False, lag=True, lossmem=True, backoff=True, gate=True, bdir=False),
 }
+# v5.1 (final, 2026-12-05): G2 ablation 971170 put lag back (v5 without lag missed the -max(nf, eps) bound in 1 cell, v5+lag in 0;
+# retention 0.74 vs 0.76) and kept lossmem (v5-lossmem missed it in 3 cells). In 971170 the arm named "v5" is the no-lag version.
+VERSIONS["v5.1"] = dict(VERSIONS["v5+lag"])

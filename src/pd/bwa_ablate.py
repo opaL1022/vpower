@@ -28,7 +28,16 @@ ARMS["v5"] = V5
 for k, off in (("lossmem", False), ("jump", None), ("backoff", False), ("gate", False)):
     d = dict(V5); d[k] = off; ARMS[f"v5-{k}"] = d
 ARMS["v5+lag"] = dict(V5, lag=True)
+# coordinator 12-05 (replay only): A = Rprop step (replaces step doubling + backoff), B = sequential test (replaces fixed P),
+# both with the controller's own online sigma.
+ARMS["v5+sig"] = dict(V5, sig_online=True)
+ARMS["v5+A"] = dict(V5, rprop=True, backoff=False, sig_online=True)
+ARMS["v5+B"] = dict(V5, seq=True, sig_online=True)
+ARMS["v5+A+B"] = dict(V5, rprop=True, backoff=False, seq=True, sig_online=True)
 ARMS["core"] = dict(bmode="capped", jump=None, cool=False, lag=False, lossmem=False, backoff=False, gate=False, bdir=False)
+
+
+CONV = []; DEC = []
 
 
 def synthetic(opts, nw, seeds, sig=0.02):
@@ -44,12 +53,15 @@ def synthetic(opts, nw, seeds, sig=0.02):
             Jr = [sum(E.J(w, T.at(j)) for w in wt) for j in range(n)]; Jc = Jr[0]; og = max(Jr) / Jc - 1
             sj = st.mean(sig * math.hypot(*w) for w in wt)
             nf = 2 * math.sqrt(2) * sj / math.sqrt(nw) / (Jc / nw)
-            g = []
+            g = []; orc = max(range(n), key=lambda j: Jr[j])
             for s in range(seeds):
-                rng = random.Random(s); c = ES41(n, sig=sig, eps=EPS, **opts)
-                o = V.drive(c, wt, lambda k, r: (T.at(r)[0] + rng.gauss(0, sig), T.at(r)[1] + rng.gauss(0, sig)),
-                            lambda k, r, w: E.J(w, T.at(r)))
-                g.append(sum(o) / Jc - 1)
+                rng = random.Random(s); c = ES41(n, sig=sig, eps=EPS, **opts); o = []; conv = None
+                for k, w in enumerate(wt):
+                    r = c.setting(w); o.append(E.J(w, T.at(r)))
+                    c.observe(w, T.at(r)[0] + rng.gauss(0, sig), T.at(r)[1] + rng.gauss(0, sig))
+                    if conv is None and c.i == orc and c.cand is None: conv = k + 1
+                g.append(sum(o) / Jc - 1); DEC.extend(c.decide_w)
+                if tk in ("eq", "Dhi", "Phi") and og > 0.01: CONV.append(conv if conv is not None else nw)
             if min(g) < -max(nf, EPS): viol.append((round(min(g) * 100, 2), round(nf * 100, 2), v, fam, tk))
             if min(g) < worst[0]: worst = (min(g), f"{v}|{fam} {tk}")
             if og > 0.01: rets.append(st.median(g) / og)
@@ -73,7 +85,9 @@ def main():
     print(f"# bwa_ablate: eps {EPS}; criterion gain >= -max(nf, eps) in every cell/seed; cut if bound kept and retention drop < 0.02 vs full")
     base = None
     for arm in a.arms.split(","):
-        o = ARMS[arm]; s4 = synthetic(o, 400, a.seeds); s20 = synthetic(o, 2000, a.seeds); tr = trace(o)
+        o = ARMS[arm]; CONV.clear(); DEC.clear(); s4 = synthetic(o, 400, a.seeds)
+        conv = (st.mean(CONV), st.median(CONV), sum(1 for x in CONV if x >= 400)) if CONV else (0, 0, 0); dec = st.mean(DEC) if DEC else 0
+        s20 = synthetic(o, 2000, a.seeds); tr = trace(o)
         if arm == "full": base = (s4["ret"], s20["ret"], tr["ret"])
         d = (s4["ret"] - base[0], s20["ret"] - base[1], tr["ret"] - base[2]) if base else (0, 0, 0)
         bound = not (s4["viol"] or s20["viol"] or tr["viol"])
@@ -81,7 +95,9 @@ def main():
         print(f"== {arm:9s} syn400: viol {len(s4['viol'])} ret {s4['ret']:.3f} ({d[0]:+.3f}) worst {s4['worst']} | "
               f"syn2000: viol {len(s20['viol'])} ret {s20['ret']:.3f} ({d[1]:+.3f}) worst {s20['worst']} | "
               f"trace: viol {len(tr['viol'])} ret {tr['ret']:.3f} ({d[2]:+.3f}) -> bound {'kept' if bound else 'BROKEN'}"
-              + ("" if arm == "full" else f", {'CUT' if cut else 'keep'}"), flush=True)
+              + ("" if arm == "full" else f", {'CUT' if cut else 'keep'}")
+              + f"\n            syn400 convergence to the oracle rung (constant-weight cells with oracle > 1 %): mean {conv[0]:.1f} windows, median {conv[1]:.0f}, never {conv[2]}; "
+                f"windows per probe decision {dec:.2f}", flush=True)
         for x in (s4["viol"] + s20["viol"])[:6]: print(f"      synthetic violation: gain {x[0]:+.2f}% nf {x[1]:.2f}% {x[2]}|{x[3]} {x[4]}")
         for x in tr["viol"][:6]: print(f"      trace violation: gain {x[0]:+.2f}% nf {x[1]:.2f}% {x[2]}")
 

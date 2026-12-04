@@ -500,7 +500,7 @@ if os.environ.get("VP_BWA") == "1":
             ref = (FillTable.load(os.environ["VP_BWA_TREF"], float(os.environ.get("VP_BWA_TREF_ALPHA", "0.2"))) if FILL
                    else RefTable.load(os.environ["VP_BWA_TREF"]))
             _log(f"reference table {os.environ['VP_BWA_TREF']}: decode bs {ref.dk[0]}..{ref.dk[-1]} ({len(ref.dk)}), "
-                 f"prefill ntok {ref.pk[0]}..{ref.pk[-1]} ({len(ref.pk)})")
+                 f"prefill ntok {ref.pk[0]}..{ref.pk[-1]} ({len(ref.pk)}), mode {'fill' if FILL else 'static'}")
         except Exception as e:
             _log(f"WARNING: no reference table ({e!r}): T is not formed, nothing observed")
         MINB = float(os.environ.get("VP_BWA_MIN_BUSY_MS", "5"))

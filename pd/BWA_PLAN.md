@@ -387,6 +387,17 @@
   - ∞ 階什麼都不發，所以開銷是 0。
   - duty 涵蓋整層（graph 片段加 attention），不只 MoE。
   - pyhook43 預設用這個；MoE 節點版只留作對照。
+- **12-05 G3 準備現況（S0＋S1 完成，S2 serving smoke 未送）**
+  - `src/pyhook43/sitecustomize.py`：用 exec 載入 pyhook41（不改它），再加三樣東西：
+    - 層級 pacing；
+    - 完成事件計數（decode 每步、prefill 每層）；
+    - ES8 控制器執行緒，接在 pdpriogo 臂上。
+  - 登入節點的 import 乾跑通過。
+  - **待使用者決定**
+    1. SM 軸：每個 SM 階各 capture 一份 prefill graph（記憶體 × 階數），或 serving 只用頻寬軸。只用頻寬軸時，梯子變成 [pmoe…pm40]、origin＝index 0，C2 形同無效；G2 的 part／pm@64s 收益（fb、s8x4｜pmoe）不能直接搬過來。
+    2. 換階延遲：host 超前整次 prefill（M5c）。可選「總是發」（+1.88%）或限制超前。
+    3. 小 prefill 的 duty 偏差：校準 f，或梯子改用實測排序。
+    4. 窗口 50 ms、σ 要在 serving 重量；10 ms 的 microbench 參數不能直接用。
 
 **控制器接進 serving 要做的事**
 1. 每個 10 ms 窗口的進度計數：

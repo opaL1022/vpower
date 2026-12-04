@@ -6710,3 +6710,37 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
   - 對照：s8x4 的 |T_var − T_base| ≤ 0.02。
 - **SU**：本輪上限 0.5。smoke 和正式合成一個 job，是為了省掉第二次約 100 s 的建置與健康檢查。預期約 150 s ≈ 0.42 SU；`--time 00:04:00`，最壞 0.67 SU。
 - **出乎預期就停下回報**：例如 s8x4 對照動了、max 版本反而更差、或讀回值正確但完全沒作用。
+
+**結果 971459（hgpn003，1:55，0.32 SU）：第 1 段 smoke 觸發登記的停止條件，沒有跑正式段**
+- 屬性設定與讀回都正常：max 實例 carveout＝100，dsm／base 是 −1（沒有偏好）。閘門 4,040（−0.1%）。10 個施壓者都跑完。
+- **停止原因**：【已證】inf_max 單跑速率只有 base 的 0.936（> 5%）。把 carveout 設成最大 smem，L1 只剩很少，純串流讀取就變慢 6.4%。meml_max、dsm 都在 5% 以內。照登記停下。本輪剩 0.18 SU，不夠再送一個 job（約 0.3），所以沒有重跑。
+- **smoke 段的觀察**（1 個 pass、每臂 0.15 s、探針 10 次。只能當方向，不當正式結論，標【smoke】）：
+
+| 施壓者 | T s8x4 | T v6 | T moe | 等待 v6（µs） | 等待 moe（µs） |
+|--|--|--|--|--|--|
+| none | 0.999 | 1.002 | 1.001 | 4 | 4 |
+| occ_str／_max／_dsm | 0.896／0.746／0.775 | 0.962／0.962／0.906 | **0.290／0.770／0.866** | 153／**4**／134 | 147／**4**／117 |
+| meml／_max／_dsm | 0.566／0.637／0.546 | 0.538／0.517／0.522 | 0.366／0.369／0.433 | 164／**4**／134 | 87／**4**／29 |
+| inf／_max／_dsm | 0.316／0.378／0.354 | 0.361／0.460／0.364 | 0.325／0.324／0.335 | 153／**7**／132 | 131／**11**／138 |
+
+- 判讀【smoke】
+  - (1) **等排程的現象確實是 carveout**：三種施壓者設成最大 carveout 後，v6／moe 探針的等待都從 87～164 µs 掉到 4～11 µs，和 none 一樣。
+  - (2) **但只有 occ_str 時，等待才是 moe 的主要損失**：occ_str 下 moe 從 0.290 回到 0.770。inf／meml 下等待消失了，moe 的 T 卻沒變（0.324／0.369）。所以 moe｜串流的損失主要是 DRAM／排隊，不是 carveout。干擾分解節「moe｜串流＝駐留」的判斷，**只適用於 occ_str 這個單一施壓者**；把它推到真的串流施壓者上要撤回。真串流下的主要來源改為 DRAM＋延遲（meml 單獨 0.366）。
+  - (3) **副作用**：最大 carveout 讓 L1 變小，不用 smem 的工作會變慢。施壓者自己變慢（inf −6.4%）。和它同 SM 的 s8x4 也變慢：occ_str 下 s8x4 從 0.896 變 0.746，s8x4 對照「動了」。inf 系列 s8x4 的 T 上升（0.316 → 0.378），可能只是施壓者自己變慢、搶得比較少。
+  - (4) dsm（8 KB）沒有消除探針等待，但 occ_str_dsm 下 moe 是 0.866【smoke】。探針用的是近似足跡（110 KB），和真的 moe kernel 不一定一樣，這一格不解讀。
+
+**真實 serving kernel 的 smem／carveout 設定（0 SU 讀碼，nano4 上的 sglang venv）**
+- **Triton（fused_moe 等）**：【已證，讀碼 `triton/backends/nvidia/driver.c` 約 197～208 行】kernel 的 shared > 48 KB 時，會呼叫 `cuFuncSetCacheConfig(CU_FUNC_CACHE_PREFER_SHARED)`，也就是偏好大 smem，並把 max dynamic smem 設到上限。≤ 48 KB 的 Triton kernel 不設偏好。所以 pmoe（每 SM 2 個、約 100 KB）本身就是大 carveout。這和干擾分解裡 pmoe 系列施壓者幾乎不讓受害者等排程（+4～20 µs）一致。
+- **FlashInfer**（prefill_sm90、batch_pod、decode）：【已證，讀碼】只設 `cudaFuncAttributeMaxDynamicSharedMemorySize`，沒有設 carveout 偏好。
+- **FA3**（`sgl_kernel/flash_ops`）、**DeepGEMM**（`deep_gemm/_C.so`）：只有二進位。符號裡看得到 `cudaFuncSetAttribute`／`cuFuncSetAttribute`＋`cuLaunchKernelEx`，但看不到設的是哪個屬性。【推論】依上游原始碼，兩者都只設 max dynamic smem，不設 carveout。
+- **sglang 本身**：沒有設定 carveout。只有 `cuda_graph_dedup_mixin.py` 在比較 graph 節點時讀 launch 屬性 `sharedMemCarveout`。
+- **smem 用量**：只有 v6 66.5 KB、fused_moe 每 SM 2 個（約 100 KB 級，舊 ncu）是量過的。FA3／DeepGEMM 的 Hopper TMA 管線通常是 150～227 KB【推論，未量】。要精確值要用 ncu 的 launch 屬性，這次沒有花 SU。
+- **對 serving 的推估**【推論】
+  - 大 smem 的 kernel（attention、GEMM、MoE）launch 時，driver 會配大 carveout。不用 smem 的小 kernel（RMSNorm、activation、量化、rope、elementwise，以及 ≤ 48 KB 的 Triton kernel）不設偏好。
+  - 所以 decode 的大 smem kernel 落到被 prefill 的小 kernel 佔著的 SM 時，會發生重設等待。等待約等於那些 block 的剩餘壽命，在 serving 裡通常是 µs 級，比 microbench 的 100～300 µs 小很多。
+  - microbench 的等待那麼大，是因為 yk_rl／occ 的 block 活 240 µs 而且不用 smem。**真正會讓等待變大的是長壽命、不用 smem 的 kernel**，例如 custom all-reduce 這類在等對方的通訊 kernel，或 persistent kernel。單卡 PD 用不到 all-reduce。
+- **對過去結果的意涵**：G1／G1b／G2 的串流施壓者 yk_rl 正是長壽命、不用 smem，所以 v6／moe 受害者的數字裡含有一點 serving 不一定有的 carveout 等待。依 (2)，對 T 的影響主要只在 occ 類施壓者身上。inf／meml 下等待消失了 T 也幾乎不變，只有 v6｜inf 從 0.361 到 0.460【smoke】，可能有一部分。
+
+**下一輪建議（未送）**
+- 若要正式數字：放寬或移除「max 版本速率差 ≤ 5%」這條停止條件。改成同時用 _max 的單跑速率重算 T_l，或另加一臂 inf_max 限速到 base 速率，讓劑量相同。約 0.35 SU。
+- 給 BWA 的旋鈕：不要用「施壓者設最大 carveout」，因為 L1 縮小會傷不用 smem 的工作。比較好的是讓施壓者的 block 壽命變短（切小 grid），等待就跟著變短。

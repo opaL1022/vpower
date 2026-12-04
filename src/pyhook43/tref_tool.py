@@ -15,6 +15,7 @@ import sys
 from bwa_tref import RefTable, window_T
 
 NL = 48
+MINP = 40
 
 
 def rows(path):
@@ -49,7 +50,7 @@ def build(sl, phf, out):
             for n, ms in r["l"]:
                 pre.setdefault(n, []).append(ms)
     D = {b: S.median(v) for b, v in dec.items() if len(v) >= 5 and b > 0}
-    P = {n: S.median(v) for n, v in pre.items() if len(v) >= 40 and n > 0}
+    P = {n: S.median(v) for n, v in pre.items() if len(v) >= MINP and n > 0}
     meta = dict(src="even solo windows of D / P", n_dec={b: len(dec[b]) for b in D}, n_pre={n: len(pre[n]) for n in P},
                 dropped_dec={b: len(v) for b, v in dec.items() if b not in D}, dropped_pre={n: len(v) for n, v in pre.items() if n not in P})
     json.dump(dict(dec=D, pre=P, meta=meta), open(out, "w"), indent=1)

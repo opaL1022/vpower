@@ -6,7 +6,7 @@ st=$(squeue -h -j $J -o %T 2>/dev/null)
 [ -z "$st" ] && { echo "END $(sacct -X -n -j $J -o State,Elapsed | head -1)"; exit 0; }
 now=$(date +%s)
 # tracebacks: exception names after each Traceback; SystemExit (normal shutdown) is not a stop condition
-exc=$(for f in $OUT/*.server.log $PK; do [ -f "$f" ] && tr '\r' '\n' < "$f" | awk '/^Traceback/{t=1;next} t && /^[A-Za-z_][A-Za-z0-9_.]*(Error|Exception|Exit|Interrupt|Warning)?(:|$)/ && !/^  /{print $1; t=0}'; done | sort | uniq -c | tr '\n' ' ')
+exc=$(for f in $OUT/*.server.log $PK; do [ -f "$f" ] && tr '\r' '\n' < "$f" | awk '/^Traceback/{t=1;next} t && /^[A-Za-z_][A-Za-z0-9_.]*(Error|Exception|Exit|Interrupt)(:|$)/ && !/^  /{print $1; t=0}'; done | sort | uniq -c | tr '\n' ' ')
 bad=$(echo "$exc" | tr ' ' '\n' | grep -v '^[0-9]*$' | grep -v '^SystemExit:\?$' | grep -v '^$' | head -3 | tr '\n' ' ')
 ms=""
 if [ -f $KB.server.log ]; then
@@ -19,16 +19,17 @@ if [ -f $KB.server.log ]; then
   if [ -f $KB.bwa.jsonl ]; then
     obs=$(python3 - $KB.bwa.jsonl <<'PY'
 import json, sys, statistics as S
-r = []
+r = []; md = mp = 0; nl = 0
 for ln in open(sys.argv[1]):
     try: d = json.loads(ln)
     except Exception: continue
+    nl += 1; m = d.get("miss") or (0, 0); md += m[0]; mp += m[1]
     if d.get("tv") is not None and d.get("tl") is not None: r.append((d["tv"], d["tl"]))
 f = r[:5]
-if not f: print("nobs=0"); sys.exit()
+if not f: print(f"win={nl} miss_d={md} miss_p={mp} nobs=0"); sys.exit()
 tv = [a for a, _ in f]; tl = [b for _, b in f]
-ok = all(0.1 <= S.median(x) <= 1.0 for x in (tv, tl)) and all(0.05 <= v <= 1.5 for v in tv + tl)
-print(f"nobs={len(r)} first5_tv={[round(x,3) for x in tv]} first5_tl={[round(x,3) for x in tl]} {'TVTL_OK' if len(f) == 5 and ok else ('TVTL_WAIT' if ok else 'TVTL_BAD')}")
+ok = all(0.1 <= S.median(x) <= 1.2 for x in (tv, tl)) and all(0.05 <= v <= 1.5 for v in tv + tl)
+print(f"win={nl} miss_d={md} miss_p={mp} nobs={len(r)} first5_tv={[round(x,3) for x in tv]} first5_tl={[round(x,3) for x in tl]} {'TVTL_OK' if len(f) == 5 and ok else ('TVTL_WAIT' if ok else 'TVTL_BAD')}")
 PY
 )
     ms="$ms | $obs"

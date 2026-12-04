@@ -271,6 +271,7 @@ class Simple:
 
     def observe(self, q, td, tp):
         side, cap = self.T.v[q][3], self.T.v[q][4]
+        if side == "D": return                  # D capped: 1 - T_D also contains its own min(1, c/d) factor -> not a beta_D sample
         xP = cap if side == "P" else (self.xP0 if side == "none" else tp * self.t.p_alone)
         self.sxy += xP * (1 - td); self.sxx += xP * xP                       # online regression through the origin
 
@@ -341,9 +342,11 @@ def main_v21(a):
 
 def main_simple(a):
     truth, prior = build(); TR = ["eq", "Dhi", "Phi", "sw50", "sw200"]
-    V = [("oracle", "oracle"), ("simple", "simple"), ("v1", "v1"), ("bvmin", "bvmin"), ("bvstop", "bvstop")]
+    V = [("oracle", "oracle"), ("simple", "simple"), ("simple", "simple f.25"), ("v1", "v1"), ("bvmin", "bvmin"), ("bvstop", "bvstop")]
     print(f"# BWA G0 single-parameter controller replay: {NW} windows x {WIN_MS} ms, seeds {a.seeds}, gain {a.gain}, floor {a.floor} x free rate")
     print("# controller decides with the LINEAR value (w_i T_i); J reported for both objectives (lin primary, log for reference)")
+    print("# oracle = best FIXED phi per cell, unconstrained (no floor) -> 'vs oracle' is not like-for-like for a floored controller;")
+    print("# weights are exogenous trajectories here: the w = L/SLO feedback loop is NOT exercised by this replay")
     lose = []
     for nm in truth:
         pt, pp = truth[nm], prior[nm]
@@ -357,13 +360,14 @@ def main_simple(a):
                     rs = []
                     for sd in range(a.seeds):
                         Jf, _, _ = run(pt, pp, obj, wt, "free", sd)
-                        Jc, f0, ph = run(pt, pp, obj, wt, ctrl, sd, oracle_phi=oq, simple_gain=a.gain, simple_floor=a.floor)
+                        Jc, f0, ph = run(pt, pp, obj, wt, ctrl, sd, oracle_phi=oq, simple_gain=a.gain,
+                                         simple_floor=(0.25 if lab.endswith("f.25") else a.floor))
                         Jo, _, _ = run(pt, pp, obj, wt, "oracle", sd, oracle_phi=oq)
                         rs.append((summarize(obj, wt, Jc, Jf), summarize(obj, wt, Jc, Jo), f0, st.mean(ph[NW // 2:]) - pt.phi_free))
                     m = [st.median([r[i] for r in rs]) for i in range(4)]; lo = min(r[0] for r in rs)
                     if lo < -0.005 and ctrl != "oracle": lose.append((obj, nm, tk, lab, lo))
                     extra = f"  dphi {m[3]:+.3f}" if tk == "eq" else ""
-                    print(f"   {obj} {tk:5s} {lab:7s} vs free {m[0]*100:+6.2f}% (min {lo*100:+6.2f}%)  vs oracle {m[1]*100:+6.2f}%  uncapped {m[2]:.2f}{extra}")
+                    print(f"   {obj} {tk:5s} {lab:11s} vs free {m[0]*100:+6.2f}% (min {lo*100:+6.2f}%)  vs oracle {m[1]*100:+6.2f}%  uncapped {m[2]:.2f}{extra}")
     print("\n== cells below free by > 0.5% in some seed")
     for x in lose: print(f"   {x}")
     if not lose: print("   none")

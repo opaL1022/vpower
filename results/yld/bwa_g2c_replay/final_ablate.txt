@@ -1,0 +1,27 @@
+# bwa_final_ablate (1-trace episodes); base = {'lad': 'end', 'feed': 'A', 'jump': 1.2, 'eps': 0.0005, 'kind': 'es5'}
+
+| variant | retention all (median／mean) | eq | Dhi | fb | fails (eq/Dhi/fb/Phi) | Phi gain median | conv median eq/Dhi | failing cells |
+|--|--|--|--|--|--|--|--|
+| final | 0.83／0.76 | 0.79 | 0.87 | 0.78 | 1/0/0/0 | +0.00% | 13/13 | s8x4|stream eq -0.05%/nf0.03 |
+| -lossmem | 0.83／0.77 | 0.79 | 0.87 | 0.78 | 2/0/1/0 | +0.00% | 13/13 | v6_128|pmoe eq -0.06%/nf0.05; v6_128|pmoe fb -0.06%/nf0.05 |
+| -lag | 0.83／0.77 | 0.80 | 0.88 | 0.79 | 3/0/1/0 | +0.00% | 12/12 | s8x4|stream eq -0.06%/nf0.03; v6_128|pmoe eq -0.06%/nf0.05; v6_128|pmoe eq -0.07%/nf0.05; v6_128|pmoe fb -0.06%/nf0.05 |
+| eps0.001 | 0.83／0.77 | 0.79 | 0.87 | 0.78 | 7/0/3/0 | +0.00% | 13/13 | s8x4|stream eq -0.06%/nf0.04; s8x4|stream eq -0.09%/nf0.04; s8x4|stream eq -0.10%/nf0.03; v6_128|pmoe eq -0.10%/nf0.05; v6_128|pmoe eq -0.11%/nf0.05; v6_128|pmoe eq -0.48%/nf0.43; v6_128|pmoe fb -0.10%/nf0.05; v6_128|pmoe fb -0.10%/nf0.06 |
+| +sprt6 | 0.90／0.83 | 0.87 | 0.93 | 0.90 | 0/0/0/0 | +0.00% | 11/10 |  |
+| +rprop | 0.45／0.42 | 0.21 | 0.58 | 0.51 | 2/0/0/0 | +0.00% | 13/13 | s8x4|stream eq -0.05%/nf0.03; s8x4|stream eq -0.06%/nf0.04 |
+| +cool | 0.85／0.78 | 0.79 | 0.89 | 0.81 | 1/0/0/0 | +0.00% | 13/13 | s8x4|stream eq -0.05%/nf0.03 |
+| -backoff | 0.47／0.42 | 0.21 | 0.58 | 0.49 | 0/0/0/0 | +0.00% | 13/13 |  |
+| -gate | 0.83／0.76 | 0.79 | 0.87 | 0.78 | 1/0/0/8 | -0.06% | 13/13 | moe_128|pmoe Phi -0.23%/nf0.08; moe_128|pmoe Phi -0.23%/nf0.09; moe_128|pmoe Phi -0.25%/nf0.12; moe_128|pmoe Phi -0.25%/nf0.13; s8x4|stream Phi -0.05%/nf0.04; s8x4|stream Phi -0.06%/nf0.04; s8x4|stream eq -0.05%/nf0.03; v6_128|pmoe Phi -0.06%/nf0.05 |
+| sprt6-lossmem | 0.90／0.83 | 0.87 | 0.93 | 0.90 | 2/0/1/0 | +0.00% | 11/10 | v6_128|pmoe eq -0.06%/nf0.05; v6_128|pmoe fb -0.06%/nf0.05 |
+| sprt6-lag | 0.91／0.84 | 0.88 | 0.94 | 0.91 | 2/0/1/0 | +0.00% | 10/9 | v6_128|pmoe eq -0.06%/nf0.05; v6_128|pmoe eq -0.07%/nf0.05; v6_128|pmoe fb -0.06%/nf0.05 |
+| sprt6+cool | 0.92／0.84 | 0.87 | 0.94 | 0.92 | 0/0/0/0 | +0.00% | 11/10 |  |
+| b(GPU now) | 0.56／0.47 | 0.79 | 0.74 | 0.15 | 1/0/0/0 | +0.00% | 13/13 | s8x4|stream eq -0.05%/nf0.03 |
+| beaver(A) | 1.00／0.72 | 0.28 | 1.00 | 0.83 | 10/0/0/0 | +0.00% | 1/1 | moe_128|pmoe eq -1.09%/nf0.13; moe_128|pmoe eq -1.19%/nf0.12; s8x4|stream eq -3.26%/nf0.04; s8x4|stream eq -3.70%/nf0.03; s8x4|stream eq -3.70%/nf0.04; s8x4|stream eq -3.82%/nf0.04; v6_128|pmoe eq -6.23%/nf0.43; v6_128|pmoe eq -7.43%/nf0.05; v6_128|pmoe eq -7.43%/nf0.14; v6_128|pmoe eq -7.47%/nf0.05 |
+| beaver(live) | 0.36／0.54 | 0.28 | 1.00 | 0.27 | 10/0/3/0 | +0.00% | 1/1 | moe_128|pmoe eq -1.09%/nf0.13; moe_128|pmoe eq -1.19%/nf0.12; s8x4|stream eq -3.26%/nf0.04; s8x4|stream eq -3.70%/nf0.03; s8x4|stream eq -3.70%/nf0.04; s8x4|stream eq -3.82%/nf0.04; v6_128|pmoe eq -6.23%/nf0.43; v6_128|pmoe eq -7.43%/nf0.05; v6_128|pmoe eq -7.43%/nf0.14; v6_128|pmoe eq -7.47%/nf0.05; v6_128|pmoe fb -0.16%/nf0.05; v6_128|pmoe fb -0.16%/nf0.06 |
+
+== per pair, fb (mean gain over truths): oracle | variants
+   s8x4|stream oracle +28.8%: final +25.2  -lossmem +25.2  -lag +25.3  eps0.001 +25.2  +sprt6 +26.9  +rprop +16.7  +cool +25.8  -backoff +16.7  -gate +25.2  sprt6-lossmem +26.9  sprt6-lag +27.1  sprt6+cool +27.1  b(GPU now) +4.0  beaver(A) +28.8  beaver(live) +11.1
+   s8x4|pmoe oracle +14.8%: final +11.9  -lossmem +11.9  -lag +11.9  eps0.001 +11.9  +sprt6 +12.3  +rprop +9.4  +cool +12.0  -backoff +9.3  -gate +11.9  sprt6-lossmem +12.3  sprt6-lag +12.3  sprt6+cool +12.4  b(GPU now) +2.5  beaver(A) +9.6  beaver(live) +3.1
+   v6_128|stream oracle +22.7%: final +19.6  -lossmem +19.6  -lag +19.7  eps0.001 +19.6  +sprt6 +21.2  +rprop +12.1  +cool +20.1  -backoff +12.1  -gate +19.6  sprt6-lossmem +21.2  sprt6-lag +21.3  sprt6+cool +21.3  b(GPU now) +3.9  beaver(A) +22.7  beaver(live) +7.7
+   v6_128|pmoe oracle +15.3%: final -0.0  -lossmem -0.1  -lag -0.1  eps0.001 -0.1  +sprt6 -0.0  +rprop -0.0  +cool -0.0  -backoff -0.0  -gate -0.0  sprt6-lossmem -0.1  sprt6-lag -0.1  sprt6+cool -0.0  b(GPU now) -0.1  beaver(A) +0.0  beaver(live) -0.2
+   moe_128|stream oracle +35.1%: final +26.8  -lossmem +26.8  -lag +27.0  eps0.001 +26.8  +sprt6 +31.8  +rprop +3.0  +cool +28.5  -backoff +3.0  -gate +26.8  sprt6-lossmem +31.8  sprt6-lag +32.0  sprt6+cool +32.2  b(GPU now) +9.3  beaver(A) +35.0  beaver(live) +11.9
+   moe_128|pmoe oracle +10.1%: final +7.7  -lossmem +7.7  -lag +7.7  eps0.001 +7.7  +sprt6 +8.9  +rprop +4.9  +cool +7.8  -backoff +4.2  -gate +7.7  sprt6-lossmem +8.9  sprt6-lag +8.9  sprt6+cool +9.0  b(GPU now) +0.8  beaver(A) +6.0  beaver(live) +1.4

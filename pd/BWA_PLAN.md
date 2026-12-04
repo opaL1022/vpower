@@ -265,3 +265,4 @@
 
   上面三點都要在 G2／G3 有數據才能寫。不要主張「第一個 GPU 頻寬節流／只在重疊時節流／依 slack 調頻寬」（survey §9.6）。
 - 詳見 `docs/same-gpu-pd-survey.md` §9（2026-12-04 新穎度查核）。
+- **控制器≈TCP 擁塞控制**（survey §9.8，2026-12-05）：【部分有人做】——控制器形狀借自 PCC Vivace／Proteus（效用＋配對 probe＋同向加速步長；Proteus primary／scavenger＝依價值讓出），記憶體頻寬回授節流有硬體 source throttling 與 hostCC（MBA）；GPU 軟體層、SLO 價值效用的組合沒找到。報告要主動引 PCC，SPRT／Rprop 不夠當貢獻。

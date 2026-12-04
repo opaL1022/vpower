@@ -900,3 +900,128 @@ web：`GPU binary rewriting closed-source kernels cuBLAS throttle memory bandwid
 - 只用 web search 與 arXiv API；沒查 IEEE Xplore／ACM DL 全文索引，也沒逐一翻 RTSS、EMSOFT、ECRTS 目錄；專利沒用 USPTO 全文檢索。
 - FGPU 只讀摘要；GPUguard、HePREM、MemPol、Dai HPCA'18、EMBA、2508.20274 只有搜尋摘要；Beaver 沒有逐段讀完（評估節只讀命中段）。
 - Caladan、Twig 未查；Intel 兩件專利的 claim 未讀完。
+
+### 9.8 追加查核（2026-12-05）：BWA 控制器 ≈ TCP 擁塞控制？
+
+> 原指示稱「§9.1」，但 §9.1 已是「結論先講」，為免編號衝突改編為 9.8。
+> 類比對照：token bucket＝pacing；試一檔量 J＝BBR／PCC probe；一步跳最低檔＝slow start；失敗減半＝乘法減少；w＝延遲／SLO＝delay-based 訊號；預計加 Rprop 步長與 SPRT 序貫判定。
+> 標記同 §9。閱讀由兩個子代理做（GPU／CPU 記憶體的擁塞控制；泛化擁塞控制＋PCC 效用爬坡），原文 URL 照列。
+
+#### 9.8.1 結論
+
+「**TCP 式擁塞控制用於 GPU 多租戶記憶體頻寬、目標是 SLO 價值的效用**」：**【部分有人做】（各零件都有先例，組合針對性搜尋沒找到）**。
+
+| 零件 | 判定 | 最接近 |
+|--|--|--|
+| 以擁塞控制思路分配**記憶體頻寬**（軟體） | 【有人做】，但在 CPU／host 側 | hostCC（SIGCOMM'23）用 Intel MBA 壓 host-local 記憶體流量，作為網路擁塞控制的一環 |
+| 硬體 source throttling（GPU／多核，回授調注入率） | 【有人做】，而且明確自稱 congestion control | DYNCTA（PACT'13）、CM-BAL（MICRO'14）、HAT（SBAC-PAD'12）、Nychis SIGCOMM'12、FST（ASPLOS'10）、Rai & Chaudhuri HCW'17 |
+| 把 **AIMD（乘法減少）** 套到記憶體頻寬 | 針對性搜尋沒找到 | 讀到的控制律全是門檻式 ±1、AIAD、多段步長或「一次全放」；Linux resctrl `mba_sc` 兩個方向都是加性 |
+| **GPU 軟體層**（kernel／runtime）的速率型擁塞控制 | 針對性搜尋沒找到 | 只有 Beaver 的開關閘門（§9.3），以及 SGDRC 的空間切分 |
+| 直接量效用、線上爬坡（PCC 式）用在**非網路資源** | 針對性搜尋沒找到（只有搜尋摘要級的 cache 分割先例） | GPA（Hasenplaugh，TACO'12，梯度式 cache 分割）【搜尋摘要，未查證】；CLITE（HPCA'20，Bayesian optimization） |
+| 每個租戶價值不同的效用（權重／保底＋scavenger） | 【有人做】，在網路／儲存 | PCC Vivace 的 c_i、PCC Proteus 的 primary／scavenger／hybrid、PARDA 的 β_i |
+| 用 SPRT 判定 probe 勝負 | 讀到的 PCC 三篇都沒有用（它們用重複配對＋一致性或多數決） | — |
+
+一句話：**控制器的「形狀」不新**（PCC Vivace 幾乎就是「量效用＋配對 probe＋有限差分梯度＋同向加速步長」），
+**記憶體頻寬的回授節流也不新**（硬體 source throttling、hostCC）；能主張的是**把 PCC 式效用爬坡搬到 GPU 租戶之間的軟體 kernel 內 pacing，效用是 SLO 價值加權的 Σ w log T**。
+報告裡應該**主動**說「控制器借自 PCC Vivace／Proteus」，不要讓評審自己對上。
+
+#### 9.8.2 最接近的三篇與差異
+
+1. **PCC Vivace**（NSDI'18）【原文：命中段落】https://www.usenix.org/system/files/conference/nsdi18/nsdi18-dong.pdf
+   - 效用（Eq. 1）：`u = x^t − b·x·dRTT/dT − c·x·L`（0<t<1，凹，有 no-regret 與收斂保證）；把各 sender 的 c_i 設成 C/x_i* 可以指定平衡點分配。
+   - probe：連續兩個 MI 試 r(1+ε)、r(1−ε)，`γ = (u1 − u2)/(2εr)`，Δr = θ0·γ。
+   - **confidence amplifier**：連續 τ 次同向，θ = m(τ)θ0；方向反轉 τ 歸零（Rprop 式，但反轉時是重置，不是乘縮小係數）。
+   - **dynamic change boundary**：單步上限 ωr，連續撞上限時 ω = ω0 + k·δ（ω0=0.05、δ=0.1）。
+   - 異常量測（送快反而 loss 低）就重跑同一對，兩次一致才平均梯度；MI 逾時就把 rate 減半（＝BWA 的「失敗減半」）。
+   - **差異**：每個 sender 各自優化自己的效用（分散式），BWA 是集中式的 Σ wᵢ log Tᵢ；資源是網路鏈路，不是 GPU DRAM；沒有「轉移有損 η」。
+2. **PCC Proteus**（SIGCOMM'20）【原文：命中段落】https://par.nsf.gov/servlets/purl/10309388
+   - primary：`u_P = x^t − b·x·max(0, dRTT/dt) − c·x·L`；scavenger：`u_S = u_P − d·x·σ(RTT)`（RTT 標準差當競爭指標）；
+     hybrid：低於門檻用 u_P、高於用 u_S，「no explicit switch in the control algorithm; it happens implicitly, simply by comparing utility values」。
+   - 噪音：Vivace 每個決策「tries a pair of sending rates (in random order) twice」，Proteus 改成三次多數決。
+   - **和 BWA 的對應**：hybrid 就是「低於保底當主要、高於保底讓出」——等同 BWA 的 wᵢ(SLO 餘裕)：有餘裕的租戶變成 scavenger。這是「依價值讓頻寬」最直接的網路先例，**必引**。
+3. **hostCC**（SIGCOMM'23）【原文：摘要＋命中段落】https://www.cs.cornell.edu/~saksham/assets/pdf/hostcc.pdf
+   - 訊號：IIO buffer occupancy 對門檻（I_T=70）＋PCIe 頻寬對目標（B_T=80 Gbps），sub-µs 取樣；四種 regime 決定 host-local 流量的 MBA level（0–4）升降，同時用 ECN 回饋給 DCTCP。
+   - 致動器：「MBA alters the rate at which any CPU core can generate memory traffic by introducing additional latency to every read/write request that observes an L2 cache miss」；一次 MSR 寫入約 22 µs。
+   - 原文的 AIMD 指的是網路端：「relies on the AIMD-style mechanisms used in network congestion control protocols」；MBA level 本身的步長法則**沒找到**。
+   - **差異**：CPU／PCIe，目標是網路頻寬保證 B_T，不是效用也不是 SLO；門檻式控制、沒有 probe。是「記憶體頻寬是擁塞控制的一環」唯一明確的先例。
+
+#### 9.8.3 GPU：硬體 vs 軟體
+
+| 工作 | 硬體／軟體 | 訊號 | 控制律 | 目標／租戶 | 標記 |
+|--|--|--|--|--|--|
+| DYNCTA「Neither More Nor Less」（PACT'13） | 硬體，每 SM 的 CTA 數 | C_idle、C_mem（memory stall） | 門檻式 ±1：「if C_mem is low, n is incremented; if it is high, n is decremented」 | 單一 app 效能 | 【原文：摘要＋命中段落】https://okayiran.github.io/docs/pdf/NMNL-PACT2013.pdf |
+| CM-CPU／CM-BAL（MICRO'14） | 硬體，active warp 上限 | stall_MC、stall_net | 雙門檻＋死區，每 1024 cycle ±2／±1 warps（AIAD 式） | CPU＋GPU 異質共同效能 | 【原文：摘要＋命中段落】https://www.pdl.cmu.edu/PDL-FTP/associated/CPUGPU-MICRO2014.pdf |
+| Rai & Chaudhuri「Dynamic GPU Access Throttling」（HCW'17） | 硬體，每 W_G cycle 只准 N_G 次 LLC 存取（窗口型 pacing） | 預測 frame rate 對目標（**SLO 型**） | 達標時 W_G 每次 +2（逐步收緊 GPU），不達標時 W_G＝0 一次全放；guard band 防振盪 | GPU 剛好達 QoS、頻寬讓給 CPU（多租戶） | 【原文：摘要＋命中段落】https://www.cse.iitk.ac.in/users/mainakc/pub/hcw17.pdf |
+| MoCA（arXiv 2305.05843，多租戶 DNN 加速器） | 硬體監控＋throttle engine，runtime 依 latency target 設門檻 | 時間窗內存取數 | 超門檻暫停 | SLA、多租戶 | 【只讀摘要＋少量命中段】https://arxiv.org/pdf/2305.05843 |
+| SGDRC、Beaver | 軟體 | — | 空間切分／開關閘門（§9.2、§9.3） | LS／BE、vRAN | 見 §9 |
+
+**要點**：HCW'17 結構上最像 BWA（窗口 pacing＋SLO 訊號＋讓頻寬給另一方），但是硬體、CPU↔iGPU、而且沒有引 TCP。
+**GPU 軟體層（kernel 或 runtime）做 AIMD／pacing 式頻寬擁塞控制：針對性搜尋沒找到。**
+未查：CCWS、Mascar、PCAL 與 GPU NoC 專用 source throttling 論文（委託清單內但子代理沒讀）。
+
+#### 9.8.4 CPU／多核
+
+- **FST（Fairness via Source Throttling，ASPLOS'10）**【原文：摘要＋命中段落】https://users.ece.cmu.edu/~omutlu/pub/fst_asplos10.pdf ：
+  依每個 app 的 slowdown 估計（unfairness＝最大／最小 slowdown），超門檻時「Throttle down application with the smallest slowdown / Throttle up … largest」，連續達標才全部放寬；致動是 MSHR quota＋request rate 的離散級。門檻式，沒有 TCP 字樣。
+- **Nychis et al.「On-Chip Networks from a Networking Perspective」（SIGCOMM'12）**【原文：摘要＋命中段落】https://www.cfallin.org/pubs/sigcomm2012_onchip.pdf ：
+  bufferless NoC 的集中式 injection throttling，訊號 starvation rate，比例 R = min(β+α/IPF, γ)；明說與網路擁塞控制的差別：「it is a centrally-coordinated algorithm」。不是 AIMD。（HotNets'10 前作未讀。）
+- **HAT（SBAC-PAD'12）**【原文：摘要＋命中段落】https://www.pdl.cmu.edu/PDL-FTP/associated/sbacpad2012_hat.pdf ：自稱「source-throttling congestion control」，網路 utilization 對 target，每 epoch 依非線性步長（10%／2%／1%）升降全域 throttling rate（AIAD 變體）。
+- **Linux resctrl `mba_sc`**【原文：命中段落（文件＋`fs/resctrl/monitor.c` 的 `update_mba_bw`）】https://docs.kernel.org/6.18/filesystems/resctrl.html ：
+  MBM 量到的 MBps 對使用者設定值，每 1 秒「Scale up/down the bandwidth linearly」，放寬前先預估是否會超標。加性雙向，目標是上限，不是 SLO。
+- 其他：CBP（2102.11528）【只讀摘要】cache／頻寬分割＋prefetch throttling 的回授；Intel 專利 US11726910（PID 控制 memory controller 飽和）【搜尋摘要，未查證】；
+  CoPart、EMBA【搜尋摘要，控制律未知】；1809.05921 已下載但沒有 AIMD／feedback 命中。未查：Gemini、SBA 控制律、MemGuard 後繼、PARTIES／Caladan 控制律。
+- **「AIMD＋memory bandwidth」定向搜尋（web 與 arXiv API）全部無命中。**
+
+#### 9.8.5 泛化擁塞控制到其他共用資源
+
+| 工作 | 資源 | 訊號 | 控制律 | 是否 SLO | 標記 |
+|--|--|--|--|--|--|
+| **PARDA**（FAST'09） | 共享儲存陣列，每 host 的 issue queue 長度＝window | 平均 IO latency（EWMA） | 沿用 FAST TCP：`w(t+1) = (1−γ)w(t) + γ(L_thr/L(t)·w(t) + β)`；β 依 IO shares，平衡時吞吐 ∝ βᵢ；刻意不用 AIMD（「TCP-like AIMD … can cause inefficiencies」） | 近似：L_thr「corresponds to the response time that is considered acceptable」 | 【原文：摘要＋命中段落】https://www.usenix.org/legacy/event/fast09/tech/full_papers/gulati/gulati.pdf |
+| hostCC（SIGCOMM'23） | PCIe／host 記憶體頻寬 | IIO occupancy、PCIe 頻寬 | 四 regime 門檻＋MBA level | 頻寬保證，非 SLO | 見 9.8.2 |
+| CONCUR（arXiv 2601.22705） | agentic batch inference 的 KV cache（admission：並行 agent 數） | KV 使用率 U_t、cache 命中率 H_t | `W+α`（U<U_low）／`W×β`（U>U_high 且 H<H_thresh），α=2、β=0.5（**AIMD**） | 吞吐，非 SLO | 【原文：命中段落】https://arxiv.org/pdf/2601.22705 |
+| Chiron（arXiv 2501.08090） | 每 instance 的 batch size | LBP＝observed ITL／ITL SLO；TBP＝前次／本次吞吐 | 「If local backpressure is greater than one, the batch size is divided by half. Otherwise, the batch size is increased proportionally with EWMA」（MD＋依餘裕的增量） | **是（ITL SLO）** | 【原文：命中段落；PDF 只有 6 頁】https://arxiv.org/pdf/2501.08090 |
+| NVIDIA NeMo Data Designer 開發文件 | 送往 LLM API 的 client 並行數 | HTTP 429 | ×0.75、連續 25 次成功 +1、ceiling×1.1 壓鋸齒 | 否 | 【原文】https://docs.nvidia.com/nemo/datadesigner/latest/dev-notes/owning-the-model-stack （工程文件，不是論文） |
+| HiveMind（arXiv 2604.17111） | LLM API 請求 | latency 對目標、429／502 | AIMD +0.5／×0.5 | 近似 | 【搜尋摘要，未查證】 |
+| OmniEye（arXiv 2609.09460） | GPU 記憶體**容量**（batch） | OOM | AIMD | 否 | 【搜尋摘要，未查證】 |
+
+⇒ **LLM serving 的 AIMD 式 batch／admission 控制已有人做**（Chiron 還是 SLO 驅動的 MD），但控制對象是 batch／並行數，不是頻寬。未查：mClock。
+
+#### 9.8.6 效用直接爬坡（PCC 家族）與非網路資源
+
+- **PCC Allegro**（NSDI'15）【原文：命中段落】https://www.usenix.org/system/files/conference/nsdi15/nsdi15-paper-dong.pdf ：
+  效用 `u = T·Sigmoid_α(L − 0.05) − x·L`；**RCT 探測**：「takes four consecutive MIs and divides them into two pairs」，每對 r(1±ε)「in random order」，兩對一致才移動，不一致就留在 r 並把 ε 加 εmin（0.01～0.05）；
+  決定方向後 `r_n = r_{n−1}·(1 + n·εmin·dir)` 加速，效用一降就退回上一檔重新決策。RCT「reduce rate variance by up to 35%」。
+- **PCC Vivace／Proteus**：見 9.8.2。
+- **非網路資源**：GPA（Hasenplaugh，TACO'12，梯度式 cache 分割，可優化 weighted IPC）【搜尋摘要，未查證；ACM 頁 403】；arXiv 1702.01823（LRU cache 分給 content provider，效用＋online gradient ascent）【搜尋摘要，未查證】；
+  CLITE（HPCA'20，Bayesian optimization 分 LLC＋記憶體頻寬，LC 達 QoS 下最大化 BE）【搜尋摘要，未查證】；extremum seeking 只找到資料中心冷卻端的應用【搜尋摘要】。
+- **PCC／Vivace 式效用爬坡用在 GPU、記憶體頻寬或 cache：針對性搜尋沒找到。**
+
+#### 9.8.7 對 BWA 設計的含義（推論）
+
+- **probe 判勝負**：PCC 三代都用「重複配對＋一致性」（Allegro 兩對一致、Vivace 一對＋異常重跑、Proteus 三次多數決），沒有用 SPRT。SPRT 可以當細節差異，但**不夠撐成貢獻**；報告要把 Allegro／Proteus 的配對 RCT 當基線比較。
+- **步長**：Vivace 的 confidence amplifier＋dynamic boundary 已經是 Rprop 式（同向加速、反轉重置）；寫 Rprop 時要引 Vivace。
+- **價值不對稱**：Proteus hybrid（保底內 primary、保底外 scavenger）＝BWA「有餘裕就讓」的網路版；PARDA 的 βᵢ＝份額權重。BWA 的 wᵢ(SLO 餘裕) 要說成「Proteus 式效用、權重由 SLO 餘裕連續決定」。
+- **BWA 和網路擁塞控制不同的地方**（可主張的差異，仍需數據）：
+  (1) 集中式效用 Σ wᵢ log Tᵢ（PCC 是每 sender 各自優化）；(2) 轉移有損 η<1——網路鏈路容量近似固定、讓出的頻寬別人拿得到，DRAM 不是（§9.4(d)）；(3) 功耗→時脈副通道讓「容量」本身隨分配改變；(4) 致動器是 GPU kernel 內 per-warp pacing、只在重疊時生效。
+- **slow start 類比要小心**：TCP slow start 是從低處指數往上找容量，BWA「一步跳最低檔」方向相反（往限流側探），報告裡別直接叫 slow start。
+
+#### 9.8.8 搜尋紀錄（本節）
+
+**GPU／CPU 記憶體擁塞控制**（web）：`AIMD congestion control GPU memory bandwidth multi-tenant`；
+`GPU network-on-chip source throttling memory congestion warp scheduling DYNCTA "Neither more nor less"`；
+`GPU multi-tenant memory bandwidth throttling software kernel rate limiting QoS feedback controller`；
+`GPU kernel memory bandwidth token bucket throttling co-located inference interference software "memory bandwidth" isolation SLO`；
+`Intel MBA memory bandwidth allocation dynamic feedback controller AIMD`；`"On-chip networks from a networking perspective: congestion and scalability" source throttling`；
+`memory bandwidth regulation "additive increase" "multiplicative decrease" multicore`；`Copart coordinated partitioning LLC memory bandwidth fairness EuroSys 2019 MBA feedback`；
+`"congestion control" memory bandwidth multi-tenant cloud "TCP" analogy DRAM bandwidth allocation latency-based`；
+`Intel MBA throttling controller latency-critical colocation memory bandwidth feedback "MBA" PARTIES OR Caladan OR "dynamic MBA"`。
+arXiv API（不限日期）：`all:"memory bandwidth" AND all:"congestion control"`（1 筆無關）；`all:AIMD AND all:"memory bandwidth"`（0）；`all:"memory bandwidth" AND all:TCP AND all:multicore`（0）；`all:GPU AND all:"memory bandwidth" AND all:throttling`（4 筆無關）。
+
+**泛化擁塞控制／效用爬坡**（web）：`hostCC host congestion control SIGCOMM 2023 host interconnect PCIe IIO occupancy`；`AIMD batch size LLM inference serving SLO congestion control`；
+`"congestion control" LLM inference request rate limiting AIMD client throttling API 429`；`PCC Proteus scavenger congestion control SIGCOMM 2020 pdf`；
+`online gradient ascent cache partitioning memory bandwidth allocation measured utility hill climbing multicore`；`extremum seeking control resource allocation datacenter server`；
+`PCC Vivace utility congestion control applied to GPU sharing OR memory bandwidth OR cache allocation`；`"Gradient-based cache partitioning" Hasenplaugh TACO abstract`；
+`CLITE Bayesian optimization multi-resource partitioning latency-critical HPCA 2020`。Allegro、Vivace、PARDA 直接以 USENIX URL 取 PDF。
+
+**缺口**：CCWS、Mascar、PCAL、GPU NoC 專用 source throttling、Nychis HotNets'10、mClock、Gemini、SBA 控制律、PARTIES／Caladan 控制律未讀；GPA、CLITE、HiveMind、OmniEye 只有搜尋摘要；
+BBR 原文沒有讀（類比只用到 probe 的概念）；只用 web search 與 arXiv API。

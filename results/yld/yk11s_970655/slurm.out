@@ -1,0 +1,187 @@
+== node 25a-hgpn052 2026-12-04T22:47:28+08:00 smoke=1
+   8332596953ddf3f848bc2d50fb854efc  /work/<user>/vp/bwa/health2.py
+   4fbf5b5395a9db16db5d249b5a50435a  /work/<user>/vp/bwa/x3_v6py.py
+   63035720e3988ced625601d2826fec6d  /work/<user>/vp/bwa/yld_bwa_an.py
+   f4056d6ba20b56125fb7191ea58d0f0d  /work/<user>/vp/bwa/yld_bwa.py
+   570329973dfb63aa59d31109bc0aff07  /work/<user>/vp/bwa/x3_v6.cu
+   882c4d9bc7ad5c839ed8e23fc9cb85e3  /work/<user>/vp/bwa/yld_bwa_k.cu
+NVIDIA H200, GPU-4bc881bc-0b3d-86be-3a15-0a8f8e40a096, 580.65.06, 38, 78.75 W, 345 MHz, 0x0000000000000001
+== yld_bwa_k.so rc=0
+== x3_v6.so rc=0
+== yld_bwa 22:48:21
+   rc=0 arms 87
+   yld_bwa: NSM 132, smoke True, secs 0.2/0.15, reps 1, caps [3000.0, 2400.0, 1800.0, 1100.0, 500.0], dcaps [1800.0, 1100.0, 800.0, 500.0], rounds 5, nev 40, budget 150.0, NS 92
+   stream priorities: dec -1 pre 0 (range (0, -3))
+   streams: whole-card dec sees 132 SM, pre 132 SM; ref partition dec 40 SM [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57], pre 92 SM
+   decode routing: dump, 112 distinct experts
+   spin iters 27296
+   victim spin: graph of 8 calls (eager 196.8 us)
+   victim s8x4: graph of 20 calls (eager 74.6 us, 3597 GB/s eager)
+   victim v6_128: graph of 11 calls (eager 141.3 us, 3800 GB/s eager)
+   Config file not found at /home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_7_1/E=128,N=768,device_name=NVIDIA_H200,dtype=fp8_w8a8,block_shape=[128, 128].json. Fallback to triton version 3.2.0 and use MoE kernel config from /home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner
+   Down MoE config file not found at /home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_7_1/E=128,N=768,device_name=NVIDIA_H200,dtype=fp8_w8a8,block_shape=[128, 128]_down.json; reusing the tuned up-projection config without TMA. Performance might be sub-optimal.
+   victim moe_128: graph of 4 calls (eager 376.7 us, 1403 GB/s eager)
+   victim pmoe: graph of 3 calls (eager 462.4 us)
+   victim pstr: graph of 6 calls (eager 241.4 us, 4448 GB/s eager)
+   victim s8x4@ref: graph of 20 calls (eager 75.1 us, 3573 GB/s eager)
+   cap c3000: target 3000, first 2928 -> nominal 3074 -> 3012 GB/s alone
+   cap c2400: target 2400, first 2363 -> nominal 2437 -> 2399 GB/s alone
+   cap c1800: target 1800, first 1777 -> nominal 1823 -> 1800 GB/s alone
+   cap c1100: target 1100, first 1090 -> nominal 1110 -> 1099 GB/s alone
+   cap c0500: target 500, first 497 -> nominal 503 -> 500 GB/s alone
+   dcap d1800: target 1800, first 1782 -> nominal 1819 -> 1802 GB/s alone
+   dcap d1100: target 1100, first 1090 -> nominal 1110 -> 1101 GB/s alone
+   dcap d0800: target 800, first 796 -> nominal 804 -> 800 GB/s alone
+   dcap d0500: target 500, first 498 -> nominal 502 -> 500 GB/s alone
+   load inf: call 241 us (4447 GB/s model bytes, alone eager), graph of 33 = 7.88 ms
+   load c3000: call 357 us (3012 GB/s model bytes, alone eager), graph of 22 = 7.76 ms
+   load c2400: call 447 us (2401 GB/s model bytes, alone eager), graph of 18 = 8.00 ms
+   load c1800: call 596 us (1801 GB/s model bytes, alone eager), graph of 13 = 7.71 ms
+   load c1100: call 976 us (1100 GB/s model bytes, alone eager), graph of 8 = 7.78 ms
+   load c0500: call 2149 us (500 GB/s model bytes, alone eager), graph of 4 = 8.59 ms
+   load pmoe: call 473 us (1276 GB/s model bytes, alone eager), graph of 17 = 6.92 ms
+   load g1800: call 253 us (4245 GB/s model bytes, alone eager), graph of 32 = 8.03 ms
+   load g0500: call 252 us (4253 GB/s model bytes, alone eager), graph of 32 = 8.03 ms
+   load dinf: call 245 us (4389 GB/s model bytes, alone eager), graph of 33 = 7.98 ms
+   load d1800: call 597 us (1800 GB/s model bytes, alone eager), graph of 13 = 7.72 ms
+   load d1100: call 975 us (1101 GB/s model bytes, alone eager), graph of 8 = 7.77 ms
+   load d0800: call 1343 us (800 GB/s model bytes, alone eager), graph of 6 = 8.04 ms
+   load d0500: call 2148 us (500 GB/s model bytes, alone eager), graph of 4 = 8.59 ms
+   load rinf: call 269 us (3994 GB/s model bytes, alone eager), graph of 30 = 7.97 ms
+   load rc1800: call 596 us (1801 GB/s model bytes, alone eager), graph of 13 = 7.71 ms
+   gate: partition s8x4 4038 GB/s (anchor 4044, -0.1%) -> ok True
+   == rep 0 22:48:47 (22 s)
+   ybw done 38 s, skipped 0 arms (budget 150 s)
+== an rc=0
+partition: {"whole_dec": 132, "whole_pre": 132, "ref_dec": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57], "ref_pre_n": 92, "nsd": 40, "nsp": 92}
+gate: {"s8x4_ref_GBs": 4038, "anchor": 4044.0, "ok": true, "smoke": true}
+
+== loads alone (in-burst GB/s, median of reps; pmoe = NCU bytes alpha 1.554); clk MHz with clk victim; 0x4 anywhere in that load's arms; smi min MHz
+  inf     alone 4,495 GB/s  target —  clk_on 1978  0x4 True  smi_min 1980
+  c3000   alone 3,043 GB/s  target 3000.0  clk_on 1976  0x4 True  smi_min 1965
+  c2400   alone 2,416 GB/s  target 2400.0  clk_on 1977  0x4 False  smi_min 1980
+  c1800   alone 1,811 GB/s  target 1800.0  clk_on 1978  0x4 True  smi_min 1905
+  c1100   alone 1,104 GB/s  target 1100.0  clk_on 1979  0x4 True  smi_min 1965
+  c0500   alone 500 GB/s  target 500.0  clk_on 1979  0x4 True  smi_min 1965
+  pmoe    alone 2,293 GB/s  target —  clk_on 1781  0x4 True  smi_min 1935
+  g1800   alone 4,292 GB/s  target 1800.0  clk_on 1978  0x4 False  smi_min 1980
+  g0500   alone 4,309 GB/s  target 500.0  clk_on 1979  0x4 True  smi_min 1935
+  dinf    alone 4,437 GB/s  target —  clk_on 1961  0x4 True  smi_min 1920
+  d1800   alone 1,807 GB/s  target 1800.0  clk_on 1975  0x4 True  smi_min 1845
+  d1100   alone 1,105 GB/s  target 1100.0  clk_on 1978  0x4 True  smi_min 1950
+  d0800   alone 801 GB/s  target 800.0  clk_on 1978  0x4 True  smi_min 1950
+  d0500   alone 500 GB/s  target 500.0  clk_on 1979  0x4 True  smi_min 1950
+  rinf    alone 4,032 GB/s  target —  clk_on —  0x4 True  smi_min 1965
+  rc1800  alone 1,810 GB/s  target 1800.0  clk_on —  0x4 True  smi_min 1965
+  clk alone 1980 MHz (dec stream), 1965 MHz (pre stream)
+
+== (a) whole-card: victim on S_DEC (high prio) vs prefill-side load on S_PRE; on/alone raw (÷spin) [spread]; load in-arm GB/s; total
+-- s8x4: alone 4,282 GB/s
+   inf     0.315 (0.415) [0.000]  load in-arm 3,249  total 4,599  n_on 26
+   c3000   0.382 (0.407) [0.000]  load in-arm 2,903  total 4,537  n_on 23
+   c2400   0.479 (0.503) [0.000]  load in-arm 2,392  total 4,443  n_on 28
+   c1800   0.609 (0.633) [0.000]  load in-arm 1,798  total 4,403  n_on 34
+   c1100   0.761 (0.776) [0.000]  load in-arm 1,101  total 4,358  n_on 44
+   c0500   0.892 (0.897) [0.000]  load in-arm 500  total 4,319  n_on 54
+   pmoe    0.412 (0.994) [0.000]  load in-arm 1,337  total 3,102  n_on 45
+   g1800   0.366 (—) [0.000]  load in-arm 2,089  total 3,655  n_on 40
+   g0500   0.450 (—) [0.000]  load in-arm 797  total 2,723  n_on 68
+-- v6_128: alone 4,006 GB/s
+   inf     0.354 (0.466) [0.000]  load in-arm 2,787  total 4,205  n_on 30
+   c3000   0.687 (0.733) [0.000]  load in-arm 1,621  total 4,372  n_on 60
+   c2400   0.688 (0.723) [0.000]  load in-arm 1,472  total 4,229  n_on 57
+   c1800   0.637 (0.663) [0.000]  load in-arm 1,512  total 4,066  n_on 37
+   c1100   0.676 (0.690) [0.000]  load in-arm 1,061  total 3,771  n_on 31
+   c0500   0.756 (0.760) [0.000]  load in-arm 490  total 3,519  n_on 39
+   pmoe    0.895 (2.158) [0.000]  load in-arm 553  total 4,139  n_on 102
+-- moe_128: alone 3,338 GB/s
+   inf     0.339 (0.446) [0.000]  load in-arm 2,816  total 3,946  n_on 63
+   c3000   0.597 (0.637) [0.000]  load in-arm 1,939  total 3,930  n_on 98
+   c2400   0.481 (0.505) [0.000]  load in-arm 2,203  total 3,806  n_on 55
+   c1800   0.522 (0.543) [0.000]  load in-arm 1,710  total 3,453  n_on 61
+   c1100   0.623 (0.636) [0.000]  load in-arm 1,035  total 3,116  n_on 61
+   c0500   0.684 (0.688) [0.000]  load in-arm 493  total 2,777  n_on 83
+   pmoe    0.482 (1.161) [0.000]  load in-arm 1,374  total 2,981  n_on 100
+-- spin: alone — GB/s
+   inf     0.759 (1.000) [0.000]  load in-arm 4,402  total —  n_on 36
+   c3000   0.937 (1.000) [0.000]  load in-arm 3,038  total —  n_on 44
+   c2400   0.952 (1.000) [0.000]  load in-arm 2,411  total —  n_on 44
+   c1800   0.961 (1.000) [0.000]  load in-arm 1,807  total —  n_on 42
+   c1100   0.981 (1.000) [0.000]  load in-arm 1,104  total —  n_on 45
+   c0500   0.994 (1.000) [0.000]  load in-arm 500  total —  n_on 51
+   pmoe    0.415 (1.000) [0.000]  load in-arm 1,613  total —  n_on 29
+   g1800   — (—) [0.000]  load in-arm —  total —  n_on None
+   g0500   — (—) [0.000]  load in-arm —  total —  n_on None
+
+-- exchange rate (victim GB/s gained / load in-arm GB/s given up), adjacent stream caps, whole card
+   s8x4: inf->c3000 +0.82, c3000->c2400 +0.82, c2400->c1800 +0.93, c1800->c1100 +0.94, c1100->c0500 +0.93
+   v6_128: inf->c3000 +1.14, c3000->c2400 +0.04, c2400->c1800 +5.10, c1800->c1100 +0.35, c1100->c0500 +0.56
+   moe_128: inf->c3000 +0.98, c3000->c2400 +1.47, c2400->c1800 +0.28, c1800->c1100 +0.50, c1100->c0500 +0.37
+
+-- log-utility check (report only; BWA G0 finding 1): ln(on/alone) + ln(load in-arm / load alone of inf), vs inf
+   s8x4: c3000 +0.078, c2400 +0.112, c1800 +0.066, c1100 -0.201
+   v6_128: c3000 +0.120, c2400 +0.027, c1800 -0.023, c1100 -0.318
+   moe_128: c3000 +0.193, c2400 +0.104, c1800 -0.066, c1100 -0.391
+
+== verdict A (pre-registered): does the whole-card response differ from the same-job partition reference? (s8x4, inf -> c1800)
+   rep 0: alone part 4,044 / whole 4,282 GB/s; |inf part 0.344 (load 3,208) whole 0.315 (load 3,249); |c1800 part 0.627 whole 0.609; eta part 0.81 whole 0.87
+   median d_y(c1800) -0.018, d_eta +0.054 -> VERDICT A: 無判定
+
+== gated limiter (flag set by the victim stream around each victim graph): victim on/alone and load in-arm GB/s vs always-capped / inf
+   s8x4  | inf    on/alone 0.315  load in-arm 3,249
+   s8x4  | g1800  on/alone 0.366  load in-arm 2,089
+   s8x4  | c1800  on/alone 0.609  load in-arm 1,798
+   s8x4  | g0500  on/alone 0.450  load in-arm 797
+   s8x4  | c0500  on/alone 0.892  load in-arm 500
+   clk   | inf    on/alone —  load in-arm 4,489  clk 1978 MHz
+   clk   | g1800  on/alone —  load in-arm 2,712  clk 1978 MHz
+   clk   | c1800  on/alone —  load in-arm 1,811  clk 1978 MHz
+   clk   | g0500  on/alone —  load in-arm 856  clk 1979 MHz
+   clk   | c0500  on/alone —  load in-arm 500  clk 1979 MHz
+
+== (b) reverse: prefill-type victim on S_PRE vs decode-type load on S_DEC (high prio); progress on/alone [spread]; decode load in-arm GB/s; binding?
+-- pmoe: alone 421.4 us per graph-call
+   dinf   0.533 [0.000]  decode load in-arm 2,190  —  clk 1961 MHz
+   d1800  0.617 [0.000]  decode load in-arm 1,279  binds  clk 1975 MHz
+   d1100  0.709 [0.000]  decode load in-arm 1,103  binds  clk 1978 MHz
+   d0800  0.757 [0.000]  decode load in-arm 800  binds  clk 1978 MHz
+   d0500  0.822 [0.000]  decode load in-arm 500  binds  clk 1979 MHz
+-- pstr: alone 239.1 us per graph-call
+   dinf   0.694 [0.000]  decode load in-arm 2,050  —  clk 1961 MHz
+   d1800  0.718 [0.000]  decode load in-arm 1,303  binds  clk 1975 MHz
+   d1100  0.765 [0.000]  decode load in-arm 1,088  binds  clk 1978 MHz
+   d0800  0.829 [0.000]  decode load in-arm 794  binds  clk 1978 MHz
+   d0500  0.889 [0.000]  decode load in-arm 498  binds  clk 1979 MHz
+-- decode-type loads alone: dinf 4,437, d1800 1,807, d1100 1,105, d0800 801, d0500 500
+
+== (c) token-bucket overhead at cap = inf, alone (us per call; per-round paired ratio vs plain)
+   us/call median: plain 238.9, c99k 239.3, f0 250.4, f1 250.7  (n rounds 5)
+   c99k  vs plain: median +0.177%  (95% CI half-width 0.029%, n 5) -> 過（≤ 0.5%）
+   f0    vs plain: median +4.794%  (95% CI half-width 0.108%, n 5) -> 不過（> 0.5%）
+   f1    vs plain: median +4.913%  (95% CI half-width 0.220%, n 5) -> 不過（> 0.5%）
+
+== (d) flag reaction: write (setter %globaltimer) -> first observation by a sampled warp (ns), pooled over reps
+   cap   1800 (q 6,614 ns) set  : p50 3,360  p99 5,792  max 7,104  n 3263  neg 0  -> p99 < q: True
+   cap   1800 (q 6,614 ns) clear: p50 1,056  p99 2,432  max 2,752  n 3320  neg 0  -> p99 < q: True
+      events/rep [80], median sampled warps observing an event [92.0] of 92
+   cap    500 (q 23,996 ns) set  : p50 3,360  p99 5,536  max 6,432  n 2928  neg 0  -> p99 < q: True
+   cap    500 (q 23,996 ns) clear: p50 2,624  p99 8,512  max 8,576  n 3066  neg 0  -> p99 < q: True
+      events/rep [80], median sampled warps observing an event [92.0] of 92
+
+== single-parameter model: 1 - T = beta * B through the origin (3-rep medians); max |residual|; linear holds if <= 0.05; beta * d
+   forward s8x4    | stream : beta 2.139e-04  max|res| 0.010 (n 6) -> linear holds  beta*d_P 0.96 (d_P 4,495)
+   forward s8x4    | pmoe   : beta 4.396e-04 (one point, NCU bytes)  beta*d_pmoe 1.01
+   forward v6_128  | stream : beta 2.330e-04  max|res| 0.130 (n 6) -> LINEAR DOES NOT HOLD  beta*d_P 1.05 (d_P 4,495)
+   forward v6_128  | pmoe   : beta 1.895e-04 (one point, NCU bytes)  beta*d_pmoe 0.43
+   forward moe_128 | stream : beta 2.479e-04  max|res| 0.194 (n 6) -> LINEAR DOES NOT HOLD  beta*d_P 1.11 (d_P 4,495)
+   forward moe_128 | pmoe   : beta 3.774e-04 (one point, NCU bytes)  beta*d_pmoe 0.87
+   reverse pmoe    | dec-str: beta 2.478e-04  max|res| 0.076 (n 5) -> LINEAR DOES NOT HOLD  beta*d_D 1.10 (d_D 4,437)
+   reverse pstr    | dec-str: beta 1.812e-04  max|res| 0.065 (n 5) -> LINEAR DOES NOT HOLD  beta*d_D 0.80 (d_D 4,437)
+   partition reference s8x4 (rinf, rc1800): beta 2.051e-04  max|res| 0.004 (n 2)  beta*d 0.83
+   per-rep forward fits (stream caps): beta*d_P min..max over reps; on/alone at the smallest B (c0500) — a loss that does not shrink
+   with B points to SM-slot sharing (victim grid > the 320 free slots; the load's 736 blocks keep their slots while sleeping) [inferred]
+   s8x4     beta*d_P per rep 0.96  (min 0.96 max 0.96)  on/alone at c0500 0.892
+   v6_128   beta*d_P per rep 1.05  (min 1.05 max 1.05)  on/alone at c0500 0.756
+   moe_128  beta*d_P per rep 1.11  (min 1.11 max 1.11)  on/alone at c0500 0.684
+112K	/work/<user>/vp/bwa/yk11s_970655
+== done 2026-12-04T22:49:05+08:00

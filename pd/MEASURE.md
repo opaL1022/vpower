@@ -6541,3 +6541,63 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 - SU：smoke 約 0.4（4 分鐘上限 0.67）；正式約 2.0（15 分鐘上限 2.5）。**合計約 2.4 SU，最壞 3.2 SU**。
   - 要壓在 3 以內，有兩個選項：(1) 正式只跑 1 個 rep，約 1.1 SU；(2) 拿掉 P 高格（v5.1 在 P 高本來就不探索），約 1.7 SU。
 - 新程式（不改舊檔）：`src/pd/yld_bwa_k2.cu`（`k_yrl`＋set／clear 旗標 kernel）、`src/pd/yld_g2b.py`（從 yld_g2.py 複製）、`yld_g2b_an.py`、`jobs/yk14.job.sh`。
+
+## 干擾分解（2026-12-05 登記；`jobs/yk15.job.sh`，`src/pd/yld_dec.py`，kernel `src/pd/yld_dec_k.cu`，分析 `src/pd/yld_dec_an.py`）
+
+**既有證據（0 SU 整理）**
+- (e) 時脈：G1b、G1 補充【已證】串流臂受害者時脈 1,980 MHz 不變。pmoe 臂 smi 1,779～1,965 MHz（0x4），是 pmoe 本身的功耗。
+- (b) issue：G1b【已證】純計算的 spin 受害者在 inf 0.778、c3000 0.937、hinf（半 CTA）0.869。施壓者的 warp 在同一個 SM 上搶 issue／LSU，限速讓它們睡著就還回來。
+- (a) 頻寬：上限分析【已證】s8x4｜串流在最佳固定階用到 C_max 的 100%；pmoe 組合只用到 62～89%。
+- (c) 駐留：沒有直接量過。pmoe（fused_moe）每 SM 只能駐留 2 個 block（ncu launch 限制：暫存器與 smem），持續佔住駐留槽。
+- (d) 延遲：X1【已證】每 SM 交付上限約 155～158 GB/s，在 L2→SM 入口（GPC 內 xbar）。受害者 moe／v6 在 40～48 SM 只用到其 37～50%，是在途量／延遲綁。
+- 擺放：記憶體分區節【已證】兩個 L2 側各 66 SM。單側 40 SM 只有約 2.48 TB/s，混合 4.04。分散到多個 GPC 比集中快 26～43%。
+
+**設計（寫死）**
+- 整卡共用：受害者在 S_DEC（優先權 −1），施壓者在 S_PRE（0），兩邊各保持 2 個 graph 在途。
+- 受害者：s8x4、v6_128、moe_128（graph 約 1.5 ms，和 G2 相同）。
+- **施壓者**（chunk graph 約 1 ms）
+
+| 名稱 | 做什麼 | 吃哪些資源 |
+|--|--|--|
+| none | 不施壓 | — |
+| inf | 串流施壓者本身（yk_rl 736×256，不限速） | 全部 |
+| pmoe | pmoe 本身 | 全部 |
+| occ_str | 串流的駐留足跡（736×256，不用 smem，block 活 237 µs），只 nanosleep | 駐留 |
+| alu_str | 同足跡，FMA 迴圈 | 駐留＋issue |
+| l2_str | 同足跡，讀 16 MB（L2 內）的循環 | 駐留＋issue＋LSU／L2／xbar |
+| occ_pm、alu_pm、l2_pm | pmoe 的足跡：4600×128，110 KB smem（每 SM 2 個），block 活 12 µs | 同上 |
+| meml | yk_rl 只用 132 或 264 個 block（取最少、能到 inf 單跑 85% 的） | DRAM，駐留很少 |
+| meml_pm | yk_rl 132 個 block，限速到 pmoe 的實際 DRAM 速率 2,270 GB/s | DRAM，駐留很少 |
+
+- **受害者側的量測**
+  - (1) T_v＝單跑 chunk 時間 ÷ 平均 chunk 時間。
+  - (2) **時間戳探針**：每次先發 stamp kernel，再發和受害者同足跡的 probe kernel，每個 block 記 %globaltimer 開始／結束與 %smid。足跡分別為：
+    - s8x4：320×256、0 smem、73 µs；
+    - v6：512×160、66.5 KB、100 µs（cfg 1402：NW 4、每 SM 3 個）；
+    - moe：264×128、110 KB、20 µs。moe 的 decode grid 沒量過，用 fused_moe 每 SM 2 個的足跡近似，標【推論】。
+    - 量的是從 launch 到第一／中位數／最後一個 block 開始的等待，也就是「等著被排進 SM」的部分。probe 的 block 只睡覺，所以它變慢只來自排程。
+  - (3) 延遲：1-thread pointer chase，256 MB、每跳一個 128 B line，記 ns／跳。
+  - (4) 時脈：yk_clk。
+- 每個施壓者每個 rep 做：3 個受害者各 0.4 s、3 種探針各 40 次、chase 5 次、clk 5 次。3 個 rep，順序隨機。
+- **分解（寫死）**：L＝1−T_v；all＝inf（或 pmoe）。
+  - (a) DRAM＝1−T(meml)
+  - (c) 駐留＝1−T(occ)
+  - (b) issue＝T(occ)−T(alu)
+  - (d) L2／xbar＝T(occ)−T(l2)
+  - (e) 時脈＝1−MHz(all)／MHz(none)
+  - 報 a＋b＋c＋d 對 L(all) 的比例；不可加時照實報交互作用。
+  - 另報探針等待的增量（中位數／最後一個 block）與延遲倍數。
+- **擺放（協調者補充）**
+  - 這次只有一部分 SM 的施壓者都是「整卡 launch、每 SM 很少 block」。job 會用同 grid 的 smid kernel 記下硬體把 132／NBM 個 block 放到幾顆 SM、範圍多少，不用 green context 選 SM。
+  - 「同側／同 GPC 集中 vs 分散」的擺放因子 (f) 需要逐 SM 側別表（961xxx 的延遲 gap 法），**這輪放不下，記為下一輪**。
+- **停止條件**：閘門（分區 s8x4 偏離 > 15%）、0x88、meml 達不到 85%（標記照跑）、meml_pm 校準偏離 > 3%（標記）、任何施壓者失敗、探針在 none 下最後一個 block 等待 > 50 µs（標記）。
+- **SU**：smoke `BW_SMOKE=1 --time 00:05:00` 約 0.35；正式 `--time 00:09:00` 約 0.8（python 預算 300 s）。合計約 1.15 SU，最壞 2.3 SU。正式時間 9 分鐘只是上限，預期 5～6 分鐘。
+
+**過去 E1／G1／G2 可能混進的擺放效應（協調者要求寫明）**
+- **G2（970963、971077、971170）的施壓者是整卡 S_PRE，沒有分區**，所以控制器結果和 BWA 上限分析不受「施壓者分區側別」影響。
+- **會受影響的**是所有用 green context「組 0–4 給受害者（40 SM）、組 5 起給施壓者（92 SM）」的地方：
+  - G1／G1b／G2 的閘門參考（s8x4 在 40 SM 約 4,044 GB/s）；
+  - E1 的靜態分區臂；
+  - 5462 行的 pm64／48／32（spin 變慢 9～10% 而時脈沒掉，當時已推論可能是同 GPC 共用資源）。
+- 這些都沒有控制側別或 GPC。「分區 vs 共用」的比較裡，分區那一邊可能因為側別組成吃虧或佔便宜（單側 40 SM 只有 2.48 TB/s，混合 4.04）。
+- **需要保留的結論**：「靜態分區輸給互搶」那一類，在擺放因子 (f) 量完之前都標「可能含擺放效應」。閘門本身是同一個分區每次重量，只當健康檢查，不受影響。

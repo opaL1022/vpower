@@ -6805,3 +6805,12 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 
 **附：過去參考分區的擺放（由上表推得，補協調者第 3 點）**：參考分區受害者組 0–4 是 16／24、5 個 GPC；施壓者組 5–15 是 50／42、8 個 GPC。兩邊都是兩側混合，所以 G1／G1b／G2 閘門分區與 E1 分區**不是**單側集中。擺放效應最多來自 GPC 數不同（5 對 8），不是側別。
 - 控制器檔：nano4 凍結目錄裡的 `bwa_ctrl.py` 是 971170 實跑的版本（md5 8151bf…），裡面沒有 "v5.1" 這個鍵，但有相同設定的 "v5+lag"。v5.1 就是 v5+lag。這次沿用凍結版不重傳，程式取 `VERSIONS.get("v5.1", VERSIONS["v5+lag"])`。
+
+**smoke 971507（hgpn003，1:23）：檢查都過，臂沒跑（程式錯誤，已修）**
+- 停止條件 1–5 全過：
+  - green context 四組實量的 SM 集合都和表相符：P92 50／42、8 個 GPC；P64s 32／32、8 個 GPC；P64c 0／64、4 個 GPC；P40 16／24、5 個 GPC。
+  - graph 在 P64c 重播只用到那 64 顆 SM。
+  - 並行檢查：兩個 2 ms kernel 合計 2.52 ms，確實同時跑。
+  - Y 三種模式的 coverage 全是 1、bytes 與 checksum 都對（強制 5 次、隨機 8 次讓路）。
+  - Y 單跑 4,495 GB/s，是 inf 的 1.005 倍。閘門 +0.0%。
+- 所有對都在第一個固定臂失敗：`g2run` 對固定臂算 `len(None)`。已改成 `len(ladder) if ladder else 0`，其他不變，重送 smoke。

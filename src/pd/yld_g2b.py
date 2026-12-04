@@ -569,7 +569,7 @@ def g2run(v, fam, ladder, ctrl_kind, wkind, secs, sig=0.02, fixed=None, part=Fal
     """ladder = list of chunk names (index = controller rung); fixed = chunk name. recs [t_ms, chunk name, w_v, w_l, T_v, T_l, n_v, n_l,
     victim chunk ms list, stall]. T_v = whole-card alone chunk / chunk time (also for the partition arm: same yardstick)."""
     vkey, vs = (v + "@P40", S_Dg) if part else (v, S_DEC); va = VAL[v]; r0 = RATE0[fam]
-    n = len(ladder)
+    n = len(ladder) if ladder else 0
     ctrl = None
     if ctrl_kind == "v51": ctrl = ES41(n, sig=sig, eps=G2_EPS, wtol=(0.25 if wkind == "fb" else 0.0), **V51)
     elif ctrl_kind == "beaver": ctrl = Beaver(n)

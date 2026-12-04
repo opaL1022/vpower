@@ -7605,3 +7605,41 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 - 第 2、3 項任一不符：停下回報，不送 smoke。
 - 第 1 項 empty_cache 後的增量照實報。若仍大，先回報 `VP_BWA_SM_BS` 的評估，不擅自改 smoke 內容。
 - 「輸出被改寫」若成立，只要 serving 的先後順序保證成立就不算失敗，但要記錄。
+
+### 結果 v1（971970，hgpn012，3 分 36 秒，billing 2 ⇒ 0.60 SU）
+
+**記憶體**
+- pool handle：三份都是 `(0, 1)`，本來就共用【已證】。
+- 「讓三份共用 pool」這件事其實已經在做，但幾乎沒有省到記憶體。
+
+| | capture 時間 | 增量（empty_cache 前） | 增量（empty_cache 後） |
+|---|---|---|---|
+| 整卡（SGLang 原生，含 empty_cache） | 75.8 s | — | 2.62 GB |
+| part（92 SM） | 16.5 s | 4.64 GiB | 1.85 GiB* |
+| pm@40（40 SM） | 24.8 s | 4.65 GiB | 2.61 GiB |
+
+\* part 的 empty_cache 可能也釋放了 f0 之前就有的快取，所以以 pm@40 的 2.61 GiB 當「每階」的代表值。v2 已改為量 f0 之前先 empty_cache。
+
+- 預登記的【推論】要更正：4.6 GiB 裡約 2.0～2.8 GiB 是 warm-up 快取（empty_cache 拿得回來），不是全部。
+- 剩下約 2.6 GiB／階，和整卡 graph 一樣大，代表共用 pool 沒有重用到整卡 graph 釋放的 block。
+- 【推論】原因：caching allocator 的 free block 依 stream 分開，各階在不同的 green-context stream 上 capture，所以拿不到彼此的 block。v2 用 `mb_pool.py`（同一 pool、同 stream 與異 stream）直接驗。
+- 「大部分在最大 shape」**未證**：逐 shape 軌跡的 16384 那列混了 warm-up 快取。
+
+**輸出與 smid：沒有跑到**
+- selftest 直接呼叫 `backend.replay()`，attention 的 eager break 讀 forward context，得到 `None`，結果是 `AttributeError: 'NoneType' object has no attribute 'forward_batch'`。
+- 這是驗證腳本本身的錯，不代表共用有問題。
+- v2 改成在真實 prefill 走 `PrefillCudaGraphRunner.execute()`：同一個 forward batch 依序跑整卡 → part → pm@40 → 整卡，逐位元比對；再查整卡輸出 buffer 是否被改寫。
+- job 會送 300／1500／3500／4×3500 併批／700／2600 token 的請求。
+
+**prefill 大小分布**
+- 來源：971953 臂 2 的 adapt.csv，479 次；batch_tokens 欄是否等於每次 prefill 的 token 數屬【推論】。
+
+| token 數 | 呼叫比例 | token 比例 |
+|---|---|---|
+| ≤512 | 0.6% | 0.0% |
+| 513–2048 | 68.5% | 44.4% |
+| 2049–4096 | 19.0% | 24.6% |
+| 4097–8192 | 9.0% | 18.3% |
+| >8192 | 2.9% | 12.7% |
+
+- 若 SM 階只 capture ≤4096，約 31% 的 token 在 SM 階上必須走 eager 或整卡 graph。

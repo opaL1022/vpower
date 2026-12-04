@@ -144,53 +144,11 @@ if os.environ.get("VP_BWA") == "1":
             return [t for v in vars(x).values() for t in _tensors(v, depth + 1)]
         return []
 
-    def _selftest(mr, gstreams):
-        """VP_BWA_SELFTEST=1 (validation job only): replay the same captured shapes of the whole-card / part / pm@40 prefill
-        graphs alternately (A B C A ...) on their own streams with the shared static inputs and compare outputs bit for bit;
-        check whether replaying another graph overwrites the previous graph's output buffer (shared pool); with
-        VP_BWA_SMIDCHK=1 read the SM ids recorded by the probe kernels inside each graph."""
+    def _selftest_smid():
+        """SM ids recorded by the probe nodes inside each runner's graphs (VP_BWA_SMIDCHK, validation only)."""
         import ctypes
         import torch
-        import sglang.srt.multiplex.pdmux_context as pc
-        R = {"base": (_B["runners"][None], pc.STREAM_GROUPS[int(os.environ.get("VP_PGRAPH_GROUP", "0"))][0])}
-        for k, (gs, _) in gstreams.items():
-            if k in _B["runners"]:
-                R[k] = (_B["runners"][k], gs)
-        for buf in (_B.get("smbuf") or {}).values():
-            buf.fill_(-1)
-        torch.cuda.synchronize()
-        keys = set.intersection(*[set(r.backend._graphs) for r, _ in R.values()])
-        pick = sorted(keys, key=lambda k: getattr(k, "size", 0))
-        pick = [pick[0], pick[len(pick) // 2], pick[-1]] if len(pick) >= 3 else pick
-        def rep(name, key):
-            r, st_ = R[name]
-            with torch.cuda.stream(st_):
-                with r.backend.replay_session():
-                    r.backend.replay(key, None)
-            torch.cuda.synchronize()
-            return [t.detach().clone() for t in _tensors(r.backend._outputs[key])]
-        res = []
-        for key in pick:
-            order = ["base", "part", "pm@40", "base", "pm@40", "part"]
-            outs = {}
-            for nm in order:
-                if nm in R:
-                    outs.setdefault(nm, []).append(rep(nm, key))
-            ref = outs["base"][0]
-            def same(a, b): return len(a) == len(b) and all(x.shape == y.shape and torch.equal(x, y) for x, y in zip(a, b))
-            row = {"size": getattr(key, "size", str(key)), "n_tensors": len(ref),
-                   "base_repeat_equal": same(outs["base"][0], outs["base"][1])}
-            for nm in ("part", "pm@40"):
-                if nm in outs:
-                    row[nm + "_equal_base"] = all(same(ref, o) for o in outs[nm])
-            # overwrite check: replay base, snapshot its live output buffer, replay part, compare the live buffer
-            snap = rep("base", key)
-            if "part" in R:
-                rep("part", key)
-                live = [t for t in _tensors(R["base"][0].backend._outputs[key])]
-                row["base_output_overwritten_by_part"] = not same(snap, [t.clone() for t in live])
-            res.append(row)
-        _log("SELFTEST outputs: " + json.dumps(res))
+        torch.cuda.synchronize(); gstreams = _B["gcs"]
         if _B.get("smbuf"):
             lib = ctypes.CDLL(os.environ["VP_GC_LIB"]); out = {}
             for k, buf in _B["smbuf"].items():
@@ -235,7 +193,7 @@ if os.environ.get("VP_BWA") == "1":
             cfg = pcr.get_exec().graph.cuda_graph_config.prefill if sub else None
             old_bs = cfg.bs if cfg is not None else None
             for rung, (gs, nsm) in _gc_streams().items():
-                torch.cuda.synchronize(); f0, _ = torch.cuda.mem_get_info(); t0 = time.perf_counter()
+                torch.cuda.synchronize(); torch.cuda.empty_cache(); f0, _ = torch.cuda.mem_get_info(); t0 = time.perf_counter()   # 971970: part's figure included older cache
                 _B["cap_override"] = gs; _B["capkey"] = rung
                 if cfg is not None:
                     try:
@@ -258,13 +216,7 @@ if os.environ.get("VP_BWA") == "1":
                      f"pool shared with whole-card graph: {rr is not None and rr.backend._pool == base.backend._pool} ({base.backend._pool})")
             self.prefill_cuda_graph_runner = base
             if os.environ.get("VP_BWA_SELFTEST") == "1":
-                try:
-                    _selftest(self, _B["gcs"])
-                except Exception as e:
-                    import traceback
-                    _log(f"SELFTEST FAILED {e!r}: " + traceback.format_exc().replace(chr(10), " | ")[-1500:])
-                    if os.environ.get("VP_BWA_SELFTEST_EXIT") == "1":
-                        sys.stderr.flush(); os._exit(3)
+                _B["st_n"] = 0   # runtime self-test: see _p_pcr (971970: raw backend.replay() lacks the forward context)
             return r
         mod.ModelRunner.init_cuda_graphs = init_cuda_graphs
         _log("ModelRunner.init_cuda_graphs: + one prefill graph per SM rung" if SMAXIS else "ModelRunner.init_cuda_graphs: SM axis off")
@@ -276,6 +228,53 @@ if os.environ.get("VP_BWA") == "1":
             return _B["cap_override"] if _B["cap_override"] is not None else og()
         mod.get_or_create_global_graph_capture_stream = cap_stream
         _log("prefill graph capture stream: overridable per SM rung")
+        if os.environ.get("VP_BWA_SELFTEST") == "1":
+            oe = mod.PrefillCudaGraphRunner.execute
+            NST = int(os.environ.get("VP_BWA_SELFTEST_N", "6"))
+
+            def execute(self, forward_batch, **kw):
+                """VP_BWA_SELFTEST=1 (validation only): on the first NST real prefills run the same forward batch through
+                whole-card -> part -> pm@40 -> whole-card runners (each on its own stream, ordered by wait_stream) and compare
+                the outputs bit for bit; the KV writes are idempotent (same values, same slots). Also checks whether the
+                whole-card output buffer was overwritten by the other runners' replays (shared pool)."""
+                import torch
+                if _B.get("st_n") is None or self is not _B["runners"].get(None) or _B["st_n"] >= NST:
+                    return oe(self, forward_batch, **kw)
+                _B["st_n"] += 1
+                cur = torch.cuda.current_stream()
+                def run(rn, st_):
+                    if st_ is None:
+                        o_ = oe(rn, forward_batch, **kw)
+                    else:
+                        st_.wait_stream(cur)
+                        with torch.cuda.stream(st_):
+                            o_ = oe(rn, forward_batch, **kw)
+                        cur.wait_stream(st_)
+                    torch.cuda.synchronize()
+                    return o_, [t.detach().clone() for t in _tensors(o_)]
+                def same(a, b): return len(a) == len(b) and all(x.shape == y.shape and torch.equal(x, y) for x, y in zip(a, b))
+                try:
+                    ob, ref = run(self, None)
+                    live0 = _tensors(ob)
+                    row = {"call": _B["st_n"], "ntok": int(getattr(forward_batch, "extend_num_tokens", 0) or 0), "n_tensors": len(ref)}
+                    for k, (gs, _) in _B["gcs"].items():
+                        if k in _B["runners"]:
+                            _, o2 = run(_B["runners"][k], gs)
+                            row[k + "_equal"] = same(ref, o2)
+                    row["base_output_overwritten"] = not same(ref, [t.clone() for t in live0])
+                    ob, o3 = run(self, None)
+                    row["base_repeat_equal"] = same(ref, o3)
+                    _log("SELFTEST outputs: " + json.dumps(row))
+                    if _B["st_n"] >= NST:
+                        _selftest_smid()
+                except Exception as e:
+                    import traceback
+                    _log(f"SELFTEST FAILED {e!r}: " + traceback.format_exc().replace(chr(10), " | ")[-2500:])
+                    _B["st_n"] = NST
+                    raise
+                return ob
+            mod.PrefillCudaGraphRunner.execute = execute
+            _log(f"VP_BWA_SELFTEST: first {NST} prefills replayed on all SM-rung graphs and compared (validation only)")
 
     # ---- 1. pacing hooks
     def _pace_wrap(fn, slot):

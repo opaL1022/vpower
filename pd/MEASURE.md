@@ -7643,3 +7643,28 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 | >8192 | 2.9% | 12.7% |
 
 - 若 SM 階只 capture ≤4096，約 31% 的 token 在 SM 階上必須走 eager 或整卡 graph。
+
+### 結果 v2（971981，hgpn012，3 分 29 秒，billing 2 ⇒ 0.58 SU）
+
+**stream 重用探針（mb_pool.py）【已證】**
+- 同一個 pool、同一條 stream 上 capture 第二份 graph：增量 0 MiB。
+- 同一個 pool、不同 stream：增量 +276 MiB，和第一份的 278 MiB 一樣。
+- 所以 pool 內釋放的 block 只會在同一條 stream 上重用，v1 的【推論】成立。各 SM 階在自己的 green-context stream 上 capture，因此共用 pool 省不到記憶體。
+
+**記憶體**（f0 前先 empty_cache）
+
+| graph | capture 時間 | 增量（empty_cache 前） | 增量（empty_cache 後） |
+|---|---|---|---|
+| part | 16.4 s | 4.64 GiB | 2.60 GiB |
+| pm@40 | 24.7 s | 4.65 GiB | 2.61 GiB |
+
+- 兩階合計約 5.2 GiB（使用者已接受）。
+
+**輸出：通過【已證】**
+- 6 次真實 prefill：300、1500、3500、3500、10500（併批）、700 token。
+- 每次都是：part 與 pm@40 的輸出和整卡逐位元一致；整卡重跑一致；整卡的輸出 buffer 沒有被另外兩份 replay 改寫。
+
+**smid：沒有驗到**
+- 三份的探針都記錄到 0 筆（整卡也是 0）。
+- 原因：探針掛在 `TritonRunnerCore.run`，但 FP8 MoE 不走這條路，所以 graph 裡根本沒有探針節點。這是驗證工具的錯，不是 SM 集合有問題；但第 3 項仍然算未通過，依判準不送 smoke。
+- 已改成在每個被 capture 的 decoder layer 開頭插探針，並記錄插了幾個節點，待下一趟驗證。

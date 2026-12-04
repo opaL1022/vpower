@@ -159,7 +159,7 @@ if os.environ.get("VP_BWA") == "1":
                     b_ = (ctypes.c_int * 264)(); n = lib.vp_gc_smids(ctypes.c_ulonglong(gstreams[k][0].cuda_stream), b_, 264)
                     allowed = set(b_[i] for i in range(max(0, n)))
                     out[k] = dict(n=len(ids), allowed=len(allowed), ok=bool(ids) and ids <= allowed, outside=sorted(ids - allowed)[:8])
-            _log("SELFTEST smid: " + json.dumps(out))
+            _log("SELFTEST smid (probe nodes captured: %d): " % _B.get("smid_nodes", 0) + json.dumps(out))
         if os.environ.get("VP_BWA_SELFTEST_EXIT") == "1":
             _log("SELFTEST DONE -> exit")
             sys.stderr.flush(); os._exit(0)
@@ -424,21 +424,24 @@ if os.environ.get("VP_BWA") == "1":
             return None
 
     def _p_smid(mod):
-        o = mod.TritonRunnerCore.run
+        # 971981: a probe on TritonRunnerCore.run recorded nothing (the FP8 MoE path does not go through it); the decoder layer's
+        # forward is always entered inside a captured graph segment, so the probe goes there.
+        o = mod.Qwen3MoeDecoderLayer.forward
 
-        def run(*a, **k):
+        def forward(*a, **k):
             import torch
             buf = (_B.get("smbuf") or {}).get(_B.get("capkey") or "")
             if buf is not None and torch.cuda.is_current_stream_capturing():
                 _pacer().smids(torch.cuda.current_stream(), buf.numel(), buf.data_ptr())   # probe node inside the graph segment
+                _B["smid_nodes"] = _B.get("smid_nodes", 0) + 1
             return o(*a, **k)
-        mod.TritonRunnerCore.run = run
-        _log("VP_BWA_SMIDCHK: SM-id probe before each captured MoE call (validation only)")
+        mod.Qwen3MoeDecoderLayer.forward = forward
+        _log("VP_BWA_SMIDCHK: SM-id probe at each captured decoder layer (validation only)")
 
     if PACE_AT == "moe":
         _TG["sglang.srt.layers.moe.moe_runner.triton"] = _p_triton
-    elif os.environ.get("VP_BWA_SMIDCHK") == "1":
-        _TG["sglang.srt.layers.moe.moe_runner.triton"] = _p_smid
+    if os.environ.get("VP_BWA_SMIDCHK") == "1":
+        _TG["sglang.srt.models.qwen3_moe"] = _p_smid
     sys.meta_path.insert(0, _Fd())
 
     # ---- controller

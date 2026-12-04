@@ -493,15 +493,18 @@ if os.environ.get("VP_BWA") == "1":
         s_tpot = float(os.environ.get("VP_BWA_SLO_TPOT_MS", "50")) / 1e3; s_ttft = float(os.environ.get("VP_BWA_SLO_TTFT_MS", "1000")) / 1e3
         lf = open(os.environ["VP_BWA_LOG"], "a") if os.environ.get("VP_BWA_LOG") else None
         import statistics
-        from bwa_tref import RefTable, window_T
+        from bwa_tref import FillTable, RefTable, window_T
         ref = None
+        FILL = os.environ.get("VP_BWA_TREF_MODE", "static") == "fill"   # 12-05 "缺的就補": interpolate / extrapolate + solo-window EMA
         try:
-            ref = RefTable.load(os.environ["VP_BWA_TREF"])
+            ref = (FillTable.load(os.environ["VP_BWA_TREF"], float(os.environ.get("VP_BWA_TREF_ALPHA", "0.2"))) if FILL
+                   else RefTable.load(os.environ["VP_BWA_TREF"]))
             _log(f"reference table {os.environ['VP_BWA_TREF']}: decode bs {ref.dk[0]}..{ref.dk[-1]} ({len(ref.dk)}), "
                  f"prefill ntok {ref.pk[0]}..{ref.pk[-1]} ({len(ref.pk)})")
         except Exception as e:
             _log(f"WARNING: no reference table ({e!r}): T is not formed, nothing observed")
         MINB = float(os.environ.get("VP_BWA_MIN_BUSY_MS", "5"))
+        tfl = open(os.environ["VP_BWA_TREF_LOG"], "a", buffering=1) if os.environ.get("VP_BWA_TREF_LOG") else None
         sl = open(os.environ["VP_BWA_STEPLOG"], "a", buffering=1) if os.environ.get("VP_BWA_STEPLOG") else None
         r_dec = r_pre = None; w = (1.0, 1.0); prev_cont = False; tl_ = time.perf_counter(); nwin = 0; nobs = 0
         while True:
@@ -518,6 +521,13 @@ if os.environ.get("VP_BWA") == "1":
             wt = window_T(di, li, ref, MINB) if ref is not None else dict(tv=None, tl=None, bd=0.0, bp=0.0, miss_d=0, miss_p=0)
             tv = wt["tv"] if cont else None
             tl = wt["tl"] if cont else None
+            if FILL and ref is not None and not cont:   # only windows where the OTHER side is idle update the table
+                if di and not busy_pre:
+                    ref.update("dec", di)
+                elif li and not busy_dec:
+                    ref.update("pre", li)
+                if tfl and nwin % 1200 == 0:
+                    tfl.write(json.dumps(dict(t=t1, nwin=nwin, n_est=ref.n_est, n_upd=ref.n_upd, n_new=ref.n_new, **ref.snapshot())) + "\n")
             if sl and (di or li):
                 sl.write(json.dumps(dict(t=t1, dt=dt, cont=cont, rung=LADDER[_B["rung"]], d=[(b, round(x, 4)) for b, x in di],
                                          l=[(n_, round(x, 4)) for n_, x in li])) + "\n")

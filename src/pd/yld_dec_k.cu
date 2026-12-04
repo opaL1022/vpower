@@ -23,14 +23,14 @@ extern __shared__ unsigned char dsm[];
 
 __global__ void k_occ(unsigned long long dur) {
     __shared__ unsigned long long t0;
-    if (threadIdx.x == 0) { t0 = gt(); dsm[0] = 1; }
+    if (threadIdx.x == 0) { t0 = gt(); }
     __syncthreads();
     if ((threadIdx.x & 31) == 0) { while (gt() < t0 + dur) __nanosleep(2000); }
     __syncwarp();
 }
 __global__ void k_alu(unsigned long long dur, float* out) {
     __shared__ unsigned long long t0;
-    if (threadIdx.x == 0) { t0 = gt(); dsm[0] = 1; }
+    if (threadIdx.x == 0) { t0 = gt(); }
     __syncthreads();
     float a = threadIdx.x * 1e-3f, b = 1.0001f, c = 0.9999f, d = blockIdx.x * 1e-3f;
     for (;;) {
@@ -42,7 +42,7 @@ __global__ void k_alu(unsigned long long dur, float* out) {
 }
 __global__ void k_l2(const uint4* __restrict__ a, size_t n16, unsigned long long dur, unsigned* out) {
     __shared__ unsigned long long t0;
-    if (threadIdx.x == 0) { t0 = gt(); dsm[0] = 1; }
+    if (threadIdx.x == 0) { t0 = gt(); }
     __syncthreads();
     unsigned acc = 0; size_t stride = (size_t)gridDim.x * blockDim.x; size_t i = ((size_t)blockIdx.x * blockDim.x + threadIdx.x) % n16;
     for (;;) {
@@ -76,7 +76,7 @@ __global__ void k_stamp(unsigned long long* buf, int idx) { if (threadIdx.x == 0
 extern "C" int yd_stamp(void* s, unsigned long long* buf, int idx) { k_stamp<<<1, 32, 0, (cudaStream_t)s>>>(buf, idx); return (int)cudaGetLastError(); }
 __global__ void k_tprobe(unsigned long long* buf, unsigned long long dur) {
     if (threadIdx.x == 0) {
-        unsigned long long t0 = gt(); dsm[0] = 1;
+        unsigned long long t0 = gt();
         while (gt() < t0 + dur) __nanosleep(500);
         unsigned long long t1 = gt();
         buf[3 * blockIdx.x] = t0; buf[3 * blockIdx.x + 1] = t1; buf[3 * blockIdx.x + 2] = smid();

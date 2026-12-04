@@ -331,6 +331,12 @@ gbs = VB["s8x4"] * VK["s8x4@ref"] / (statistics.median(ts[2:]) * 1e-3) / 1e9; ok
 emit(dict(kind="gate", s8x4_ref_GBs=round(gbs), anchor=ANCHOR, ok=ok, smoke=SMOKE))
 print(f"gate: partition s8x4 {gbs:.0f} GB/s (anchor {ANCHOR:.0f}, {gbs / ANCHOR - 1:+.1%}) -> ok {ok}", flush=True)
 if not ok and not SMOKE: print("STOP: gate failed (pre-registered)", flush=True); sys.exit(5)
+try:                                                                        # instrument self-test before the arms (smoke 971373)
+    p0 = Press("none")
+    for v in ("s8x4", "v6_128", "moe_128"): run_probe(p0, v)
+    run_chase_clk(p0); torch.cuda.synchronize(); print("instrument self-test ok", flush=True)
+except Exception as ex:
+    print(f"STOP: instrument self-test FAILED {ex!r}", flush=True); sys.exit(7)
 PRESS = ["none", "inf", "pmoe", "occ_str", "alu_str", "l2_str", "meml", "occ_pm", "alu_pm", "l2_pm", "meml_pm"]
 for rep in range(DREPS):
     order = PRESS[:]; random.Random(rep * 13 + 1).shuffle(order)

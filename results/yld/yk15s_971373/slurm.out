@@ -1,0 +1,74 @@
+== node 25a-hgpn018 2026-12-05T01:14:01+08:00 smoke=1
+   8151bfa2ec383ebd10f73b91182f711b  /work/<user>/vp/bwa/bwa_ctrl.py
+   8332596953ddf3f848bc2d50fb854efc  /work/<user>/vp/bwa/health2.py
+   4fbf5b5395a9db16db5d249b5a50435a  /work/<user>/vp/bwa/x3_v6py.py
+   fb498024bc1581b90e81709c2dcbd901  /work/<user>/vp/bwa/yld_bwa2_an.py
+   fda702786040f2cded16fc5efa39e893  /work/<user>/vp/bwa/yld_bwa2.py
+   63035720e3988ced625601d2826fec6d  /work/<user>/vp/bwa/yld_bwa_an.py
+   f4056d6ba20b56125fb7191ea58d0f0d  /work/<user>/vp/bwa/yld_bwa.py
+   cd0252abdec5851bff5af0714d773117  /work/<user>/vp/bwa/yld_dec_an.py
+   5e524dfebb8265d56c36be6783b62a15  /work/<user>/vp/bwa/yld_dec.py
+   e2ca35502033c84e5d3224bd3af6e622  /work/<user>/vp/bwa/yld_g2_an.py
+   e93b3ffda14ed88da97915273cc434b6  /work/<user>/vp/bwa/yld_g2.py
+   570329973dfb63aa59d31109bc0aff07  /work/<user>/vp/bwa/x3_v6.cu
+   1f7e770f284425069be60bb7e32c50fd  /work/<user>/vp/bwa/yld_bwa_k.cu
+   d619053321bd832749b06ba0eceb05c5  /work/<user>/vp/bwa/yld_dec_k.cu
+NVIDIA H200, GPU-420f0153-7aee-87c5-adf6-d7d4ffedd382, 580.65.06, 38, 80.89 W, 345 MHz, 0x0000000000000001
+== yld_bwa_k.so rc=0
+== x3_v6.so rc=0
+== yld_dec_k.so rc=0
+== yld_bwa 01:14:58
+   rc=0 arms 3
+   yld_bwa: NSM 132, smoke True, secs 0.2/0.15, reps 1, caps [4000.0, 3500.0, 3000.0, 2500.0, 2000.0, 1500.0], dcaps [1800.0, 1100.0, 800.0, 500.0], rounds 5, nev 40, budget 300.0, NS 92
+   stream priorities: dec -1 pre 0 (range (0, -3))
+   streams: whole-card dec sees 132 SM, pre 132 SM; ref partition dec 40 SM [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57], pre 92 SM
+   decode routing: dump, 112 distinct experts
+   spin iters 27258
+   victim spin: graph of 8 calls (eager 197.2 us)
+   victim s8x4: graph of 20 calls (eager 74.6 us, 3596 GB/s eager)
+   victim v6_128: graph of 11 calls (eager 141.9 us, 3783 GB/s eager)
+   Config file not found at /home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_7_1/E=128,N=768,device_name=NVIDIA_H200,dtype=fp8_w8a8,block_shape=[128, 128].json. Fallback to triton version 3.2.0 and use MoE kernel config from /home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner
+   Down MoE config file not found at /home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_7_1/E=128,N=768,device_name=NVIDIA_H200,dtype=fp8_w8a8,block_shape=[128, 128]_down.json; reusing the tuned up-projection config without TMA. Performance might be sub-optimal.
+   victim moe_128: graph of 4 calls (eager 380.3 us, 1390 GB/s eager)
+   victim s8x4@ref: graph of 22 calls (eager 69.3 us, 3872 GB/s eager)
+   dec calibration: {"inf": 4455, "meml132": 3376, "meml264": 4286, "smids_grid132": {"n": 132, "lo": 0, "hi": 131}, "smids_grid264": {"n": 132, "lo": 0, "hi": 131}, "meml_blocks": 264, "meml_pm_nominal": 2270, "meml_pm_GBs": 2246, "l2_str_launch_ms": 0.296, "l2_pm_launch_ms": 0.657, "inf_call_ms": 0.2406, "inf_k": 4, "pmoe_call_ms": 0.4874, "pmoe_k": 2, "occ_str_call_ms": 0.2424, "occ_str_k": 4, "al
+   gate: partition s8x4 4044 GB/s (anchor 4044, -0.0%) -> ok True
+   == rep 0 01:15:23 (22 s)
+   press meml FAILED AcceleratorError("CUDA error: an illegal memory access was encountered\nSearch for `cudaErrorIllegalAddress' in https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__TYPES.html for more information.\nCUDA kernel errors might be asynchronously reported at some other API call, so the stacktrace below might be incorrect.\nFor debugging consider passing CUDA_LAUNCH_BLOCKING=1\
+   [W1205 01:15:25.764403450 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+   [W1205 01:15:25.764440192 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+   [W1205 01:15:25.764446588 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+   press alu_pm FAILED AcceleratorError("CUDA error: an illegal memory access was encountered\nSearch for `cudaErrorIllegalAddress' in https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__TYPES.html for more information.\nCUDA kernel errors might be asynchronously reported at some other API call, so the stacktrace below might be incorrect.\nFor debugging consider passing CUDA_LAUNCH_BLOCKING=
+   press meml_pm FAILED AcceleratorError("CUDA error: an illegal memory access was encountered\nSearch for `cudaErrorIllegalAddress' in https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__TYPES.html for more information.\nCUDA kernel errors might be asynchronously reported at some other API call, so the stacktrace below might be incorrect.\nFor debugging consider passing CUDA_LAUNCH_BLOCKING
+   press occ_pm FAILED AcceleratorError("CUDA error: an illegal memory access was encountered\nSearch for `cudaErrorIllegalAddress' in https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__TYPES.html for more information.\nCUDA kernel errors might be asynchronously reported at some other API call, so the stacktrace below might be incorrect.\nFor debugging consider passing CUDA_LAUNCH_BLOCKING=
+   press l2_str FAILED AcceleratorError("CUDA error: an illegal memory access was encountered\nSearch for `cudaErrorIllegalAddress' in https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__TYPES.html for more information.\nCUDA kernel errors might be asynchronously reported at some other API call, so the stacktrace below might be incorrect.\nFor debugging consider passing CUDA_LAUNCH_BLOCKING=
+   press occ_str FAILED AcceleratorError("CUDA error: an illegal memory access was encountered\nSearch for `cudaErrorIllegalAddress' in https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__TYPES.html for more information.\nCUDA kernel errors might be asynchronously reported at some other API call, so the stacktrace below might be incorrect.\nFor debugging consider passing CUDA_LAUNCH_BLOCKING
+   press none FAILED AcceleratorError("CUDA error: an illegal memory access was encountered\nSearch for `cudaErrorIllegalAddress' in https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__TYPES.html for more information.\nCUDA kernel errors might be asynchronously reported at some other API call, so the stacktrace below might be incorrect.\nFor debugging consider passing CUDA_LAUNCH_BLOCKING=1\
+   press alu_str FAILED AcceleratorError("CUDA error: an illegal memory access was encountered\nSearch for `cudaErrorIllegalAddress' in https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__TYPES.html for more information.\nCUDA kernel errors might be asynchronously reported at some other API call, so the stacktrace below might be incorrect.\nFor debugging consider passing CUDA_LAUNCH_BLOCKING
+   press inf FAILED AcceleratorError("CUDA error: an illegal memory access was encountered\nSearch for `cudaErrorIllegalAddress' in https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__TYPES.html for more information.\nCUDA kernel errors might be asynchronously reported at some other API call, so the stacktrace below might be incorrect.\nFor debugging consider passing CUDA_LAUNCH_BLOCKING=1\n
+   press l2_pm FAILED AcceleratorError("CUDA error: an illegal memory access was encountered\nSearch for `cudaErrorIllegalAddress' in https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__TYPES.html for more information.\nCUDA kernel errors might be asynchronously reported at some other API call, so the stacktrace below might be incorrect.\nFor debugging consider passing CUDA_LAUNCH_BLOCKING=1
+   press pmoe FAILED AcceleratorError("CUDA error: an illegal memory access was encountered\nSearch for `cudaErrorIllegalAddress' in https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__TYPES.html for more information.\nCUDA kernel errors might be asynchronously reported at some other API call, so the stacktrace below might be incorrect.\nFor debugging consider passing CUDA_LAUNCH_BLOCKING=1\
+   dec done 23 s
+   [W1205 01:15:26.585721819 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+   [W1205 01:15:26.585747301 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+== an rc=0
+gate: {"s8x4_ref_GBs": 4044, "anchor": 4044.0, "ok": true, "smoke": true}
+deccal: {"cal": {"inf": 4455, "meml132": 3376, "meml264": 4286, "smids_grid132": {"n": 132, "lo": 0, "hi": 131}, "smids_grid264": {"n": 132, "lo": 0, "hi": 131}, "meml_blocks": 264, "meml_pm_nominal": 2270, "meml_pm_GBs": 2246, "l2_str_launch_ms": 0.296, "l2_pm_launch_ms": 0.657, "inf_call_ms": 0.2406, "inf_k": 4, "pmoe_call_ms": 0.4874, "pmoe_k": 2, "occ_str_call_ms": 0.2424, "occ_str_k": 4, "alu_str_call_ms": 0.2494, "alu_str_k": 4, "l2_str_call_ms": 0.296, "l2_str_k": 3, "occ_pm_call_ms": 0.2263, "occ_pm_k": 4, "alu_pm_call_ms": 0.2848, "alu_pm_k": 4, "l2_pm_call_ms": 0.6581, "l2_pm_k": 2, "meml_call_ms": 0.2504, "meml_k": 4, "meml_pm_call_ms": 0.4783, "meml_pm_k": 2}, "victims_alone_ms": {"s8x4": 1.2535679936408997, "v6_128": 1.4940320253372192, "moe_128": 0.634799987077713}, "vfp": {"s8x4": [320, 256, 0, 73000], "v6_128": [512, 160, 68096, 100000], "moe_128": [264, 128, 112640, 20000]}, "fp": {"str": [736, 256, 0, 237000], "pm": [4600, 128, 112640, 12000]}, "hops": 3000, "secs": 0.15, "nev": 10}
+
+== per pressurer (mean over reps; [rep std])
+| pressurer | T s8x4 | T v6 | T moe | probe s8x4 med/last us | probe v6 med/last | probe moe med/last | chase ns | clk MHz | smi MHz |
+|--|--|--|--|--|--|--|--|--|--|
+
+== decomposition of L = 1 - T_v (pre-registered single-source definitions)
+| pair | L(all) | (a) DRAM | (b) issue | (c) residency | (d) L2/xbar | (e) clock | a+b+c+d | sum / L | probe +wait med / last (us) | latency x |
+|--|--|--|--|--|--|--|--|--|--|--|
+| s8x4｜stream | nan | nan | nan | nan | nan | nan | nan | nan | +nan / +nan | nan |
+| v6_128｜stream | nan | nan | nan | nan | nan | nan | nan | nan | +nan / +nan | nan |
+| moe_128｜stream | nan | nan | nan | nan | nan | nan | nan | nan | +nan / +nan | nan |
+| s8x4｜pmoe | nan | nan | nan | nan | nan | nan | nan | nan | +nan / +nan | nan |
+| v6_128｜pmoe | nan | nan | nan | nan | nan | nan | nan | nan | +nan / +nan | nan |
+| moe_128｜pmoe | nan | nan | nan | nan | nan | nan | nan | nan | +nan / +nan | nan |
+
+== single-source probes of each pressurer (residency wait and latency)
+24K	/work/<user>/vp/bwa/yk15s_971373
+== done 2026-12-05T01:15:27+08:00

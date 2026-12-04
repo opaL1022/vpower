@@ -7694,3 +7694,32 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 1. 改用「忙碌時間」當分母：每個窗口的進度除以該側實際有工作在跑的時間，而不是除以整個窗口 dt。這可以解決「只碰到頭尾」的問題，但仍然測不到不同 batch 大小下的產能。
 2. 改用離線量好的參考速率：decode 用各 batch size 的單步時間，prefill 用各 token 數的單獨速率（整卡、無干擾）。T 定義成「實際進度 ÷ 同組成下的單獨速率」，最符合 G2 的定義。代價是要先做一次 0 SU 讀檔或約 1 SU 的單卡量表。
 3. 兩者並用：用 2 當參考，用 1 當分母。
+
+## G3 忙碌時間 T 與參考表（2026-12-05 使用者決定；`jobs/yk25.job.sh`，`src/pyhook43/bwa_tref.py`／`tref_drive.py`／`tref_tool.py`）
+
+**定義**
+- 每窗每側：T ＝ Σ單跑參考 ms ÷ Σ實際 GPU 忙碌 ms。這等於「完成的工作 ÷ 忙碌時間」再除以「同組成的單跑速率」。
+  - decode：每個 step 的 start／end event 夾出 GPU 時間，參考值是同 bs 單跑的單步時間。
+  - prefill：同一次呼叫內相鄰兩個 attention break event 的間隔，即一整層，參考值是同 token 數單跑的每層時間。
+- 兩側重疊時，兩邊都算忙碌。
+- 該側閒置（沒有 item）或忙碌時間 < 5 ms：不形成 T。`ES8.observe` 需要兩側都有值，所以只在兩側都有 T 的窗口 observe。權重 (A) 不變。
+- 表外的大小不夾到邊界：直接丟掉並計數。
+- server 與離線回放呼叫同一個函式（`bwa_tref.window_T`），回放驗證的就是 smoke 實際跑的程式碼。
+
+**參考表來源**
+- 舊數據（MEASURE 的 M1／IDEAS 的 bs=64／128 單步、PD_PARAMS 的 prefill 速率）都不是同一份 graph／kernel 設定（pdmux＋pyhook41＋DEC_ATTN v3＋context 4096），所以不用。
+- 改為新量：用 smoke 臂 2 的完整環境，固定整卡、不限流（`VP_BWA_FIXED=pmoe`）。
+  - prefill：256～4000 token 各 3 次，再加 2×4000、4×4000 併批。
+  - decode：bs 1～128（2048-token 提示，48 個輸出 token）。
+  - 以上兩段各做 A、B 兩遍，提示用真實文字。
+  - 最後一段混跑，形狀類似 smoke：45 條長 decode，加上每 120 ms 一個 2048-token prefill，持續 8 s。
+- 只用 A 遍建表；B 遍是保留下來的驗證資料。
+
+**離線驗證（判準，送 smoke 前）**
+1. B 遍的單跑窗口：T_v、T_l 中位數約 1（0.9～1.1）。
+2. 混跑窗口：T_v、T_l 落在約 0.3～1.1。
+3. decode 的「忙碌時間 ÷ 窗口時間」：混跑若比單跑大幅下降，代表 GPU-only 的忙碌時間把干擾藏起來了（例如 host 卡住、fence 等待），要停下回報。
+4. 對照 971990 solo：參考表 bs=1 的單步應 ≤ 3.61 ms，2048 token 的 prefill 應 ≥ 約 54k tok/s。
+5. 舊的逐窗 log（971990、971953）沒有忙碌時間。因為忙碌時間 ≤ dt，回放只能得到 T 的**下界**，報告時標成下界，不能拿來證明 T ≤ 1.1。
+
+使用者給的判準是「用舊 log 回放」，這裡換成「用新 log 回放」，報告開頭會註明。混跑段若沒量到，就停下回報。

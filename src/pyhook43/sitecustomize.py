@@ -301,8 +301,10 @@ if os.environ.get("VP_BWA") == "1":
             ld[-LEAD_K].synchronize()
             while len(ld) > LEAD_K:
                 ld.popleft()
-        ev = torch.cuda.Event(); ev.record(); ld.append(ev)
-        _B["q_lay"].append((ev, (int(q.shape[0]) if q is not None else 0) / NLAYERS, time.perf_counter()))
+        ev = torch.cuda.Event(enable_timing=True); ev.record(); ld.append(ev)
+        # 12-05 busy-time T: the interval from the previous attention break of the SAME prefill call is one full layer of GPU time
+        prev = _B.get("lay_prev"); _B["lay_prev"] = ev
+        _B["q_lay"].append((ev, (int(q.shape[0]) if q is not None else 0) / NLAYERS, time.perf_counter(), prev, _B.get("cur_ntok", 0)))
 
     def _layer_wrap(fn):
         def w(*a, **k):
@@ -348,9 +350,10 @@ if os.environ.get("VP_BWA") == "1":
             if bs == 0 and "bs" not in _B["warned"]:
                 _B["warned"].add("bs"); _log("WARNING: decode forward_batch.batch_size is 0/missing -> decode progress not counted")
             _B["inflight_dec"] += 1
+            e0 = torch.cuda.Event(enable_timing=True); e0.record()
             out = o(self, forward_batch, *a, **k)
-            ev = torch.cuda.Event(); ev.record()
-            _B["q_dec"].append((ev, bs, time.perf_counter()))
+            ev = torch.cuda.Event(enable_timing=True); ev.record()
+            _B["q_dec"].append((ev, bs, time.perf_counter(), e0))
             return out
         mod.DecodeCudaGraphRunner.execute = execute
         _log("DecodeCudaGraphRunner.execute: completions timed")
@@ -369,7 +372,7 @@ if os.environ.get("VP_BWA") == "1":
             if ntok == 0 and "ntok" not in _B["warned"]:
                 _B["warned"].add("ntok"); _log("WARNING: prefill extend_num_tokens / extend_lens is 0/missing")
             t0 = time.perf_counter(); _B["inflight_pre"] += 1
-            _B["marked"] = False; _B["lead"].clear()
+            _B["marked"] = False; _B["lead"].clear(); _B["lay_prev"] = None; _B["cur_ntok"] = ntok
             if PACE_AT == "layer" and _pacer().get(0) != 0:
                 (_pacer().mark2 if CALIB else _pacer().mark)(gs if gs is not None else cur, 0); _B["marked"] = True
             if gs is None:
@@ -469,12 +472,19 @@ if os.environ.get("VP_BWA") == "1":
             threading.Thread(target=_loop, name="vp_bwa", daemon=True).start()
             _log(f"pacing at {PACE_AT}, lead k {LEAD_K}, calib {CALIB}, SM axis {'on, runners ' + str([k for k in _B['runners'] if k]) if SMAXIS else 'off'}; controller ES8 (C2, abort {os.environ.get('VP_BWA_ABORT', 'B0')}), ladder {LADDER} origin {ORIGIN}, fixed {fx}")
 
-    def _drain(q, t1, key=None):
+    def _drain(q, t1, key=None, items=None, kind=None):
+        """pops completed entries; items gets (size, gpu_ms) per entry: decode (bs, step start..end), layer (call ntok,
+        previous break..this break of the same call; first break of a call has no interval)."""
         n = 0; lat = []
         while q and q[0][0].query():
-            ev, k, t0 = q.popleft(); n += k; lat.append(t1 - t0)
+            e = q.popleft(); ev, k, t0 = e[0], e[1], e[2]; n += k; lat.append(t1 - t0)
             if key:
                 _B[key] -= 1
+            if items is not None:
+                if kind == "dec" and len(e) > 3:
+                    items.append((k, e[3].elapsed_time(ev)))
+                elif kind == "lay" and len(e) > 4 and e[3] is not None:
+                    items.append((e[4], e[3].elapsed_time(ev)))
         return n, lat
 
     def _loop():
@@ -483,33 +493,34 @@ if os.environ.get("VP_BWA") == "1":
         s_tpot = float(os.environ.get("VP_BWA_SLO_TPOT_MS", "50")) / 1e3; s_ttft = float(os.environ.get("VP_BWA_SLO_TTFT_MS", "1000")) / 1e3
         lf = open(os.environ["VP_BWA_LOG"], "a") if os.environ.get("VP_BWA_LOG") else None
         import statistics
-        NINIT = int(os.environ.get("VP_BWA_NINIT", "5")); sd_, sp_ = [], []
+        from bwa_tref import RefTable, window_T
+        ref = None
+        try:
+            ref = RefTable.load(os.environ["VP_BWA_TREF"])
+            _log(f"reference table {os.environ['VP_BWA_TREF']}: decode bs {ref.dk[0]}..{ref.dk[-1]} ({len(ref.dk)}), "
+                 f"prefill ntok {ref.pk[0]}..{ref.pk[-1]} ({len(ref.pk)})")
+        except Exception as e:
+            _log(f"WARNING: no reference table ({e!r}): T is not formed, nothing observed")
+        MINB = float(os.environ.get("VP_BWA_MIN_BUSY_MS", "5"))
+        sl = open(os.environ["VP_BWA_STEPLOG"], "a", buffering=1) if os.environ.get("VP_BWA_STEPLOG") else None
         r_dec = r_pre = None; w = (1.0, 1.0); prev_cont = False; tl_ = time.perf_counter(); nwin = 0; nobs = 0
         while True:
             time.sleep(max(0.0, tl_ + WIN - time.perf_counter()))
             t1 = time.perf_counter(); dt = t1 - tl_; tl_ = t1
             # a side is busy in the window if it had work in flight at the start or at the end, or completed some in it
             had_dec = _B["inflight_dec"] > 0; had_pre = _B["inflight_pre"] > 0
-            nd, ld = _drain(_B["q_dec"], t1, "inflight_dec"); _, lp = _drain(_B["q_pre"], t1, "inflight_pre")
-            npf, _ = _drain(_B["q_lay"], t1)
+            di, li = [], []
+            nd, ld = _drain(_B["q_dec"], t1, "inflight_dec", di, "dec"); _, lp = _drain(_B["q_pre"], t1, "inflight_pre")
+            npf, _ = _drain(_B["q_lay"], t1, None, li, "lay")
             busy_dec = had_dec or nd > 0 or _B["inflight_dec"] > 0; busy_pre = had_pre or npf > 0 or _B["inflight_pre"] > 0
             cont = busy_dec and busy_pre
-            # single-side rates: the first NINIT samples are collected and their median seeds the EMA (one outlier window can no
-            # longer set the scale, 971953); T_v / T_l are only formed once both rates are seeded
-            if busy_dec and not busy_pre and nd:
-                x = nd / dt
-                if r_dec is None:
-                    sd_.append(x); r_dec = statistics.median(sd_) if len(sd_) >= NINIT else None
-                else:
-                    r_dec = 0.9 * r_dec + 0.1 * x
-            if busy_pre and not busy_dec and npf:
-                x = npf / dt
-                if r_pre is None:
-                    sp_.append(x); r_pre = statistics.median(sp_) if len(sp_) >= NINIT else None
-                else:
-                    r_pre = 0.9 * r_pre + 0.1 * x
-            tv = (nd / dt) / r_dec if (cont and r_dec) else None
-            tl = (npf / dt) / r_pre if (cont and r_pre) else None
+            # 12-05: T = sum(solo reference ms) / sum(GPU busy ms) per side (bwa_tref); idle side -> no T; observe needs both
+            wt = window_T(di, li, ref, MINB) if ref is not None else dict(tv=None, tl=None, bd=0.0, bp=0.0, miss_d=0, miss_p=0)
+            tv = wt["tv"] if cont else None
+            tl = wt["tl"] if cont else None
+            if sl and (di or li):
+                sl.write(json.dumps(dict(t=t1, dt=dt, cont=cont, rung=LADDER[_B["rung"]], d=[(b, round(x, 4)) for b, x in di],
+                                         l=[(n_, round(x, 4)) for n_, x in li])) + "\n")
             if wmode == "A" and cont and prev_cont and ld:
                 w = (dt / max(1, len(ld)) / s_tpot, (sum(lp) / len(lp) / s_ttft) if lp else w[1])
             if CALIB and _B["calib"] is not None:
@@ -523,10 +534,13 @@ if os.environ.get("VP_BWA") == "1":
             prev_cont = cont; nwin += 1
             if lf:
                 lf.write(json.dumps(dict(t=t1, dt=dt, rung=LADDER[rung], nd=nd, np=npf, cont=cont, tv=tv, tl=tl, w=w,
-                                         r_dec=r_dec, r_pre=r_pre)) + "\n")
+                                         bd=round(wt["bd"], 3), bp=round(wt["bp"], 3), Tv1=wt["tv"], Tl1=wt["tl"],
+                                         miss=(wt["miss_d"], wt["miss_p"]))) + "\n")
                 if nwin % 100 == 0:
                     lf.flush()
+                    if sl:
+                        sl.flush()
             if nwin % 6000 == 0:
-                _log(f"windows {nwin}, observed {nobs}, rung {LADDER[_B['rung']]}, r_dec {r_dec}, r_pre {r_pre}")
+                _log(f"windows {nwin}, observed {nobs}, rung {LADDER[_B['rung']]}")
 
     _log("installed (pyhook41 loaded from " + _PH41 + ")")

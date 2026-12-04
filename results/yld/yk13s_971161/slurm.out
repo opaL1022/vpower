@@ -1,0 +1,195 @@
+== node 25a-hgpn005 2026-12-05T00:20:45+08:00 smoke=1
+   8151bfa2ec383ebd10f73b91182f711b  /work/<user>/vp/bwa/bwa_ctrl.py
+   8332596953ddf3f848bc2d50fb854efc  /work/<user>/vp/bwa/health2.py
+   4fbf5b5395a9db16db5d249b5a50435a  /work/<user>/vp/bwa/x3_v6py.py
+   fb498024bc1581b90e81709c2dcbd901  /work/<user>/vp/bwa/yld_bwa2_an.py
+   fda702786040f2cded16fc5efa39e893  /work/<user>/vp/bwa/yld_bwa2.py
+   63035720e3988ced625601d2826fec6d  /work/<user>/vp/bwa/yld_bwa_an.py
+   f4056d6ba20b56125fb7191ea58d0f0d  /work/<user>/vp/bwa/yld_bwa.py
+   e2ca35502033c84e5d3224bd3af6e622  /work/<user>/vp/bwa/yld_g2_an.py
+   e93b3ffda14ed88da97915273cc434b6  /work/<user>/vp/bwa/yld_g2.py
+   570329973dfb63aa59d31109bc0aff07  /work/<user>/vp/bwa/x3_v6.cu
+   1f7e770f284425069be60bb7e32c50fd  /work/<user>/vp/bwa/yld_bwa_k.cu
+NVIDIA H200, GPU-4a0ca9bc-6d2a-7eb1-ec9a-a61c23076fd3, 580.65.06, 37, 77.10 W, 345 MHz, 0x0000000000000001
+== yld_bwa_k.so rc=0
+== x3_v6.so rc=0
+== yld_bwa 00:21:39
+   rc=0 arms 143
+   yld_bwa: NSM 132, smoke True, secs 0.2/0.15, reps 1, caps [4000.0, 3500.0, 3000.0, 2500.0, 2000.0, 1500.0], dcaps [1800.0, 1100.0, 800.0, 500.0], rounds 5, nev 40, budget 480.0, NS 92
+   stream priorities: dec -1 pre 0 (range (0, -3))
+   streams: whole-card dec sees 132 SM, pre 132 SM; ref partition dec 40 SM [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57], pre 92 SM
+   decode routing: dump, 112 distinct experts
+   spin iters 27175
+   victim spin: graph of 8 calls (eager 196.6 us)
+   victim s8x4: graph of 20 calls (eager 74.7 us, 3593 GB/s eager)
+   victim v6_128: graph of 11 calls (eager 140.0 us, 3834 GB/s eager)
+   Config file not found at /home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_7_1/E=128,N=768,device_name=NVIDIA_H200,dtype=fp8_w8a8,block_shape=[128, 128].json. Fallback to triton version 3.2.0 and use MoE kernel config from /home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner
+   Down MoE config file not found at /home/<user>/qsub/root/venv/sglang/lib/python3.11/site-packages/sglang/srt/layers/moe/moe_runner/triton_utils/configs/triton_3_7_1/E=128,N=768,device_name=NVIDIA_H200,dtype=fp8_w8a8,block_shape=[128, 128]_down.json; reusing the tuned up-projection config without TMA. Performance might be sub-optimal.
+   victim moe_128: graph of 4 calls (eager 384.4 us, 1375 GB/s eager)
+   victim s8x4@ref: graph of 22 calls (eager 69.2 us, 3881 GB/s eager)
+   cap c4000: target 4000, first 3066 -> nominal 4112 -> 4019 GB/s alone
+   cap c3500: target 3500, first 3436 -> nominal 3500 -> 3436 GB/s alone
+   cap c3000: target 3000, first 2950 -> nominal 3000 -> 2950 GB/s alone
+   cap c2500: target 2500, first 2465 -> nominal 2500 -> 2465 GB/s alone
+   cap c2000: target 2000, first 1979 -> nominal 2000 -> 1979 GB/s alone
+   cap c1500: target 1500, first 1488 -> nominal 1500 -> 1488 GB/s alone
+   bursty z3000: gap 116 us -> 2989 GB/s alone
+   bursty z2000: gap 294 us -> 1998 GB/s alone
+   half h3000: nominal 3000 -> 2959 GB/s alone (368 blocks)
+   load inf: call 242 us (4441 GB/s model bytes, alone eager), graph of 33 = 7.87 ms
+   load c4000: call 269 us (3998 GB/s model bytes, alone eager), graph of 30 = 7.94 ms
+   load c3500: call 314 us (3423 GB/s model bytes, alone eager), graph of 26 = 8.07 ms
+   load c3000: call 365 us (2942 GB/s model bytes, alone eager), graph of 22 = 7.95 ms
+   load c2500: call 436 us (2461 GB/s model bytes, alone eager), graph of 18 = 7.81 ms
+   load c2000: call 544 us (1975 GB/s model bytes, alone eager), graph of 15 = 8.11 ms
+   load c1500: call 723 us (1485 GB/s model bytes, alone eager), graph of 11 = 7.93 ms
+   load pmoe: call 477 us (1267 GB/s model bytes, alone eager), graph of 17 = 6.93 ms
+   load z3000: call 360 us (2987 GB/s model bytes, alone eager), graph of 22 = 7.84 ms
+   load z2000: call 541 us (1985 GB/s model bytes, alone eager), graph of 15 = 8.05 ms
+   load hinf: call 243 us (4419 GB/s model bytes, alone eager), graph of 33 = 7.91 ms
+   load h3000: call 364 us (2950 GB/s model bytes, alone eager), graph of 22 = 7.93 ms
+   load pm85: call 564 us (1071 GB/s model bytes, alone eager), graph of 14 = 6.97 ms
+   load pm70: call 688 us (878 GB/s model bytes, alone eager), graph of 12 = 7.44 ms
+   load pm55: call 880 us (687 GB/s model bytes, alone eager), graph of 9 = 7.22 ms
+   load pm40: call 1197 us (505 GB/s model bytes, alone eager), graph of 7 = 7.90 ms
+   load g1800: call 252 us (4257 GB/s model bytes, alone eager), graph of 32 = 8.01 ms
+   load gb1800: call 244 us (4398 GB/s model bytes, alone eager), graph of 33 = 7.94 ms
+   load c1800: call 604 us (1777 GB/s model bytes, alone eager), graph of 13 = 7.81 ms
+   chunk inf: 4 calls, alone 0.961 ms, 4469 GB/s (model bytes)
+   chunk c4000: 4 calls, alone 1.064 ms, 4038 GB/s (model bytes)
+   chunk c3500: 3 calls, alone 0.938 ms, 3435 GB/s (model bytes)
+   chunk c3000: 3 calls, alone 1.091 ms, 2953 GB/s (model bytes)
+   chunk c2500: 2 calls, alone 0.873 ms, 2460 GB/s (model bytes)
+   chunk c2000: 2 calls, alone 1.086 ms, 1978 GB/s (model bytes)
+   chunk c1500: 1 calls, alone 0.725 ms, 1482 GB/s (model bytes)
+   chunk pmoe: 2 calls, alone 0.826 ms, 1463 GB/s (model bytes)
+   chunk pm85: 2 calls, alone 0.998 ms, 1210 GB/s (model bytes)
+   chunk pm70: 1 calls, alone 0.623 ms, 970 GB/s (model bytes)
+   chunk pm55: 1 calls, alone 0.812 ms, 744 GB/s (model bytes)
+   chunk pm40: 1 calls, alone 1.137 ms, 531 GB/s (model bytes)
+   victim s8x4: chunk alone 1.255 ms
+   victim v6_128: chunk alone 1.475 ms
+   victim moe_128: chunk alone 0.634 ms
+   g2 config: controller v41 eps 0.0005 harness v2 True {'bmode': 'all'} arms ['v5', 'v5-lossmem', 'v5+lag']
+   gate: partition s8x4 4029 GB/s (anchor 4044, -0.4%) -> ok True
+   == rep 0 00:22:04 (22 s)
+      s8x4|pmoe done (29 s), sigma_T 0.010
+      s8x4|stream done (37 s), sigma_T 0.010
+      v6_128|pmoe done (45 s), sigma_T 0.010
+      moe_128|pmoe done (53 s), sigma_T 0.010
+      v6_128|stream done (61 s), sigma_T 0.010
+      moe_128|stream done (68 s), sigma_T 0.010
+   g2 done 68 s
+== an rc=0
+gate: {"s8x4_ref_GBs": 4029, "anchor": 4044.0, "ok": true, "smoke": true}
+g2cfg: {"ctrl": "v41", "eps": 0.0005, "v2": true, "opts": {"bmode": "all"}, "arms": {"v5": {"bmode": "capped", "jump": 3.0, "cool": false, "lag": false, "lossmem": true, "backoff": true, "gate": true, "bdir": false}, "v5-lossmem": {"bmode": "capped", "jump": 3.0, "cool": false, "lag": false, "lossmem": false, "backoff": true, "gate": true, "bdir": false}, "v5+lag": {"bmode": "capped", "jump": 3.0, "cool": false, "lag": true, "lossmem": true, "backoff": true, "gate": true, "bdir": false}}}
+
+== fixed rungs (mean T_v, T_l, J_eq) per rep
+-- rep 0 moe_128|pmoe: pmoe 0.437/0.568  pm85 0.539/0.468  pm70 0.614/0.400  pm55 0.673/0.350  pm40 0.749/0.278
+-- rep 0 moe_128|stream: inf 0.357/0.585  c4000 0.568/0.430  c3500 0.517/0.470  c3000 0.561/0.415  c2500 0.473/0.497  c2000 0.529/0.401  c1500 0.573/0.298
+-- rep 0 s8x4|pmoe: pmoe 0.424/0.572  pm85 0.472/0.523  pm70 0.544/0.450  pm55 0.620/0.376  pm40 0.713/0.286
+-- rep 0 s8x4|stream: inf 0.319/0.721  c4000 0.358/0.685  c3500 0.375/0.658  c3000 0.390/0.643  c2500 0.476/0.548  c2000 0.564/0.440  c1500 0.679/0.330
+-- rep 0 v6_128|pmoe: pmoe 0.896/0.223  pm85 0.899/0.214  pm70 0.905/0.200  pm55 0.916/0.178  pm40 0.918/0.150
+-- rep 0 v6_128|stream: inf 0.357/0.619  c4000 0.622/0.382  c3500 0.643/0.370  c3000 0.665/0.344  c2500 0.671/0.330  c2000 0.640/0.351  c1500 0.669/0.304
+
+== controller runs: gain vs contention [noise floor], retention of the oracle gain, verdict (gain >= -nf)
+   rep 0 moe_128 |pmoe   v5     Dhi   gain +31.75% [nf 5.32%]  oracle pm40 +46.27%  retention  0.69  -> PASS  windows 39/39  capped 0.79
+   rep 0 moe_128 |pmoe   v5     Phi   gain  +0.21% [nf 0.40%]  oracle pmoe  +0.00%  retention     —  -> PASS  windows 39/39  capped 0.00
+   rep 0 moe_128 |pmoe   v5     eq    gain  +0.18% [nf 0.43%]  oracle pm40  +2.22%  retention  0.08  -> PASS  windows 39/39  capped 0.03
+   rep 0 moe_128 |pmoe   v5     fb    gain  -0.07% [nf 0.43%]  oracle pm40  +6.03%  retention -0.01  -> PASS  windows 39/39  capped 0.03  SLO hit 0.03  T_l 0.570
+   rep 0 moe_128 |pmoe   v5     sw200 gain +11.07% [nf 4.24%]  oracle pm40  +3.25%  retention  3.41  -> PASS  windows 39/39  capped 0.31
+   rep 0 moe_128 |pmoe   v5+lag Dhi   gain +31.47% [nf 5.31%]  oracle pm40 +46.27%  retention  0.68  -> PASS  windows 39/39  capped 0.79
+   rep 0 moe_128 |pmoe   v5+lag Phi   gain  +1.02% [nf 0.40%]  oracle pmoe  +0.00%  retention     —  -> PASS  windows 39/39  capped 0.00
+   rep 0 moe_128 |pmoe   v5+lag eq    gain  +0.28% [nf 0.43%]  oracle pm40  +2.22%  retention  0.13  -> PASS  windows 39/39  capped 0.03
+   rep 0 moe_128 |pmoe   v5+lag fb    gain  +0.04% [nf 0.43%]  oracle pm40  +6.03%  retention  0.01  -> PASS  windows 39/39  capped 0.44  SLO hit 0.49  T_l 0.501
+   rep 0 moe_128 |pmoe   v5+lag sw200 gain +11.65% [nf 4.33%]  oracle pm40  +3.25%  retention  3.59  -> PASS  windows 39/39  capped 0.31
+   rep 0 moe_128 |pmoe   v5-lossmem Dhi   gain +32.00% [nf 5.51%]  oracle pm40 +46.27%  retention  0.69  -> PASS  windows 39/39  capped 0.79
+   rep 0 moe_128 |pmoe   v5-lossmem Phi   gain  +0.70% [nf 0.40%]  oracle pmoe  +0.00%  retention     —  -> PASS  windows 39/39  capped 0.00
+   rep 0 moe_128 |pmoe   v5-lossmem eq    gain  -0.24% [nf 0.43%]  oracle pm40  +2.22%  retention -0.11  -> PASS  windows 39/39  capped 0.05
+   rep 0 moe_128 |pmoe   v5-lossmem fb    gain  +0.76% [nf 0.45%]  oracle pm40  +6.03%  retention  0.13  -> PASS  windows 39/39  capped 0.44  SLO hit 0.53  T_l 0.502
+   rep 0 moe_128 |pmoe   v5-lossmem sw200 gain +11.81% [nf 4.20%]  oracle pm40  +3.25%  retention  3.63  -> PASS  windows 39/39  capped 0.31
+   rep 0 moe_128 |stream v5     Dhi   gain +23.85% [nf 4.05%]  oracle c4000 +37.91%  retention  0.63  -> PASS  windows 39/39  capped 0.79
+   rep 0 moe_128 |stream v5     Phi   gain  +0.72% [nf 0.90%]  oracle inf  +0.00%  retention     —  -> PASS  windows 39/39  capped 0.00
+   rep 0 moe_128 |stream v5     eq    gain  +2.73% [nf 0.81%]  oracle c4000  +5.92%  retention  0.46  -> PASS  windows 39/39  capped 0.59
+   rep 0 moe_128 |stream v5     fb    gain  +8.68% [nf 1.86%]  oracle c4000 +13.60%  retention  0.64  -> PASS  windows 39/39  capped 0.69  SLO hit 0.69  T_l 0.488
+   rep 0 moe_128 |stream v5     sw200 gain  +8.06% [nf 4.63%]  oracle c4000  +6.61%  retention  1.22  -> PASS  windows 39/39  capped 0.31
+   rep 0 moe_128 |stream v5+lag Dhi   gain +24.64% [nf 3.96%]  oracle c4000 +37.91%  retention  0.65  -> PASS  windows 39/39  capped 0.79
+   rep 0 moe_128 |stream v5+lag Phi   gain  -1.26% [nf 1.17%]  oracle inf  +0.00%  retention     —  -> FAIL  windows 39/39  capped 0.00
+   rep 0 moe_128 |stream v5+lag eq    gain  +2.79% [nf 0.80%]  oracle c4000  +5.92%  retention  0.47  -> PASS  windows 39/39  capped 0.69
+   rep 0 moe_128 |stream v5+lag fb    gain  +8.14% [nf 1.82%]  oracle c4000 +13.60%  retention  0.60  -> PASS  windows 39/39  capped 0.69  SLO hit 0.71  T_l 0.480
+   rep 0 moe_128 |stream v5+lag sw200 gain  +7.45% [nf 4.57%]  oracle c4000  +6.61%  retention  1.13  -> PASS  windows 39/39  capped 0.31
+   rep 0 moe_128 |stream v5-lossmem Dhi   gain +23.05% [nf 4.24%]  oracle c4000 +37.91%  retention  0.61  -> PASS  windows 39/39  capped 0.79
+   rep 0 moe_128 |stream v5-lossmem Phi   gain  +0.24% [nf 1.09%]  oracle inf  +0.00%  retention     —  -> PASS  windows 39/39  capped 0.00
+   rep 0 moe_128 |stream v5-lossmem eq    gain  +2.76% [nf 0.80%]  oracle c4000  +5.92%  retention  0.47  -> PASS  windows 39/39  capped 0.69
+   rep 0 moe_128 |stream v5-lossmem fb    gain  +8.58% [nf 1.85%]  oracle c4000 +13.60%  retention  0.63  -> PASS  windows 39/39  capped 0.69  SLO hit 0.68  T_l 0.494
+   rep 0 moe_128 |stream v5-lossmem sw200 gain  +7.98% [nf 4.60%]  oracle c4000  +6.61%  retention  1.21  -> PASS  windows 39/39  capped 0.31
+   rep 0 s8x4    |pmoe   v5     Dhi   gain +28.75% [nf 4.90%]  oracle pm40 +43.23%  retention  0.67  -> PASS  windows 39/39  capped 0.79
+   rep 0 s8x4    |pmoe   v5     Phi   gain  -0.43% [nf 0.48%]  oracle pmoe  +0.00%  retention     —  -> PASS  windows 39/39  capped 0.00
+   rep 0 s8x4    |pmoe   v5     eq    gain  +0.09% [nf 0.34%]  oracle pm40  +0.41%  retention     —  -> PASS  windows 39/39  capped 0.05
+   rep 0 s8x4    |pmoe   v5     fb    gain  +0.88% [nf 0.48%]  oracle pm40  +5.37%  retention  0.16  -> PASS  windows 39/39  capped 0.44  SLO hit 0.22  T_l 0.531
+   rep 0 s8x4    |pmoe   v5     sw200 gain +10.37% [nf 3.84%]  oracle pm40  +1.40%  retention  7.38  -> PASS  windows 39/39  capped 0.31
+   rep 0 s8x4    |pmoe   v5+lag Dhi   gain +28.84% [nf 4.93%]  oracle pm40 +43.23%  retention  0.67  -> PASS  windows 39/39  capped 0.79
+   rep 0 s8x4    |pmoe   v5+lag Phi   gain  -0.70% [nf 0.55%]  oracle pmoe  +0.00%  retention     —  -> FAIL  windows 39/39  capped 0.00
+   rep 0 s8x4    |pmoe   v5+lag eq    gain  +0.12% [nf 0.63%]  oracle pm40  +0.41%  retention     —  -> PASS  windows 39/39  capped 0.56
+   rep 0 s8x4    |pmoe   v5+lag fb    gain  +0.77% [nf 0.57%]  oracle pm40  +5.37%  retention  0.14  -> PASS  windows 39/39  capped 0.44  SLO hit 0.34  T_l 0.515
+   rep 0 s8x4    |pmoe   v5+lag sw200 gain +10.27% [nf 3.94%]  oracle pm40  +1.40%  retention  7.31  -> PASS  windows 39/39  capped 0.31
+   rep 0 s8x4    |pmoe   v5-lossmem Dhi   gain +29.07% [nf 4.95%]  oracle pm40 +43.23%  retention  0.67  -> PASS  windows 39/39  capped 0.79
+   rep 0 s8x4    |pmoe   v5-lossmem Phi   gain  -0.08% [nf 0.59%]  oracle pmoe  +0.00%  retention     —  -> PASS  windows 39/39  capped 0.00
+   rep 0 s8x4    |pmoe   v5-lossmem eq    gain  +0.37% [nf 0.35%]  oracle pm40  +0.41%  retention     —  -> PASS  windows 39/39  capped 0.05
+   rep 0 s8x4    |pmoe   v5-lossmem fb    gain  +1.57% [nf 0.57%]  oracle pm40  +5.37%  retention  0.29  -> PASS  windows 39/39  capped 0.79  SLO hit 0.50  T_l 0.484
+   rep 0 s8x4    |pmoe   v5-lossmem sw200 gain +10.15% [nf 3.91%]  oracle pm40  +1.40%  retention  7.22  -> PASS  windows 39/39  capped 0.31
+   rep 0 s8x4    |stream v5     Dhi   gain +40.06% [nf 7.19%]  oracle c1500 +60.92%  retention  0.66  -> PASS  windows 39/39  capped 0.79
+   rep 0 s8x4    |stream v5     Phi   gain  -0.04% [nf 0.11%]  oracle inf  +0.00%  retention     —  -> PASS  windows 39/39  capped 0.00
+   rep 0 s8x4    |stream v5     eq    gain  -0.01% [nf 0.09%]  oracle c4000  +0.24%  retention     —  -> PASS  windows 39/39  capped 0.05
+   rep 0 s8x4    |stream v5     fb    gain  +3.35% [nf 1.07%]  oracle c1500 +14.25%  retention  0.23  -> PASS  windows 39/39  capped 0.74  SLO hit 0.15  T_l 0.614
+   rep 0 s8x4    |stream v5     sw200 gain +11.12% [nf 6.45%]  oracle c4000  +0.37%  retention     —  -> PASS  windows 39/39  capped 0.31
+   rep 0 s8x4    |stream v5+lag Dhi   gain +40.12% [nf 7.16%]  oracle c1500 +60.92%  retention  0.66  -> PASS  windows 39/39  capped 0.79
+   rep 0 s8x4    |stream v5+lag Phi   gain  -0.02% [nf 0.11%]  oracle inf  +0.00%  retention     —  -> PASS  windows 39/39  capped 0.00
+   rep 0 s8x4    |stream v5+lag eq    gain  -0.04% [nf 0.13%]  oracle c4000  +0.24%  retention     —  -> PASS  windows 39/39  capped 0.21
+   rep 0 s8x4    |stream v5+lag fb    gain  +3.24% [nf 1.04%]  oracle c1500 +14.25%  retention  0.23  -> PASS  windows 39/39  capped 0.74  SLO hit 0.16  T_l 0.614
+   rep 0 s8x4    |stream v5+lag sw200 gain +12.03% [nf 6.40%]  oracle c4000  +0.37%  retention     —  -> PASS  windows 39/39  capped 0.31
+   rep 0 s8x4    |stream v5-lossmem Dhi   gain +40.55% [nf 7.17%]  oracle c1500 +60.92%  retention  0.67  -> PASS  windows 39/39  capped 0.79
+   rep 0 s8x4    |stream v5-lossmem Phi   gain  -0.03% [nf 0.11%]  oracle inf  +0.00%  retention     —  -> PASS  windows 39/39  capped 0.00
+   rep 0 s8x4    |stream v5-lossmem eq    gain  -0.07% [nf 0.10%]  oracle c4000  +0.24%  retention     —  -> PASS  windows 39/39  capped 0.08
+   rep 0 s8x4    |stream v5-lossmem fb    gain  +4.65% [nf 1.36%]  oracle c1500 +14.25%  retention  0.33  -> PASS  windows 39/39  capped 0.74  SLO hit 0.34  T_l 0.582
+   rep 0 s8x4    |stream v5-lossmem sw200 gain +11.60% [nf 6.38%]  oracle c4000  +0.37%  retention     —  -> PASS  windows 39/39  capped 0.31
+   rep 0 v6_128  |pmoe   v5     Dhi   gain  +2.37% [nf 2.52%]  oracle pm55  +1.16%  retention  2.05  -> PASS  windows 39/39  capped 0.69
+   rep 0 v6_128  |pmoe   v5     Phi   gain  +1.07% [nf 2.30%]  oracle pmoe  +0.00%  retention     —  -> PASS  windows 39/39  capped 0.00
+   rep 0 v6_128  |pmoe   v5     eq    gain  -0.02% [nf 2.45%]  oracle pmoe  +0.00%  retention     —  -> PASS  windows 39/39  capped 0.31
+   rep 0 v6_128  |pmoe   v5     fb    gain  +1.34% [nf 2.41%]  oracle pmoe  +0.00%  retention     —  -> PASS  windows 39/39  capped 0.05  SLO hit 1.00  T_l 0.222
+   rep 0 v6_128  |pmoe   v5     sw200 gain  +0.22% [nf 12.61%]  oracle pmoe  +0.00%  retention     —  -> PASS  windows 39/39  capped 0.31
+   rep 0 v6_128  |pmoe   v5+lag Dhi   gain  +1.61% [nf 2.52%]  oracle pm55  +1.16%  retention  1.39  -> PASS  windows 39/39  capped 0.54
+   rep 0 v6_128  |pmoe   v5+lag Phi   gain  +0.43% [nf 2.30%]  oracle pmoe  +0.00%  retention     —  -> PASS  windows 39/39  capped 0.00
+   rep 0 v6_128  |pmoe   v5+lag eq    gain  +1.55% [nf 2.45%]  oracle pmoe  +0.00%  retention     —  -> PASS  windows 39/39  capped 0.10
+   rep 0 v6_128  |pmoe   v5+lag fb    gain  +0.56% [nf 2.41%]  oracle pmoe  +0.00%  retention     —  -> PASS  windows 39/39  capped 0.38  SLO hit 1.00  T_l 0.215
+   rep 0 v6_128  |pmoe   v5+lag sw200 gain  +1.39% [nf 13.11%]  oracle pmoe  +0.00%  retention     —  -> PASS  windows 39/39  capped 0.23
+   rep 0 v6_128  |pmoe   v5-lossmem Dhi   gain  +2.57% [nf 2.52%]  oracle pm55  +1.16%  retention  2.22  -> PASS  windows 39/39  capped 0.59
+   rep 0 v6_128  |pmoe   v5-lossmem Phi   gain  -0.07% [nf 2.30%]  oracle pmoe  +0.00%  retention     —  -> PASS  windows 39/39  capped 0.00
+   rep 0 v6_128  |pmoe   v5-lossmem eq    gain  -0.39% [nf 2.45%]  oracle pmoe  +0.00%  retention     —  -> PASS  windows 39/39  capped 0.05
+   rep 0 v6_128  |pmoe   v5-lossmem fb    gain  +0.67% [nf 2.41%]  oracle pmoe  +0.00%  retention     —  -> PASS  windows 39/39  capped 0.05  SLO hit 1.00  T_l 0.221
+   rep 0 v6_128  |pmoe   v5-lossmem sw200 gain  -0.33% [nf 12.85%]  oracle pmoe  +0.00%  retention     —  -> PASS  windows 39/39  capped 0.05
+   rep 0 v6_128  |stream v5     Dhi   gain +38.66% [nf 6.49%]  oracle c2500 +53.36%  retention  0.72  -> PASS  windows 39/39  capped 0.79
+   rep 0 v6_128  |stream v5     Phi   gain  -0.22% [nf 0.64%]  oracle inf  +0.00%  retention     —  -> PASS  windows 39/39  capped 0.00
+   rep 0 v6_128  |stream v5     eq    gain  +1.84% [nf 0.83%]  oracle c3500  +3.75%  retention  0.49  -> PASS  windows 39/39  capped 0.69
+   rep 0 v6_128  |stream v5     fb    gain  +8.33% [nf 1.87%]  oracle c3000 +13.45%  retention  0.62  -> PASS  windows 39/39  capped 0.67  SLO hit 0.77  T_l 0.451
+   rep 0 v6_128  |stream v5     sw200 gain +11.51% [nf 4.90%]  oracle c3500  +4.71%  retention  2.44  -> PASS  windows 39/39  capped 0.31
+   rep 0 v6_128  |stream v5+lag Dhi   gain +38.24% [nf 6.54%]  oracle c2500 +53.36%  retention  0.72  -> PASS  windows 39/39  capped 0.79
+   rep 0 v6_128  |stream v5+lag Phi   gain  -0.05% [nf 0.71%]  oracle inf  +0.00%  retention     —  -> PASS  windows 39/39  capped 0.00
+   rep 0 v6_128  |stream v5+lag eq    gain  +1.36% [nf 0.91%]  oracle c3500  +3.75%  retention  0.36  -> PASS  windows 39/39  capped 0.56
+   rep 0 v6_128  |stream v5+lag fb    gain  +7.57% [nf 1.88%]  oracle c3000 +13.45%  retention  0.56  -> PASS  windows 39/39  capped 0.69  SLO hit 0.79  T_l 0.450
+   rep 0 v6_128  |stream v5+lag sw200 gain +11.85% [nf 4.88%]  oracle c3500  +4.71%  retention  2.52  -> PASS  windows 39/39  capped 0.31
+   rep 0 v6_128  |stream v5-lossmem Dhi   gain +38.35% [nf 6.60%]  oracle c2500 +53.36%  retention  0.72  -> PASS  windows 39/39  capped 0.79
+   rep 0 v6_128  |stream v5-lossmem Phi   gain  -0.43% [nf 0.62%]  oracle inf  +0.00%  retention     —  -> PASS  windows 39/39  capped 0.00
+   rep 0 v6_128  |stream v5-lossmem eq    gain  +0.18% [nf 0.61%]  oracle c3500  +3.75%  retention  0.05  -> PASS  windows 39/39  capped 0.03
+   rep 0 v6_128  |stream v5-lossmem fb    gain  +8.16% [nf 1.97%]  oracle c3000 +13.45%  retention  0.61  -> PASS  windows 39/39  capped 0.67  SLO hit 0.78  T_l 0.446
+   rep 0 v6_128  |stream v5-lossmem sw200 gain +11.58% [nf 4.83%]  oracle c3500  +4.71%  retention  2.46  -> PASS  windows 39/39  capped 0.31
+
+== verdict per cell (pre-registered: pass in every rep) and median retention
+   v5    : [12-05 criterion -max(nf, eps)] failing 0 []
+   v5    : cells 30, failing 0 []; median retention 0.65 (n 18); median gain +2.11%
+   v5+lag: [12-05 criterion -max(nf, eps)] failing 2 [('moe_128', 'stream', 'v5+lag', 'Phi'), ('s8x4', 'pmoe', 'v5+lag', 'Phi')]
+   v5+lag: cells 30, failing 2 [('moe_128', 'stream', 'v5+lag', 'Phi'), ('s8x4', 'pmoe', 'v5+lag', 'Phi')]; median retention 0.65 (n 18); median gain +1.58%
+   v5-lossmem: [12-05 criterion -max(nf, eps)] failing 0 []
+   v5-lossmem: cells 30, failing 0 []; median retention 0.65 (n 18); median gain +2.07%
+1.1M	/work/<user>/vp/bwa/yk13s_971161
+== done 2026-12-05T00:22:53+08:00

@@ -1,0 +1,41 @@
+==== jsrvm2: wl a lrates 1 2.5 5 8 rates 11 12 13 14 15 16 07:08:58
+== node 25a-hgpn002 2026-12-05T07:08:58+08:00 port 14165 model /work/$USER/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=a in=2048 out=256 arms=pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC rates=11 12 13 14 15 16 nreq=1000 moecfg=/work/$USER/vp/moecfg_tuned
+NVIDIA H200, 42, 130.09 W, 1980 MHz, 0x0000000000000000
+== health2: 0,0x0000000000000001,39,80.43,1.424,1470,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.389
+   60 s load clock 1470 MHz (record only)
+== decode-attention gate 07:10:03
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0005868544685654342, "max_rel_graph": 0.0005868544685654342, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0006648935959674418, "max_rel_graph": 0.0006648935959674418, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0005580357392318547, "max_rel_graph": 0.0010121457744389772, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 27,29,34,35,36,37,38,39 | client 40,41 ; triton 3.7.1
+== arm pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC 07:10:11 39, 0x0000000000000000
+   env: PYTHONPATH=/work/$USER/vp/pyhook41 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=/work/$USER/vp/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_PGRAPH=1 VP_PDMUX_OVERLAP=1 VP_PDMUX_LOG=/work/$USER/vp/baa1_972208_g1/pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.ctl.csv VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 VP_PD_REUSECHK=1 VP_PD_ADAPT=4 VP_PD_PIPE=1 VP_PD_SJF=1 VP_PD_CHUNK=4096 VP_PD_FENCE=4 VP_PD_DEFER=1 VP_PD_ADAPT_LOG=/work/$USER/vp/baa1_972208_g1/pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.adapt.csv  args: --model-path /work/$USER/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 14165 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size -1 --enable-pdmux --pdmux-config-path /work/$USER/vp/baa1_972208_g1/pdmux.yaml --cuda-graph-bs-prefill 128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3328 3584 3840 4096 4608 5120 5632 6144 6656 7168 7680 8192 8704 9216 9728 10240 10752 11264 11776 12288 12800 13312 13824 14336 14848 15360 15872 16384  --page-size 256    (taskset -c 27,29,34,35,36,37,38,39)
+   healthy=1 after ~237 s
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.warm uses prompt slice k0
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.warm rc=0 07:14:31 Output token throughput (tok/s)=3132.06 Median TTFT (ms)=1376.68 Median TPOT (ms)=13.19 P99 ITL (ms)=22.16 
+   kernel:       1 [vp_dec_attn] calls v3 1000 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] calls v3 1 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] installed mode v3
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.solo uses prompt slice k1
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.solo rc=0 07:15:51 Output token throughput (tok/s)=267.07 Median TTFT (ms)=36.87 Median TPOT (ms)=3.61 P99 ITL (ms)=3.83 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.r1 uses prompt slice k2
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.r1 rc=0 07:20:51 Output token throughput (tok/s)=274.33 Median TTFT (ms)=46.59 Median TPOT (ms)=4.23 P99 ITL (ms)=7.93 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.r2.5 uses prompt slice k3
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.r2.5 rc=0 07:23:28 Output token throughput (tok/s)=556.15 Median TTFT (ms)=50.85 Median TPOT (ms)=5.14 P99 ITL (ms)=10.52 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.r5 uses prompt slice k4
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.r5 rc=0 07:24:50 Output token throughput (tok/s)=1234.87 Median TTFT (ms)=63.58 Median TPOT (ms)=7.77 P99 ITL (ms)=13.81 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.r8 uses prompt slice k5
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.r8 rc=0 07:25:51 Output token throughput (tok/s)=1890.83 Median TTFT (ms)=74.82 Median TPOT (ms)=10.11 P99 ITL (ms)=16.60 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.r11 uses prompt slice k6
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.r11 rc=0 07:27:46 Output token throughput (tok/s)=2734.02 Median TTFT (ms)=114.03 Median TPOT (ms)=12.79 P99 ITL (ms)=20.88 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.r12 uses prompt slice k7
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.r12 rc=0 07:29:31 Output token throughput (tok/s)=3120.77 Median TTFT (ms)=135.49 Median TPOT (ms)=14.23 P99 ITL (ms)=22.47 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.r13 uses prompt slice k8
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.r13 rc=0 07:31:10 Output token throughput (tok/s)=3316.37 Median TTFT (ms)=156.31 Median TPOT (ms)=14.98 P99 ITL (ms)=24.06 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.r14 uses prompt slice k9
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.r14 rc=0 07:32:47 Output token throughput (tok/s)=3442.03 Median TTFT (ms)=167.92 Median TPOT (ms)=16.13 P99 ITL (ms)=24.21 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.r15 uses prompt slice k10
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.r15 rc=0 07:34:18 Output token throughput (tok/s)=3715.58 Median TTFT (ms)=207.08 Median TPOT (ms)=17.45 P99 ITL (ms)=26.27 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.r16 uses prompt slice k11

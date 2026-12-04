@@ -38,7 +38,7 @@ VIC = [v for v in ("s8x4", "v6_128", "moe_128") if (v, "none") in A]
 def base(l): return "pmoe" if l.startswith("pm") else "inf"
 
 print("\n== loads alone (load-only arms, median of reps; pm* in NCU GB/s); smi MHz; 0x4 seen")
-for l in STREAM + CTRL + PMOE + ["g1800", "gb1800"]:
+for l in STREAM + CTRL + PMOE + ["g1800", "gb1800", "c1800"]:
     if ("none", l) in A: print(f"  {l:7s} {i0(alone(l))} GB/s  smi {i0(smi('none', l))}  0x4 {cap4('none', l)}  meta {json.dumps({k: v for k, v in meta.get(l, {}).items() if k in ('target', 'nominal', 'achieved', 'gap_us', 'blocks', 'frac')})}")
 
 J = {}
@@ -77,6 +77,8 @@ for v in VIC:
         for i in range(len(seq)):
             l_ = seq[i - 1] if i > 0 else -9; r_ = seq[i + 1] if i + 1 < len(seq) else -9
             if seq[i] > l_ + 0.005 and seq[i] > r_ + 0.005: peaks += 1
+        bad = [l for l, _ in g if l.startswith("c") and abs((meta.get(l, {}).get("achieved") or 0) / (meta.get(l, {}).get("target") or 1) - 1) > 0.15]
+        if bad: print(f"   ** calibration > 15% off for {bad}: STOP condition **")
         print(f"   {v:8s}| {nm:6s}: best {best[0]} gain {best[1]['g'] * 100:+.1f}% (min rep {best[1]['gmin'] * 100:+.1f}%) -> "
               f"{'收益（3 rep 皆 > +1%）' if sig else '無可分辨收益'}; local maxima (> 0.5% above both neighbours) {peaks} -> {'單峰' if peaks <= 1 else '非單峰'}")
 def diff(v, a_, b_):

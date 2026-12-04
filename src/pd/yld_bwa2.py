@@ -197,9 +197,13 @@ L, LS, LB, LMETA, GRAPH, GMS, PCALL = {}, {}, {}, {}, {}, {}, {}
 def add_load(name, fn, s, nbytes, meta):
     L[name] = fn; LS[name] = s; LB[name] = nbytes; LMETA[name] = meta
 def calib(s, nb, buf, nbytes, c):
-    a1 = nbytes / (tcall(rl(s, nb, buf, nbytes, c), s) * 1e-3) / 1e9; nom = c * c / a1
-    a2 = nbytes / (tcall(rl(s, nb, buf, nbytes, nom), s) * 1e-3) / 1e9
-    return nom, round(a1), round(a2)
+    """G1b: damped fixed-point iteration (smoke 970806: one step gave c4000 -> 3116 alone, 22 % off, near the bucket's ceiling)."""
+    meas = lambda nm: nbytes / (tcall(rl(s, nb, buf, nbytes, nm), s, 5) * 1e-3) / 1e9
+    a1 = meas(c); nom = c; ach = a1
+    for _ in range(8):
+        if abs(ach / c - 1) <= 0.02: break
+        nom = nom * (c / ach) ** 0.7; ach = meas(nom)
+    return nom, round(a1), round(ach)
 add_load("inf", rl(S_PRE, NBP, psbuf, PSB, 0.0), S_PRE, PSB, dict(side="pre", nominal=0.0))
 NOM = {}
 for c in CAPS:
@@ -227,6 +231,7 @@ nom18 = NOM.get(1800.0) or calib(S_PRE, NBP, psbuf, PSB, 1800.0)[0]; NOM[1800.0]
 q18 = yk.yk_rl_q_ns(NBP, ctypes.c_float(nom18))
 add_load("g1800", rlf(S_PRE), S_PRE, PSB, dict(side="pre", gated=True, target=1800.0, nominal=round(nom18, 1), q_ns=q18))
 add_load("gb1800", rlb(S_PRE, 7), S_PRE, PSB, dict(side="pre", gated=True, target=1800.0, nominal=round(nom18, 1), q_ns=q18))
+add_load("c1800", rl(S_PRE, NBP, psbuf, PSB, nom18), S_PRE, PSB, dict(side="pre", target=1800.0, nominal=round(nom18, 1)))
 set_q(0.0, S_PRE); torch.cuda.synchronize()
 for name, fn in L.items():
     s = LS[name]
@@ -322,7 +327,7 @@ def arm(vname, lname, secs, rep, vstream=None, vkey=None):
 def overhead_rounds(rep):
     """(c): alone on S_PRE, ROUNDS rounds x {plain, c99k, f0, f1}, graph of ~8 ms each, random order per round."""
     fns = {"plain": rl(S_PRE, NBP, psbuf, PSB, 0.0), "c99k": rl(S_PRE, NBP, psbuf, PSB, 99000.0), "f0": rlf(S_PRE),
-           "b1": rlb(S_PRE, 0), "b8": rlb(S_PRE, 7), "b8on": rlb(S_PRE, 7)}
+           "b1": rlb(S_PRE, 0), "b8": rlb(S_PRE, 7), "b8on": rlb(S_PRE, 7), "b64": rlb(S_PRE, 63)}
     ON = ("b8on",)
     q99 = yk.yk_rl_q_ns(NBP, ctypes.c_float(99000.0))
     G = {}
@@ -397,7 +402,7 @@ if not ok and not SMOKE:
 VA = [v for v in ("s8x4", "v6_128", "moe_128") if v in VG]
 LA = ["inf"] + [f"c{int(c):04d}" for c in CAPS] + ["z3000", "z2000", "hinf", "h3000", "pmoe", "pm85", "pm70", "pm55", "pm40"]
 LSPIN = ["inf", "c3000", "z3000", "hinf", "h3000"]
-LG = ["g1800", "gb1800"]
+LG = ["g1800", "gb1800", "c1800"]
 SKIP = []
 for rep in range(REPS):
     print(f"== rep {rep} {time.strftime('%T')} ({el()})", flush=True)

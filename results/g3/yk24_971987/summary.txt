@@ -1,0 +1,54 @@
+== node 25a-hgpn012 2026-12-05T05:06:44+08:00 reasons 0x0000000000000001
+   08f3fa99a63d66c1d9c41d4196e7ac71  /work/$USER/vp/pyhook43/bwa_ctrl2.py
+   5276dc50858635ba774be9ab61e8988c  /work/$USER/vp/pyhook43/bwa_ctrl4.py
+   ffedfd82851122c63a2f431e43f2bb6f  /work/$USER/vp/pyhook43/bwa_ctrl5.py
+   1e93ecda9a677a3453828aa9303cbc1d  /work/$USER/vp/pyhook43/bwa_ctrl.py
+   c3ea74c3c10f980c10207ae15ea3c699  /work/$USER/vp/pyhook43/mb_pool.py
+   a0a1d17f04a594041fcec1cea4d20c6b  /work/$USER/vp/pyhook43/pace.py
+   f22c970a77cee3a1f0c3f8b222fc0d99  /work/$USER/vp/pyhook43/sitecustomize.py
+   c576e4709dedbe9f9c2c002ee9a32e64  /work/$USER/vp/pyhook43/sm_place.py
+   0a0580b04fa290dacbee33c8b7299868  /work/$USER/vp/pyhook43/yld_place.py
+   4c83a364d2886eb8810f45923a0a0660  /work/$USER/vp/pyhook43/yld_side.py
+   5e928e98e2ef7995f897ca9a2e6a20e8  /work/$USER/vp/pyhook43/vp_pace.cu
+   43badae68718fabcb1b7deab66029545  /work/$USER/vp/pyhook43/yld_side_k.cu
+== stream-reuse probe
+POOLPROBE {"second_stream": "same", "graph1_MiB": 278.0, "graph2_MiB": 0.0, "ok": true}
+POOLPROBE {"second_stream": "other", "graph1_MiB": 278.0, "graph2_MiB": 276.0, "ok": true}
+== server 05:06:49
+== server stopped 05:10:14 after ~198 s
+healthy 05:10:06
+/var/spool/slurmd/job971987/slurm_script: line 77: 3187096 Killed                  env PYTHONPATH=$VP_DIR/pyhook43 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=$VP_DIR/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_PGRAPH=1 VP_PDMUX_OVERLAP=1 VP_PDMUX_LOG=$OUT/ctl.csv VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 VP_BWA=1 VP_BWA_SMAXIS=1 VP_BWA_LEAD_K=4 VP_PACE_LIB=$OUT/vp_pace.so YS_LIB=$OUT/yld_side_k.so VP_BWA_CTRL_DIR=$VP_DIR/pyhook43 VP_BWA_LOG=$OUT/bwa.jsonl VP_PD_REUSECHK=1 VP_PD_ADAPT=4 VP_PD_PIPE=1 VP_PD_SJF=1 VP_PD_CHUNK=4096 VP_PD_FENCE=4 VP_PD_DEFER=1 VP_PD_ADAPT_LOG=$OUT/adapt.csv VP_BWA_SELFTEST=1 VP_BWA_SELFTEST_N=6 VP_BWA_SMIDCHK=1 VP_BWA_SELFTEST_EXIT=1 timeout 300 $PY -m sglang.launch_server --model-path /work/$USER/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port $PORT --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size -1 --enable-pdmux --pdmux-config-path $OUT/pdmux.yaml --cuda-graph-bs-prefill 128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3328 3584 3840 4096 4608 5120 5632 6144 6656 7168 7680 8192 8704 9216 9728 10240 10752 11264 11776 12288 12800 13312 13824 14336 14848 15360 15872 16384 --page-size 256 > $OUT/server.log 2>&1
+[vp_bwa] installed (pyhook41 loaded from /work/$USER/vp/pyhook43/../pyhook41/sitecustomize.py)
+[vp_bwa] DecodeCudaGraphRunner.execute: completions timed
+[vp_bwa] prefill graph capture stream: overridable per SM rung
+[vp_bwa] VP_BWA_SELFTEST: first 6 prefills replayed on all SM-rung graphs and compared (validation only)
+[vp_bwa] VP_BWA_SMIDCHK: SM-id probe at each captured decoder layer (validation only)
+[vp_bwa] installed (pyhook41 loaded from /work/$USER/vp/pyhook43/../pyhook41/sitecustomize.py)
+[vp_bwa] installed (pyhook41 loaded from /work/$USER/vp/pyhook43/../pyhook41/sitecustomize.py)
+[vp_bwa] installed (pyhook41 loaded from /work/$USER/vp/pyhook43/../pyhook41/sitecustomize.py)
+[vp_bwa] DecodeCudaGraphRunner.execute: completions timed
+[vp_bwa] prefill graph capture stream: overridable per SM rung
+[vp_bwa] VP_BWA_SELFTEST: first 6 prefills replayed on all SM-rung graphs and compared (validation only)
+[vp_bwa] forward_batch_split_prefill: rung stream + completion timing
+[vp_bwa] ModelRunner.init_cuda_graphs: + one prefill graph per SM rung
+[vp_bwa] VP_BWA_SMIDCHK: SM-id probe at each captured decoder layer (validation only)
+[2026-12-05 05:07:36] Load weight end. elapsed=8.93 s, type=Qwen3MoeForCausalLM, quant=fp8, fmt=e4m3, avail mem=109.82 GB, mem usage=29.23 GB.
+[vp_bwa] FlashAttentionBackend.forward_extend: layer pacing at the eager attention breaks (slot 0; nothing launched at infinity)
+[2026-12-05 05:07:37] Capture target prefill CUDA graph begin. backend=breakable, num_tokens=[128, 256, 384, 512, 640, 768, 896, 1024, 1280, 1536, 1792, 2048, 2304, 2560, 2816, 3072, 3328, 3584, 3840, 4096, 4608, 5120, 5632, 6144, 6656, 7168, 7680, 8192, 8704, 9216, 9728, 10240, 10752, 11264, 11776, 12288, 12800, 13312, 13824, 14336, 14848, 15360, 15872, 16384], avail mem=27.56 GB
+[vp_bwa] pacer ready (/work/$USER/vp/g3/yk24_971987/vp_pace.so)
+[2026-12-05 05:08:53] Capture target prefill CUDA graph end. elapsed=75.85 s, mem usage=2.62 GB, avail mem=24.94 GB.
+[vp_bwa] all graphs of SGLang (decode + whole-card prefill): 3.28 GiB
+[vp_bwa] green contexts part 92 SM groups [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], pm@40 40 SM groups [0, 1, 2, 3, 4] (placement measured, p40 sides (2, 3), [])
+[vp_bwa] prefill graph for part (92 SM): captured in 16.6 s, memory 4.65 GiB (after empty_cache 2.61 GiB), shapes 44, pool shared with whole-card graph: True ((0, 1))
+[vp_bwa] prefill graph for pm@40 (40 SM): captured in 24.9 s, memory 4.66 GiB (after empty_cache 2.62 GiB), shapes 44, pool shared with whole-card graph: True ((0, 1))
+[vp_bwa] pacing at layer, lead k 4, calib False, SM axis on, runners ['part', 'pm@40']; controller ES8 (C2, abort B0), ladder ['part', 'pmoe', 'pm85', 'pm70', 'pm55', 'pm40', 'pm@40'] origin 1, fixed None
+[vp_bwa] SELFTEST outputs: {"call": 1, "ntok": 300, "n_tensors": 1, "part_equal": true, "pm@40_equal": true, "base_output_overwritten": false, "base_repeat_equal": true}
+[vp_bwa] SELFTEST outputs: {"call": 2, "ntok": 1500, "n_tensors": 1, "part_equal": true, "pm@40_equal": true, "base_output_overwritten": false, "base_repeat_equal": true}
+[vp_bwa] SELFTEST outputs: {"call": 3, "ntok": 3500, "n_tensors": 1, "part_equal": true, "pm@40_equal": true, "base_output_overwritten": false, "base_repeat_equal": true}
+[vp_bwa] SELFTEST outputs: {"call": 4, "ntok": 3500, "n_tensors": 1, "part_equal": true, "pm@40_equal": true, "base_output_overwritten": false, "base_repeat_equal": true}
+[vp_bwa] SELFTEST outputs: {"call": 5, "ntok": 10500, "n_tensors": 1, "part_equal": true, "pm@40_equal": true, "base_output_overwritten": false, "base_repeat_equal": true}
+[vp_bwa] SELFTEST outputs: {"call": 6, "ntok": 700, "n_tensors": 1, "part_equal": true, "pm@40_equal": true, "base_output_overwritten": false, "base_repeat_equal": true}
+[vp_bwa] SELFTEST smid (probe nodes captured: 11520): {"base": {"n": 132, "ok": true}, "part": {"n": 92, "allowed": 92, "ok": true, "outside": []}, "pm@40": {"n": 40, "allowed": 40, "ok": true, "outside": []}}
+[vp_bwa] SELFTEST DONE -> exit
+==== req.log
+healthy 05:10:06

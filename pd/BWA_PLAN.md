@@ -435,6 +435,7 @@
 - 三份 prefill graph 已經共用同一個 pool（handle 相同，【已證】，971970）。但清掉暖機快取後，每個 SM 階仍多佔約 2.6 GiB，兩階合計約 5 GiB。
   - 【推論】原因：free block 依 stream 分開，各階在不同的 green-context stream 上 capture，所以重用不到彼此釋放的空間。
 - 使用者決定接受這個代價：SM 階 capture 所有 batch size，`VP_BWA_SM_BS` 不開。
+> [!superseded] 被 (a) 972208（2026-12-05）取代：額外的 SM 階 graph 是在 KV pool 配置之後才 capture，用的是 mem-fraction 剩下的餘裕，所以 KV 容量沒有變少（三個 PD 臂的 max_total_num_tokens 都是 895,488），KV 用量峰值也只有 0.26～0.29。下面「少約 5 GiB」的判讀不成立。
 - **對 (a) 判讀的影響**：
   - 控制器臂的 KV pool 會比 baseline 臂少約 5 GiB，這對控制器臂不利。
   - 所以 (a) 若顯示控制器臂不輸 baseline，這個結論是**偏保守**的；若控制器臂輸了，要先排除 KV 容量的影響，例如看 KV 是否用滿、有沒有搶占（preemption）。

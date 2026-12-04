@@ -7,7 +7,10 @@ st=$(squeue -h -j $J -o %T 2>/dev/null)
 [ -z "$st" ] && { echo "END $(sacct -X -n -j $J -o State,Elapsed | head -1)"; exit 0; }
 now=$(date +%s); bad=""; up=""
 exc=$(for g in 0 1 2 3; do for f in $V/baa1_${J}_g$g/*.server.log $V/pk_${J}_g$g.out; do [ -f "$f" ] && tr '\r' '\n' < "$f" | awk -v g=g$g '/^Traceback/{t=1;next} t && /^[A-Za-z_][A-Za-z0-9_.]*(Error|Exception|Exit|Interrupt)(:|$)/{print g":"$1; t=0}'; done; done | sort | uniq -c | tr '\n' ' ')
-bx=$(echo "$exc" | tr ' ' '\n' | grep ':' | grep -v ':SystemExit:\?$' | head -3 | tr '\n' ' ')
+# 972208: an arm whose benches are all done shuts its server down (uvicorn raises CancelledError / SystemExit) -> such arms are
+# excluded; only tracebacks of arms still serving count.
+done_g=$(for g in 0 1 2 3; do grep -aq "r16 rc=" $V/pk_${J}_g$g.out 2>/dev/null && echo g$g; done | tr '\n' '|')
+bx=$(echo "$exc" | tr ' ' '\n' | grep ':' | grep -v ':SystemExit:\?$' | grep -vE "^(${done_g%|})x?:" | head -3 | tr '\n' ' ')
 [ -n "$bx" ] && bad="$bad traceback:$bx"
 for g in 0 1 2 3; do
   l=$(tr '\r' '\n' < $V/pk_${J}_g$g.out 2>/dev/null | grep -a '^   .*rc=' | tail -1 | awk '{print $1}' | sed 's/.*\.//')

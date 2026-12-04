@@ -34,7 +34,8 @@ def piece(T):
     torch.cuda.synchronize(); g = torch.cuda.CUDAGraph()
     with torch.cuda.stream(S):
         with torch.cuda.graph(g, stream=S): moe()
-    torch.cuda.synchronize(); return g
+    torch.cuda.synchronize(); KEEP.append((x, x0, rp, tk)); return g   # inputs must outlive the graph (971830 freed them -> illegal access)
+KEEP = []
 G = {2048: piece(2048), 512: piece(512)}
 def run_pass(g, mode, evs=None, switch=None):
     """mode: plain | check (host f check, launch only if f > 0) | always (pace_rel + mark every break)."""

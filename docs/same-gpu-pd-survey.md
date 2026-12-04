@@ -699,3 +699,189 @@ extended：`intra-GPU prefill decode colocation 2026 arXiv deadline slack priori
 `LLM serving prefill decode co-located same GPU TTFT-bound decode over-served TPOT slack reallocate to prefill 2026`。
 注意：一次搜尋摘要把 arXiv 2607.02043（Load-Aware Prefill Deflection）也稱為 Kairos，與本節讀全文的 Kairos（2605.02329）不是同一篇，未讀 2607.02043。
 未做：TokenFlow、SLOs-Serve、Hummingbird、Mosaic 全文；Festina、Bullet、MuxWise、Nexus、FluidPD 尾段；SLOWEAVE、Kairos、EcoServe 全文已轉檔但未逐段讀完。
+
+---
+
+## 9. BWA 頻寬分配新穎度查核（2026-12-04）
+
+> 待查設計見 `pd/BWA_PLAN.md`：同卡兩個租戶（P／D 或兩個 MPS client）各有一個頻寬份額 φᵢ，**只在雙方 kernel 重疊時生效、用不滿可借**；
+> 致動器是合作式 kernel 內 per-warp token bucket（`%globaltimer`＋`__nanosleep`，上限與重疊旗標放 device-mapped 記憶體），閉源 kernel 只能用 SM 數／launch pacing；
+> 份額依 SLO 餘裕加權的 Σ wᵢ log Tᵢ 連續調整，並把有損轉移 η 與功耗→時脈副通道納入決策。本節只上網查（0 SU）。
+>
+> 標記：【原文：…】＝PDF／HTML 已轉文字，讀摘要＋grep 命中段落（括號註明節次）；【只讀摘要】；【搜尋摘要，未查證】。
+> §7.2 已有的條目不重寫，只補「直接控頻寬？／致動器／work-conserving／依 SLO 動態」四欄。「沒找到」一律寫成「針對性搜尋沒找到（查詢字串見 9.7）」，不等於沒人做。
+> 本節的閱讀由三個子代理平行做（逐系統讀原文、即時圈＋專利、2026-11 後 arXiv＋binary instrumentation），Beaver 與 Festina 由我另外回原文核對。
+
+### 9.1 結論先講
+
+| BWA 主張（BWA_PLAN §8） | 判定 | 最接近 | 差異 |
+|--|--|--|--|
+| 1. GPU 上以合作式 kernel token bucket 做「只在重疊時生效」、可借用、原點可達的頻寬分配 | **【部分有人做】** | **Beaver**（2610.02522，2026-10）：PTX 改寫 co-tenant kernel，在 vRAN 的 HBM 關鍵階段輪詢共享 bitmap 並 back off；SGDRC bimodal tensor（共置才切 channel）；BWLOCK++（GPU kernel 執行期間才節流 CPU 核） | Beaver 是**二元閘門**（有旗標就停），沒有速率、沒有比例份額、沒有借用量、沒有 SLO 連續調整；SGDRC 是 channel 空間切分、Ch_BE 固定；BWLOCK++ 被限的是 CPU。**per-warp 速率型 token bucket＋份額＋借用**：針對性搜尋沒找到（只有硬體／模擬器版：CCBP TACO'18、NVIDIA MIG throttle counter 專利） |
+| 2. 把有損轉移 η 與功耗副通道納入決策 | η：**【針對性搜尋沒找到】**；功耗副通道：**未做針對性搜尋**（缺口） | Nexus 的頻寬模型（反例：假設總頻寬 B 固定、按流量比例分，等於 η＝1）；Jog et al. MEMSYS'15（各應用頻寬價值不同、FR-FCFS 偏斜）；Sohal et al. RTNS'22（MBA 保護效果非線性） | 沒有人量化「讓出 X 對方只拿回 ηX」並拿來做分配決策 |
+| 3. 與優先權反轉共用 SLO 餘裕訊號的多通道分配 | **【部分有人做】** | Festina（slack 同時驅動 SM 分區＋GPU 頻率，目標省能源）；Beaver（deadline 驅動 SM sizing＋HBM guard 兩個通道）；Gpulets（SLO 驅動 SM 分區、干擾模型含 DRAM 頻寬）；Aghilinasab TCAD'20（RT GPU kernel 的進度餘裕回收 CPU 頻寬份額） | 沒有一篇是「同一個連續的每請求 SLO 餘裕訊號，同時驅動 phase 優先權（時間）與頻寬速率」；Beaver／Festina 的通道是 SM 與頻率，頻寬只有 Beaver 的開關式 |
+
+一句話：**「GPU 租戶間的合作式頻寬節流、只在重疊時生效」已有 Beaver（2026-10）佔走概念**，BWA 能主張的是更細的部分：
+**速率型份額＋work-conserving 借用＋以 SLO 價值連續調整＋有損轉移 η 進入決策**，而且要拿 Beaver 式開關閘門當對照臂。
+
+### 9.2 指定系統逐條：是否直接控制 GPU 記憶體頻寬
+
+| 系統 | 直接控頻寬？ | 致動器 | work-conserving | 依 SLO／價值動態 | 來源與標記 |
+|--|--|--|--|--|--|
+| LithOS（SOSP'25） | 否（只在利用率量測提到頻寬，§3） | TPC 空間排程＋kernel atomization（§4.4） | 是：TPC stealing「allows A1 to borrow TPCs from an idle workload」（§4.3） | 否：HP／BE 固定＋TPC quota；right-sizing 用延遲預測 | 【原文：§1、§4.1–4.5】https://arxiv.org/pdf/2504.15465 |
+| TGS（NSDI'23） | 間接：回授訊號（production kernel 抵達率）能反映 GPU 利用率看不到的競爭（§4.1） | **launch rate control**：「control the dequeuing rate of the kernels in the opportunistic queue based on the kernel arrival rate」（§4.1） | 是（§3：opportunistic 用掉剩餘資源） | 否：兩級固定優先 | 【原文：§3–§4.1】https://www.usenix.org/system/files/nsdi23-wu.pdf |
+| Orion（EuroSys'24） | 間接：HP 在跑時 BE 必須 `have_different_profiles`（compute／memory 互補）且 `sm_needed < SM_THRESHOLD`；分類門檻是 throughput 或頻寬利用率 >60%（§5.2）；profile 未知的 kernel 可以和任何 HP 並行 | CPU 端 admission＋stream priority＋DUR_THRESHOLD（BE 累積時間 ≤ HP 延遲 2.5%） | 是（HP 不在跑時 BE 直接送） | 否：HP／BE 固定；SM_THRESHOLD 依 HP throughput 二分搜 | 【原文：§5.1–5.2、Listing 1】https://anakli.inf.ethz.ch/papers/orion_eurosys24.pdf |
+| Tally（ASPLOS'25） | 否 | PTX 轉換：slicing／PTB＋preemption flag（「workers check this flag」，§4.1） | 是（BE 只在 HP 不活動時跑，§4.2） | 否：固定優先；組態依 turnaround 上限 0.0316 ms | 【原文：§4.1–4.2】https://arxiv.org/pdf/2410.07381 |
+| REEF（OSDI'22） | 否：kernel padding 只看執行時間與 CU occupancy（§5.2 Rule 1/2） | reset-based preemption＋dynamic kernel padding；code transformer 在 kernel 開頭檢查 host 寫的 preemption flag（§4） | 是（目標「real time and work conserving」） | 否：RT／BE 兩級 | 【原文：§4、§5.1–5.2】https://www.usenix.org/system/files/osdi22-han.pdf |
+| SGDRC（PPoPP'25） | **是**：VRAM channel coloring | coloring＋bimodal tensor（BE tensor 存兩份：全 channel／Ch_BE；LS 佇列空時 monopolization，共置時只用 Ch_BE，§7.2）＋libsmctrl SM mask；BE kernel 用 `ld.cv` 讀 eviction flag（§7.1） | **半**：只在「有沒有共置」兩態間切換；共置時硬切，用不滿不能借 | 否：「Ch_BE is a tunable parameter」（§4） | 【原文：§6–§7.2】https://arxiv.org/pdf/2407.13996（§7.2 原有卡片補四欄） |
+| FGPU（RTAS'19） | **是**：摘要「partition both the L2 cache and DRAM … page coloring」 | page coloring＋compute 分區 | 摘要沒寫；SGDRC §3.2 稱其「statically partitions」、閒置時不能用其他 CU（二手） | 摘要沒寫 | 【只讀摘要】https://www.ri.cmu.edu/publications/fractional-gpus-software-based-compute-and-memory-bandwidth-reservation-for-gpus （PDF 取不到） |
+| BWLOCK++（ECRTS'18） | **是，但限的是 CPU 核**（Jetson TX2 共享 LPDDR）；GPU kernel 一次只跑一個 | MemGuard 式 per-core budget（PMU L2D_CACHE_REFILL、1 ms 週期 overflow interrupt）；lock 由 LD_PRELOAD 包住 cudaLaunch 取得、Synchronize 釋放（Table I） | **是，而且「只在重疊時生效」**：「automatically throttle CPU cores' bandwidth usage whenever real-time GPU kernels are being executed」；不持有 lock 時 budget＝MAX | 否：throttle budget 離線定（§6） | 【原文：§4–§5、Table I、Algorithm】https://arxiv.org/pdf/1712.08738 |
+| Gpulets（ATC'22，題名「Serving Heterogeneous Machine Learning Models on Multi-GPU Servers with Spatio-Temporal Sharing」） | 否，只有模型：干擾＝c1·L2_m1＋c2·L2_m2＋c3·mem_m1＋c4·mem_m2＋c5（§4.4）；註腳說 2080 Ti 沒有 MIG 頻寬隔離所以只切 compute | MPS SM %＋時間分割 | 沒寫 | **是**：依 SLO 與請求率逐週期重組分區 | 【原文：§3、§4.4】https://www.usenix.org/system/files/atc22-choi-seungbeom.pdf |
+| Paella（SOSP'23） | 否：只追蹤每 SM 的 register／smem／thread／block（Table 1） | 軟體 dispatcher；TVM 編譯器插樁是 **device→host**（block 開始／結束寫 notifQ），不是 kernel 讀 host 旗標（§4.1） | 沒寫 | 依剩餘時間（SRPT）＋deficit counter | 【原文：§4.1、§5、§6】https://homes.cs.washington.edu/~vincent/files/ng23paella.pdf |
+| MuxServe（ICML'24，PMLR 235，已確認） | 否：全文「bandwidth」0 次 | MPS 以 SM 為單位動態指派（§3.4）＋KV token block quota | prefill 優先、剩餘給 decode；KV quota 從低利用率 LLM 移給高利用率 | 依 KV 利用率（ADBS），不看 SLO | 【原文：§3.2–3.4】https://arxiv.org/pdf/2404.02015 （更正 §2.4：發表處已查證；機制是 MPS SM 分配，未見 MIG） |
+| EffiSha（PPoPP'17） | 搜尋摘要只描述軟體 preemption（CPU daemon＋GPU proxy），沒提頻寬 | — | — | — | 存在性以 DOI 10.1145/3018743.3018748 確認；內容【搜尋摘要，未查證】 |
+| FLEP（ASPLOS'17） | 搜尋摘要說是編譯轉換做可搶佔 kernel（時間或部分 SM 讓出），沒提頻寬 | — | — | — | 存在性以 DOI 10.1145/3037697.3037742 確認；內容【搜尋摘要，未查證】 |
+
+**要點**：指定的 11 個系統中，**直接控制 DRAM 頻寬的只有 SGDRC、FGPU（coloring，空間切分）與 BWLOCK++（限 CPU 核）**；
+Orion、TGS 是間接（互補配對、launch 速率）；其餘只切 SM／時間。kernel 內讀 host 旗標的合作式機制早就有（REEF、Tally、SGDRC 的 eviction flag），
+**用途都是搶佔，不是速率限制**。
+
+### 9.3 最接近的三篇與差異
+
+1. **Beaver: Elastic GPU Sharing between ML and Latency-Critical vRAN Workloads**（arXiv 2610.02522v1，2026-10-01，Duke）
+   【原文：摘要、§1、§2、§5（Fig. 6 與 guard 段落）、結論】https://arxiv.org/pdf/2610.02522
+   - 機制：「a cooperative HBM bandwidth guard rewrites the co-tenant's compiled kernels at the parallel thread execution (PTX) level, without requiring their source code, to poll a shared flag and back off whenever」vRAN 處於 memory-critical 階段；
+     「Before an instrumented co-tenant kernel begins another HBM-intensive region, it checks the bitmap: If any bit is set, the participating threads briefly back off and poll again; otherwise, they proceed immediately」。
+     離線 profile 找 HBM 密集的 basic block、插 polling gate、重組成 drop-in binary，load time 替換；shared bitmap 映射進兩個租戶的位址空間。
+   - 另有 slot 級 SM sizing＋在預建的 green context 對之間切換（µs 級）。H200 上 vRAN p99.9 守住 1.5 ms，保留 Llama-3.3-70B 74% serving 吞吐。
+   - 自承：guard「cannot preempt requests already in flight」；需要 PTX（fat binary 或 JIT 路徑）；future work 列「hardware support for finer-grained HBM bandwidth control」。子代理 grep 全文沒有 cuBLAS。
+   - **和 BWA 的差異**：(a) 開關閘門 vs 速率份額（BWA 可以只讓出一部分頻寬）；(b) 單向保護（vRAN 永遠優先）vs 對稱、依雙方 SLO 價值連續調整；(c) 沒有借用量、沒有 η、沒有功耗副通道；(d) 情境是 vRAN＋ML，不是 PD 或 LLM 多租戶。
+     **概念重疊最大**：「kernel 內輪詢 device-mapped 旗標、只在對方關鍵時讓出 HBM」與 BWA 的重疊旗標＋token bucket 是同一族。**報告必須引用並當對照臂**（BWA 在 φ→0 時退化成 Beaver 式開關）。
+   - 它的 Table 1 自稱其他 GPU sharing 系統都沒有「slot-granular adaptation with HBM protection」；GPCPlace（2611.24458）把既有作法歸成三類，其中「modify background kernels to limit their memory accesses」指的就是 Beaver。
+2. **SGDRC**（PPoPP'25）：bimodal tensor 是「共置時才切、不共置時全用」的 coloring 版，最像 BWA 的 P1／P2（原點可達、時間上 work-conserving），但共置期間是硬切、不能借，Ch_BE 是固定參數；
+   需要改 nvidia-uvm 與 kernel 索引，不支援閉源 kernel，也沒評估 Hopper（§7.2）。
+3. **BWLOCK++**（ECRTS'18）＋**Aghilinasab et al.「Dynamic Memory Bandwidth Allocation for Real-Time GPU-Based SoC Platforms」**（IEEE TCAD 2020）【原文：命中段落】https://par.nsf.gov/servlets/purl/10267567
+   - BWLOCK++ 就是「只在 GPU kernel 執行時才節流」的 MemGuard；Aghilinasab 進一步線上監測 RT GPU kernel 進度，「increase the bandwidth share of best-effort ones whenever it is safe」——**餘裕驅動的頻寬回收**。
+   - 差異：被節流的都是 CPU 核（integrated SoC 的共享 LPDDR），致動器是 OS＋PMU interrupt；不是 GPU 租戶對 GPU 租戶，也沒有 kernel 內致動器。
+   - ⇒ BWA 的控制概念（保留＋回收＋依餘裕收放）有直接的即時系統先例，**只能主張搬到 GPU 租戶之間、kernel 內速率致動器**。
+
+### 9.4 針對性搜尋的其他發現
+
+**(a) GPU 租戶間的軟體頻寬節流（GPU MemGuard 類）**
+- 即時／嵌入式圈集中在 CPU↔iGPU 共享 LPDDR：
+  - SiGAMMA（RTNS'17，Capodieci 等）【原文摘要】https://hipert.unimore.it/people/marko/papers/RTNS17.pdf ：GPU 端 memory server（persistent threads＋user-space preemption）節流 GPU，保護 PREM CPU 任務；時間仲裁，不是比例份額。
+  - BandWatch（RTCSA'23，Seals／Bechtel／Yun）【只讀 slides】https://ittc.ku.edu/~heechul/papers/bandwatch-rtcsa2023-slides.pdf ：Tegra X1 記憶體控制器的**硬體** GPU 節流（32 級，11→0.1 GB/s），依 CPU 用量動態調；Bechtel & Yun arXiv 2304.13110【原文命中段】用同一個機制壓 iGPU DNN。
+  - GPUguard（DATE'17）、HePREM（DATE'18／IEEE TC'21）【搜尋摘要，未查證】：PREM 式記憶體階段排程／互斥。MemPol（RTAS'23）【搜尋摘要，未查證】：只管 CPU 核，支援重分配未用頻寬。
+- 資料中心 GPU 的 GPU 租戶對 GPU 租戶：只有 Beaver（開關閘門）與 SGDRC／FGPU（coloring）。
+- NVIDIA 官方：MIG User Guide 比較表的「Memory Bandwidth QoS」streams／MPS 為 No、MIG 為 Yes【搜尋摘要，未查證】；Beaver 原文也說 MPS 與 green context「leave HBM shared」；SGDRC：「NVIDIA doesn't expose interfaces for VRAM bandwidth allocation」。
+- **ETH 2501.16909**【原文】（更正 §2.4「具體數字未讀到」只補結論）：沒有提出節流方法；原文「green contexts … only partition SMs and not DRAM channels. Related work proposes limiting a kernel's blocks to specific DRAM channels, but they are code-intrusive and unsuitable for ML workloads with closed-source kernels」。
+
+**(b) GPU kernel 內 token bucket／速率限制**
+- 用 `%globaltimer`＋`__nanosleep` 做 per-warp token bucket 的論文：**針對性搜尋沒找到**。
+- 硬體／模擬器版的「依份額控制 issue rate」：
+  - Lin et al.「Coordinated CTA Combination and Bandwidth Partitioning」（TACO 2018）【原文】https://hzhou.wordpress.ncsu.edu/files/2022/12/ccbp_taco18_final.pdf ：「controlling the memory request issue rate according to a kernel's assigned bandwidth quota」＋DRF；GPGPU-Sim。
+  - Dai et al. HPCA'18（issue quota＋in-flight 上限）【搜尋摘要，未查證】。
+  - Ma／Wentzlaff「Hardware Mechanisms to Dynamically Throttle AI Performance」（arXiv 2607.18069）【原文命中段】：硬體 token bucket 節流 HBM，目的是 AI 安全，不是多租戶。
+  - ⇒ 「依份額限 memory issue rate」在硬體提案裡已有；BWA 的差異是**軟體、合作式、在現有硬體上可跑**。
+
+**(c) 依 SLO 餘裕或 utility 連續分配記憶體頻寬**
+- CPU 端（簡短定位）：PARTIES（ASPLOS'19）【原文】slack 驅動 upsize／downsize，但「no mechanism … to partition memory bandwidth directly」，靠 CAT 間接；
+  Heracles（ISCA'15）【搜尋摘要】延遲 slack 控 BE 核數、頻寬間接；CoPart【搜尋摘要；會議別未確認】LLC＋MBA、目標是公平；CLITE（HPCA'20）【二手摘要】MBA＋LLC＋Bayesian optimization。Caladan、Twig 未查。
+- GPU 端：Nexus／MuxWise／DuetServe 在模型裡算頻寬競爭，致動器只有 SM（survey §4.2）；「Predictable LLM Serving on GPU Clusters」（2508.20274）【搜尋摘要，未查證】主機層看 p99＋NVML 頻寬，違反時改 MIG／MPS／I/O 配額，粗粒度；
+  Realtek 專利 US11087427B2（見 9.5）是單一 GPU 的 slack→頻寬上限。
+- **資料中心 GPU 租戶之間依 SLO 餘裕或 utility 連續調整頻寬份額：針對性搜尋沒找到。**
+
+**(d) 「頻寬重新分配有損」（η）**
+- **沒找到**有人量化「讓出 X 對方只拿回 ηX（η<1）」並用在分配決策。相鄰：
+  - Jog et al.「Anatomy of GPU Memory System for Multi-Application Execution」（MEMSYS'15）【原文】：以 MPKI＋attained bandwidth 建效能模型，觀察 FR-FCFS／RR 因 row locality 讓份額偏斜；有「頻寬對各應用價值不同」，沒有轉移率。
+  - Sohal et al.「A Closer Look at Intel RDT」（RTNS'22）【原文】：co-runner 被設 10% 時 victim 頻寬降幅只從 40% 縮到 20%，MBA 反應非線性；只顯示保護有限，沒算轉移率。
+  - EMBA（ICPP'19）【搜尋摘要，未查證】宣稱輕微節流就有大收益，方向與「有損」相反。
+  - SBA／IQ-MemGuard（arXiv 2611.16189，CPU）【原文 grep】：主張只看頻寬總量的隔離（如 MBA）會失效，改看 WPQ 佔用與 ToR 延遲；支持「頻寬不是可加的單一量」，但沒有 η。
+  - **Nexus 的頻寬模型是反例**：兩個 phase 按流量比例分一個固定總頻寬 B，隱含 η＝1【原文】。BWA 的 962035（η＝0.19～0.88）可以直接反駁這個假設。
+- 功耗→時脈副通道（限流降功耗、時脈回升）：**本輪沒有做針對性搜尋**，不能判。已知鄰近：Festina、AdaptShift（2611.41045）【只讀摘要】做 SLO 內的頻率選擇，但不和頻寬節流耦合。
+
+**(e) 2026-11 之後的新論文**（arXiv API，`submittedDate:[202611010000 TO 202612042359]`，19 組查詢見 9.7）
+- 同卡 PD：SiblingAttention（2612.05716）【只讀摘要】同 SM 內 P／D attention warpgroup 分工；SubGPU Pipelining（2611.14904）【原文 grep】decode operator 綁不重疊 SM pool，DRAM 利用率 71.8%→83.6%，頻寬是結果不是致動量；
+  VelServe（2611.18392）、Headway（2611.36722）、AdaptShift（2611.41045）【只讀摘要】都沒有頻寬控制。
+- GPU 多租戶：GPCPlace（2611.24458）【原文命中段】green context 的 SM 散布讓 GPC crossbar port 被塞、pack 又限頻寬，改 QMD TPC mask 擇一——**間接**（擺放）；
+  Berth（2611.25091）【原文命中段】明寫「does not manage … L2 and memory bandwidth」；CAFEML（2611.26840，MI300X）只分 CU；CTRL、Rose、BubbleTea、Dubot【只讀摘要】無頻寬控制。
+  安全面：2611.23022【只讀摘要】MPS 下一個 warp 能讓共置 cuBLAS GEMM 慢 750×（A100）。
+- **結論：2026-11-01 之後沒有找到直接分配或節流 GPU HBM 頻寬的論文。**
+
+**(f) binary instrumentation 注入限流**
+- 真正限流的只有 **Beaver**（PTX 層，需要 PTX；grep 不到 cuBLAS）。
+- 只做搶佔／切片：Hummingbird（2601.04071）【原文 grep】PTX kernel 切分、SLO 驅動 µs 級搶佔，頻寬只用來算切分大小；Tally（PTX）。
+- 只做隔離／安全：Guardian（2401.09290）、AgileOS（2606.06697）、WarpGuard（2606.11871，SASS）【只讀摘要】。只做 profiling／C/R：Xtrace（2609.28769，SASS splicing 可追閉源 cuDNN）、PhoenixOS、Concordia【只讀摘要】。
+- **用 NVBit 或 SASS 改寫在閉源（SASS-only，如 cuBLAS）kernel 注入頻寬限流：針對性搜尋沒找到。** 這是 BWA「閉源 kernel 只能用 SM 數／pacing」的可能突破口，也是 Beaver 沒覆蓋的地方。
+
+### 9.5 專利（只列實際打開過的 Google Patents 頁，claim 全文多未讀完）
+
+| 專利 | 內容 | 與 BWA 的關係 |
+|--|--|--|
+| US11663036B2（NVIDIA）「Techniques for configuring a processor to function as multiple, separate processors」 | MIG 系列；「throttle counters 840 … monitors the memory bandwidth consumed … in order to provide proportionate memory bandwidth to each PPU partition」；背景提到 subcontext 會不公平地吃頻寬 | **硬體按比例的頻寬節流已有專利**；讀到的範圍沒看到閒置借用、SLO 驅動 |
+| US11087427B2（Realtek）「Bandwidth-limited system and method for dynamically limiting memory bandwidth of GPU …」 | claim 1：依影格解碼時間對照 target time 動態調 GPU 的 max grant amount，記憶體控制器據此放行 | slack 驅動的 GPU 頻寬上限，但只有單一系統級上限、不是 per-tenant |
+| US11966765B2（NVIDIA）「Memory bandwidth throttling for virtual machines」 | hypervisor 強制 vCPU 閒置來節流 | 對象是 CPU |
+| US12572392B2、US10496563B2（Intel） | GPU 資源分區／QoS | 讀到的範圍沒看到 per-partition 頻寬細節，**未證實** |
+| US9135741「Interference-driven resource management for GPU-based heterogeneous clusters」 | CUDA 呼叫層擋 launch | 對應 BWA 閉源 kernel 的 pacing 層；【搜尋摘要，未查證】 |
+| US11163705「Method and apparatus for partitioning memory bandwidth of system」 | — | PDF 下載失敗，未讀 |
+
+GPU 上「per-context 動態頻寬份額＋work-conserving 借用＋SLO 驅動」的專利：**針對性搜尋沒找到**（只用 web search，沒查 USPTO 全文檢索）。
+
+### 9.6 對 BWA_PLAN 的含義（可主張點，保守版）
+
+> 據我們查到的文獻，「GPU 租戶之間、kernel 內合作式地在對方關鍵時讓出 HBM」已有 Beaver（2026-10，開關閘門、單向保護）；
+> 「只在重疊時節流＋餘裕驅動回收」在 CPU↔iGPU 即時系統已有（BWLOCK++、Aghilinasab TCAD'20）；硬體按比例節流已有 NVIDIA MIG 專利與 CCBP 模擬。
+> BWA 的貢獻是把它們推進到：**GPU 租戶之間的軟體速率型份額（per-warp token bucket）＋work-conserving 借用＋以雙方 SLO 價值連續、對稱地調整份額，並把實測的有損轉移 η 放進決策**；
+> 以 Beaver 式開關閘門與「直接互搶」為對照。
+
+不要主張：「第一個在 GPU 上做頻寬節流」「第一個只在重疊時節流」「第一個 kernel 內輪詢旗標讓出頻寬」「第一個依 slack 調頻寬」（CPU 側與 Realtek 專利都有）。
+
+**評審最可能問、報告要先答的：**
+1. 和 Beaver 差在哪？——要有同 harness 的開關閘門臂（φ 只取 0／1）對照連續份額；這是 G2 該加的臂。
+2. 和 BWLOCK++／MemGuard 差在哪？——GPU 租戶對 GPU 租戶、kernel 內速率致動器、對稱價值分配。
+3. η 是不是 harness 假象？——962035 的 η 來自分區 harness（BWA_PLAN §7 G1 已列要在整卡共用組態重量）。
+
+### 9.7 搜尋紀錄（本節）
+
+**逐系統讀原文**：以標題／arXiv id 直接取 PDF（URL 見 9.2），EffiSha、FLEP 以 Crossref DOI 確認存在。
+
+**GPU MemGuard 類**：`GPU memory bandwidth regulation multi-tenant MemGuard GPU`；`memory bandwidth regulation integrated GPU Jetson real-time RTAS`；
+`Forsberg GPUguard memory bandwidth throttling integrated GPU`；`"Dynamic Memory Bandwidth Allocation for Real-Time GPU-Based SoC Platforms"`；
+`GPU PREM predictable execution model GPU kernel memory phase HePREM Forsberg`；`MemPol memory bandwidth regulation MPSoC microsecond policing`；
+`MPS clients memory bandwidth isolation throttle best-effort kernel latency-critical GPU inference interference`；
+`NVIDIA MIG memory bandwidth isolation per instance memory controllers documentation MPS no bandwidth isolation`。
+
+**kernel 內 token bucket**：`in-kernel throttling CUDA nanosleep limit DRAM bandwidth co-located kernels interference`；
+`self-throttling GPU kernel memory access pacing rate limit warps globaltimer co-running kernels`；
+`software memory bandwidth throttling GPU kernel instrumentation token bucket QoS concurrent kernels`；`"__nanosleep" throttle memory bandwidth CUDA kernel interference co-located`；
+`GPU spatial multitasking memory bandwidth partitioning QoS concurrent kernels warp scheduler throttling HPCA`。
+
+**SLO／utility 頻寬分配**：`GPU multi-tenant memory bandwidth allocation SLO slack utility marginal benefit inference co-location`；
+`prefill decode same GPU memory bandwidth contention partition SLO colocated LLM serving bandwidth allocation`；PARTIES／CLITE／Heracles／CoPart 各以標題查。
+
+**有損轉移 η**：`throttling one application memory bandwidth does not proportionally benefit co-runner DRAM efficiency loss reallocation`；
+`memory bandwidth "not fungible" OR "exchange rate" OR "transfer efficiency" bandwidth reallocation between co-located workloads`；
+`Intel MBA memory bandwidth allocation throttling ineffective nonlinear benefit to other workloads marginal utility partitioning study`；
+`GPU concurrent kernels DRAM bandwidth interference total achieved bandwidth drops row buffer locality destroyed co-running applications HBM efficiency`。
+
+**專利**：`patent GPU memory bandwidth throttling virtual machine per context quality of service graphics processing unit`；
+`NVIDIA patent memory bandwidth partitioning among processing contexts GPU subcontexts throttling`。
+
+**2026-11 後 arXiv**（export.arxiv.org API，皆加 `AND submittedDate:[202611010000 TO 202612042359]`）：
+`abs:prefill AND abs:decode AND (abs:"same GPU" OR abs:colocat* OR abs:multiplex*)`；`abs:prefill AND abs:decode AND (abs:"spatial" OR abs:"single GPU" OR abs:"SM" OR abs:partition*)`；
+`abs:"GPU sharing"`；`abs:"multi-tenant" AND abs:GPU`；`abs:"memory bandwidth" AND abs:GPU AND (abs:interference OR abs:isolation OR abs:partition*)`；`abs:"spatial sharing"`；`abs:"green context"`；`abs:MPS AND abs:GPU`；
+`abs:GPU AND abs:interference`；`abs:GPU AND (abs:colocation OR abs:co-location OR abs:colocated OR abs:co-located)`；`abs:prefill AND abs:decode AND (abs:disaggregation OR abs:disaggregated)`；
+`abs:GPU AND abs:bandwidth AND (abs:throttling OR abs:throttle OR abs:"rate limiting" OR abs:regulation OR abs:contention)`；`abs:GPU AND (abs:"SM partitioning" OR abs:"spatial partitioning" OR abs:MIG OR abs:"multi-instance")`；
+`abs:GPU AND (abs:"multi-tenancy" OR abs:multitenant OR abs:"shared GPU")`；`abs:LLM AND abs:serving AND abs:SLO AND abs:GPU`；
+`abs:prefill AND abs:decode AND (abs:colocation OR abs:colocated OR abs:co-located OR abs:multiplexing OR abs:interference)`；`abs:"memory bandwidth" AND (abs:isolation OR abs:partitioning OR abs:contention OR abs:interference)`；
+`abs:GPU AND (abs:"spatial multiplexing" OR abs:"temporal multiplexing" OR abs:"spatio-temporal")`。
+注意：含萬用字元 `*` 的查詢可能沒生效（兩組回 0 筆），已用不含萬用字元的寫法重跑。
+
+**binary instrumentation**：arXiv API（不限日期）`abs:NVBit`；`abs:"binary instrumentation" AND abs:GPU`；`abs:SASS AND (abs:rewriting OR abs:instrumentation OR abs:patching)`；
+`abs:PTX AND (abs:isolation OR abs:preemption OR abs:throttling) AND abs:GPU`；`abs:"closed-source" AND abs:GPU AND (abs:kernels OR abs:libraries) AND (abs:preemption OR abs:isolation OR abs:interference)`；`ti:Guardian AND abs:GPU`；
+web：`GPU binary rewriting closed-source kernels cuBLAS throttle memory bandwidth co-located workloads`；`NVBit instrumentation preemption points GPU sharing closed-source kernels`；`SASS rewriting rate limiting memory requests GPU kernel interference isolation`。
+
+**缺口（未做）**：
+- 功耗→時脈副通道與頻寬節流耦合：沒有做針對性搜尋。
+- 只用 web search 與 arXiv API；沒查 IEEE Xplore／ACM DL 全文索引，也沒逐一翻 RTSS、EMSOFT、ECRTS 目錄；專利沒用 USPTO 全文檢索。
+- FGPU 只讀摘要；GPUguard、HePREM、MemPol、Dai HPCA'18、EMBA、2508.20274 只有搜尋摘要；Beaver 沒有逐段讀完（評估節只讀命中段）。
+- Caladan、Twig 未查；Intel 兩件專利的 claim 未讀完。

@@ -131,7 +131,7 @@ def run(pair_truth, pair_prior, obj, wtraj, ctrl, seed, kappa=0.0, oracle_phi=No
     _, d0, p0, _ = world(f)
     M = Model(pair_prior, (f, d0, p0)); G = M.grid(f)
     phi = f; surplus = 0.0; Js, at0, phis = [], 0, []
-    gbuf = []; last = None; sgn = 0
+    gbuf = []; last = None; sgn = 0; gbuf_w = None
     for k, w in enumerate(wtraj):
         if ctrl == "free":
             ap = f
@@ -177,9 +177,12 @@ def run(pair_truth, pair_prior, obj, wtraj, ctrl, seed, kappa=0.0, oracle_phi=No
         J = Jof(obj, w, td, tp); Js.append(J)
         if ctrl == "v2":
             jfe = Jof(obj, w, *M.pred(f)[:2]); surplus += J - jfe
-            if sgn == -1 and last is not None and last[0] == 1 and last[1] == w:
-                gbuf.append((last[2] - J) / (2 * dither))      # observed two-sided difference
-            last = (sgn, w, J) if sgn else None
+            if gbuf and gbuf_w != w:
+                gbuf.clear()                                   # weights changed: old-regime gradients are stale
+            gbuf_w = w
+            if sgn == -1 and last is not None and last[0] == 1 and last[1] == w and abs(last[3] - phi) < 0.25 * dither:
+                gbuf.append((last[2] - J) / (2 * dither))      # observed two-sided difference, only if phi held across the pair
+            last = (sgn, w, J, phi) if sgn else None
         if side == "none":
             at0 += 1
         phis.append(q)
@@ -207,8 +210,11 @@ def VARIANTS(kappa):
     # (controller, kappa, gamma, mode). v2 'step' = the plan (§4); g1 = pure feedforward (jump to phi* each window);
     # v2t = post-hoc variant: uncertainty shrinks the target toward phi_free instead of the step size.
     # bvmin / bvstop = Beaver-type on/off gate (arXiv 2610.02522; coordinator request 2026-12-04), direction fixed: protect decode.
-    return [("oracle", 0, 0, "step"), ("bvmin", 0, 0, "step"), ("bvstop", 0, 0, "step"), ("v2", 0.0, 0.3, "step"), ("v2", kappa, 0.3, "step"), ("v2", 0.0, 1.0, "step"),
-            ("v2", kappa, 1.0, "step"), ("v2", kappa, 1.0, "target"), ("v1", 0, 0, "step")]
+    # 5th field = g_fb (extremum-seeking feedback gain); g_fb = 0 isolates the feedforward + sigma-step law.
+    return [("oracle", 0, 0, "step", 0.02), ("bvmin", 0, 0, "step", 0.02), ("bvstop", 0, 0, "step", 0.02),
+            ("v2", 0.0, 0.3, "step", 0.02), ("v2", kappa, 0.3, "step", 0.02), ("v2", 0.0, 1.0, "step", 0.02),
+            ("v2", kappa, 1.0, "step", 0.02), ("v2", kappa, 1.0, "target", 0.02),
+            ("v2", 0.0, 0.3, "step", 0.0), ("v2", kappa, 0.3, "step", 0.0), ("v2", kappa, 1.0, "step", 0.0), ("v1", 0, 0, "step", 0.02)]
 
 
 def main():
@@ -228,19 +234,19 @@ def main():
                 wt = traj(tk)
                 oq = oracle(pt, obj, wt)
                 rows = []
-                for ctrl, kap, gg, md_ in VARIANTS(a.kappa):
+                for ctrl, kap, gg, md_, gfb in VARIANTS(a.kappa):
                     rs = []
                     for sd in range(a.seeds):
                         Jf, _, _ = run(pt, pp, obj, wt, "free", sd)
-                        Jc, f0, ph = run(pt, pp, obj, wt, ctrl, sd, kappa=kap, oracle_phi=oq, g=gg, mode=md_)
+                        Jc, f0, ph = run(pt, pp, obj, wt, ctrl, sd, kappa=kap, oracle_phi=oq, g=gg, mode=md_, g_fb=gfb)
                         Jo, _, _ = run(pt, pp, obj, wt, "oracle", sd, oracle_phi=oq)
                         rs.append((summarize(obj, wt, Jc, Jf), summarize(obj, wt, Jc, Jo), f0, st.mean(ph[NW // 2:]) - pt.phi_free))
                     m = [st.median([r[i] for r in rs]) for i in range(4)]
                     lo = min(r[0] for r in rs)
-                    lab = ctrl if ctrl != "v2" else (f"v2 g{gg:g} k{kap:g}" if md_ == "step" else f"v2t g{gg:g} k{kap:g}")
+                    lab = ctrl if ctrl != "v2" else ((f"v2 g{gg:g} k{kap:g}" if md_ == "step" else f"v2t g{gg:g} k{kap:g}") + ("" if gfb else " fb0"))
                     worst[(obj, nm, tk, lab)] = lo
                     extra = f"  dphi {m[3]:+.3f}" if tk == "eq" else ""
-                    rows.append(f"   {tk:5s} {lab:13s} vs free {m[0]*100:+6.2f}% (min {lo*100:+6.2f}%)  vs oracle {m[1]*100:+6.2f}%  uncapped {m[2]:.2f}{extra}")
+                    rows.append(f"   {tk:5s} {lab:17s} vs free {m[0]*100:+6.2f}% (min {lo*100:+6.2f}%)  vs oracle {m[1]*100:+6.2f}%  uncapped {m[2]:.2f}{extra}")
                 rows[0] = rows[0] + f"  [oracle phi {oq:.3f}]"
                 print("\n".join(rows))
     print("\n== cells where a controller is below 'free' by more than 0.5% in some seed (G0 gate: J must not be below free)")

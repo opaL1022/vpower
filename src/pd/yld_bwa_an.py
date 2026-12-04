@@ -193,3 +193,16 @@ pts = [(md([lgbs("s8x4@ref", l, r) for r in REPS]), 1 - (md([ratio("s8x4@ref", l
 b, res, n = fit(pts)
 if b is not None:
     print(f"   partition reference s8x4 (rinf, rc1800): beta {b:.3e}  max|res| {res:.3f} (n {n})  beta*d {b * palone('rinf'):.2f}")
+print("   per-rep forward fits (stream caps): beta*d_P min..max over reps; on/alone at the smallest B (c0500) — a loss that does not shrink")
+print("   with B points to SM-slot sharing (victim grid > the 320 free slots; the load's 736 blocks keep their slots while sleeping) [inferred]")
+for v in ["s8x4", "v6_128", "moe_128"]:
+    bd = []
+    for ri, r in enumerate(REPS):
+        pts = [(TAB[(v, l)]["xr"][ri], 1 - TAB[(v, l)]["reps"][ri]) for l in ["inf", "c3000", "c2400", "c1800", "c1100", "c0500"]
+               if (v, l) in TAB and TAB[(v, l)]["reps"][ri] and TAB[(v, l)]["xr"][ri]]
+        b, _, _ = fit(pts)
+        dr = lgbs("none", "inf", r)
+        if b is not None and dr: bd.append(b * dr)
+    t5 = TAB.get((v, "c0500"))
+    print(f"   {v:8s} beta*d_P per rep {', '.join(f'{x:.2f}' for x in bd)}  (min {min(bd):.2f} max {max(bd):.2f})  on/alone at c0500 {f(t5['y']) if t5 else '—'}"
+          if bd else f"   {v}: no per-rep fit")

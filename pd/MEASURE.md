@@ -6963,3 +6963,31 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
   - 不過關時，該 job 的擺放結論（側別、(f)）一律標「側別未驗證」。
   - 若擺放是該 job 的主問題，就停。
 - G2b 的 (f) 在補做這個驗證之前，維持「只在 hgpn025 觀察到」。
+
+## BWA G2c（2026-12-05 登記，使用者核可；`jobs/yk18.job.sh`，`src/pd/yld_g2c.py`（setup 照抄 yld_g2b.py，舊檔不動），控制器 `src/pd/bwa_ctrl2.py`，側別 `src/pd/yld_side.py`，分析 `src/pd/yld_g2c_an.py`）
+
+**問題**：回放推薦的方案 (b)，在 GPU 上能不能重現等權重的收益，而且下限 0 格不過？pmoe 在 Dhi 下的弱點有多大？逐節點側別驗證的結果如何，hgpn025 的擺放效應能不能重現？
+
+**設計（寫死）**
+- **part 是一個設定**：受害者 graph 送到 S_Dg（組 0–4），施壓者送到 S_Pg（組 5–15；串流用 inf@P92，pmoe 用 pm@92）。
+  - 受害者換 stream 時，新 stream 先等舊 stream 上最後一個受害者 event，所以 graph 不會重疊。施壓者也一樣。
+  - T_v 一律用整卡單跑當分母。
+- **臂**
+  - **v51L**：v5.1、G2b 的依 T_v 排序加長梯子，沒有 part。
+  - **b**：`ES5(origin=o)`。低側是 SM 軸（pmoe：pm@92、pm@64s、pm@40、part；串流：part），高側是頻寬軸（cap，串流最後接 Y）。
+  - 權重 eq、Dhi、fb；每格 2 s；6 對 × 2 rep。
+  - 固定臂：加長梯子每一階＋pm@64c＋part，各 0.6 s。互搶前後各 2 s。
+- **判準**：同 G2b。過關條件是 gain ≥ −max(nf, ε)，ε 0.0005。保留率主報對「加長梯子＋part」的 oracle。
+- **和回放比對**：b 在 eq 的回放預測是 s8x4｜pmoe +8.0%、v6｜串流 +5.1%、moe｜串流 +5.7%、moe｜pmoe +3.7%，下限 0／48。
+  - 「重現」的定義：GPU 上 b 在這 4 對 eq 的收益，至少是回放預測的一半，而且 0 格不過。
+- **側別驗證**：開頭跑 `side_check()`。過關條件見「逐節點側別驗證」。
+  - 不過關時其餘照跑，但擺放 (f) 結論標「側別未驗證」。
+  - 會另外報 (f)（pm@64c 減 pm@64s），看是否重現 hgpn025 的 s8x4 −0.16。
+- **停止條件**（smoke 就檢查）
+  - G2b 的 1–5 照舊。
+  - **stream 切換檢查**：s8x4｜串流與 moe｜pmoe 各跑 0.3 s 的「每窗在互搶和 part 間切換」，要切換 ≥ 5 次，而且連續兩個受害者 graph、連續兩個施壓者 chunk 都不重疊（gap ≥ −5 µs）。不過就 `exit 9`。
+  - 閘門、0x88、GEMM 健康檢查照舊。
+- **SU**
+  - smoke `BW_SMOKE=1`、`--time 00:03:00`，預期約 0.35、最壞 0.5。
+  - 正式 python 預算 370 s、`--time 00:09:00`，預期約 1.1、最壞 1.5。
+  - 合計最壞 2.0。

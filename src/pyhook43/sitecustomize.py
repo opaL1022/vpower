@@ -35,6 +35,9 @@ import os
 import sys
 
 _PH41 = os.environ.get("VP_PH41_SITE") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "pyhook41", "sitecustomize.py")
+# pyhook41 imports its sibling modules (vp_dec_attn) by name: its directory must be importable (971922 crashed without it)
+if os.path.dirname(os.path.abspath(_PH41)) not in sys.path:
+    sys.path.append(os.path.dirname(os.path.abspath(_PH41)))
 _g41 = {"__file__": _PH41, "__name__": "sitecustomize_ph41", "__builtins__": __builtins__}
 with open(_PH41) as _f:
     exec(compile(_f.read(), _PH41, "exec"), _g41)

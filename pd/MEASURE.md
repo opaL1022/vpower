@@ -7544,3 +7544,12 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 - 出現 Traceback 或該有的里程碑沒出現，就 scancel。
 
 **SU**：預估約 15 分鐘、約 12.5 SU，最壞 16.7 SU。今日先前已用 11.36 SU。
+
+### G3 serving smoke 第一趟（971922，hgpn002，3:31 後 scancel，billing 10 ⇒ 2.93 SU）：**harness 錯誤，沒有數據**
+- 臂 1 載完模型（Load weight end 14.9 s）後，scheduler 在建 FA3 backend 時出現 Traceback：`ModuleNotFoundError: No module named 'vp_dec_attn'`。
+  - 原因：pyhook41 用模組名 import 同目錄的 `vp_dec_attn.py`。HOOK＝pyhook43 時，pyhook41 的目錄不在 sys.path 上。
+  - 先前的登入節點乾跑沒有設 `VP_DEC_ATTN`，所以沒抓到。
+- 依監看規則 scancel。臂 2 剛開始載入，log 裡沒有 Traceback。
+- **修正**：pyhook43 在 exec pyhook41 之前，先把 pyhook41 的目錄加進 sys.path。
+- **重做的乾跑（0 SU，登入節點，無 GPU）**：用 job 印出的兩臂**完整 env**，import 13 個 pyhook41／43 會 patch 的模組，兩臂都是 0 失敗，`vp_dec_attn` 可以 import；臂 2 的 6 行 `[vp_bwa]` patch 訊息都在。對照組 HOOK＝pyhook41 同樣 0 失敗。
+- 未重送，等核可。

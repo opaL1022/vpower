@@ -7311,3 +7311,7 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 - smoke `--time 00:02:30`（1 個完整 rep＋2 個重點 rep，短臂）：最壞 0.42。
 - 正式 `--time 00:09:30`：預期約 1.5，最壞 1.58。
 - 合計最壞 2.0。
+- **G2f smoke 971785**（hgpn020，1:18）：
+  - 側別可用，132/132；擺放來源 measured，P64s／P64c 和固定表相同，兩者是 32/32 對 0/64。
+  - 閘門 −0.1%，切換檢查過，a_viol 都是 0。
+  - **發現 bug**：ES8 不是 ES5 的子類別，extra 沒有收到 aborts，所以「finalb 有中止就停」的檢查實際上沒有作用。正式跑前已修正（`isinstance(ctrl, (ES41, ES5, ES8))`），只改記錄，不改控制行為。

@@ -669,7 +669,7 @@ def g2run(v, fam, ladder, ctrl_kind, wkind, secs, sig=0.02, fixed=None, origin=0
         else:
             time.sleep(0.0001)
     torch.cuda.synchronize()
-    extra = dict(aborts=ctrl.aborts, resets=ctrl.resets, probes=ctrl.probes) if isinstance(ctrl, (ES41, ES5)) else {}
+    extra = dict(aborts=ctrl.aborts, resets=ctrl.resets, probes=ctrl.probes) if isinstance(ctrl, (ES41, ES5, ES8)) else {}
     if wkind == "fbA": extra["a_viol"] = a_viol
     if check:
         ov = lambda L: min((L[i - 1][1].elapsed_time(L[i][0]) for i in range(1, len(L))), default=0.0)

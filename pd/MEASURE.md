@@ -5463,7 +5463,7 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
    - 0x4（nvidia-smi）在 pm92、pm48、pm16、inf、c1800、c1100 的某些臂出現；nvidia-smi 最低 MHz 1,905～1,980。只有 pm92 的 burst 內 clk 低於單跑 5% 以上。
 5. **對 vPower／BWA 的意義。【推論】**
    - 「pmoe 下有浪費可以拿回」只在 pmoe 只剩 16 SM、慢 5 倍時才成立，而且只在 s8x4 受害者、只在三個組合下成立。真實的 decode 受害者 moe_128 四種組合都更差。所以用 SM 數限 pmoe，不能當作「免費拿回頻寬」的旋鈕。
-   - pmoe 對 s8x4 的每 GB/s 傷害比串流大（NCU 下），v6／moe 則落在同一條曲線上。BWA 的響應曲線因此要按受害者 × 施壓者類別分開建；而且 s8x4 的差別有一半可能是 pm92 的時脈（÷spin 後縮到容差邊界）。
+   - pmoe 對 s8x4 的每 GB/s 傷害比串流大（NCU 下），v6／moe 則落在同一條曲線上。BWA 的響應曲線因此要按受害者 × 施壓者類別分開建。改用 ÷spin 後 s8x4 的差距縮到容差邊界；但在 pm64／pm48 這兩個判定點時脈沒掉，所以這個縮小不能歸因於時脈（只有 pm92 一點有時脈下降）。
 
 **job 962527 E1 主表**（3 輪中位數；on/alone raw（÷spin）；施壓者 GB/s 是 s8x4 臂內，W｜NCU；合計＝s8x4 on＋施壓者臂內）：
 
@@ -5769,3 +5769,41 @@ per-batch fit on load one-request prefills (n=974): ms/1k = 15.64 + 16.99 x (100
 - 全時重疊：P2（時間上 work-conserving）與 Beaver 的「不重疊不限」在這裡都沒有被測到。
 - γ＝1 與 v2t 是我加的變體（計畫沒有指定 γ；v2t 不在計畫裡），用來定位問題，不是調參數讓它過關。計畫原文的變體（γ＝0.3、κ＝0／4）照實報。
 - 回放用 3 個 seed；輪間差異很小（多數格 seed 間 < 0.3 個百分點）。
+
+## BWA G1：整卡共用組態下的響應曲線、token bucket 開銷與重疊旗標（2026-12-04 登記；`jobs/yk11.job.sh`）——**待放行，尚未投遞**
+
+> 狀態：程式與登記都已完成（kernel 在 nano4 登入節點試編譯通過，0 SU）。**因為 G0 閘門照計畫原文不過（上一節），依 BWA_PLAN §7「不過閘門就停下回報」，G1 的 job 暫不送**，等使用者決定 G0 的目標函數問題後再放行。G1 量的是曲線，不依賴控制器選哪個目標，任一選項都需要它（尤其 c2400／c3000 正好補 G0 第 1 點依賴的 1.8～3.3 TB/s 區段）。
+
+**問題。** G0 的曲線來自 40／92 green context 分區 harness，不是要打敗的 baseline（pd_prio_go：不分 SM，decode 高優先權 stream、prefill 低優先權 stream，兩邊都可用全部 132 SM）。在整卡共用組態重量四件事：
+- (a) 受害者（s8x4、v6_128、moe_128，高優先權 stream）對施壓者**實際送出**的 GB/s 的響應曲線，施壓者是 token bucket 串流（inf 與多個上限）及真實 pmoe；
+- (b) **反方向**：限 decode 型 kernel 時，prefill 型 kernel 拿回多少；
+- (c) token bucket 在「上限＝∞」時的開銷（要 ≤ 0.5%）；
+- (d) 重疊旗標：每個 quantum 讀一個旗標，旗標＝0 時不限速；量「對方開始／結束 → 限速生效／解除」的反應延遲，以及旗標關閉時的開銷。
+
+### 預先登記（送 job 前寫下，commit 時間為證）
+
+- **程式（都是新檔；`yld_rl_k.cu`、`yld_rl.py`、`yld_pm.py` 不改）。** `src/pd/yld_bwa_k.cu`（從 `yld_rl_k.cu` 原樣複製 probe／stream_u／spin／clk／smids／rl，另加 `yk_rlf` 與 `yk_flag`）、`src/pd/yld_bwa.py`（driver，量具機制照抄 `yld_pm.py`）、`src/pd/yld_bwa_an.py`（分析）。job script `jobs/yk11.job.sh`（`-J yk11`，cpus 2，`--no-requeue`，exclude 與健康檢查照 yk10）。nano4 上全部放在 `/work/$USER/vp/bwa/`（700），`x3_v6.cu`／`x3_v6py.py`／`health2.py` 是凍結副本（md5 570329…／4fbf5b…／833259…，與 repo 及 962527 相同）；共用目錄只讀 `vp_gc.so`、`x3/node_health.csv`、top-k dump。
+- **組態。**
+  - 整卡：`S_DEC＝torch.cuda.Stream(priority=-1)`、`S_PRE＝priority 0`（同 `yld_bench.py`／`yld_slice.py`），不建 green context。
+  - **固定 grid**：decode 型串流 kernel 320 blocks（＝分區 harness 的 40 SM × 8），prefill 型 736 blocks（＝92 × 8）。320＋736＝1,056＝132 × 8 個常駐槽位，所以兩個串流 kernel 不會因為 grid 大小互相排隊等 SM 槽位；量到的是頻寬，不是佔用。pmoe、v6、moe 用它們自己的 grid（照實記錄，可能有佔用效應）。spin（40 blocks × 128 threads，純 FMA）當佔用與時脈的對照。
+  - **同 job 分區參照**：green context decode＝組 0–4、prefill＝組 5–15，同樣的 kernel：s8x4 單跑、｜rinf、｜rc1800。用來在同一個 job 內單一因素比較「整卡 vs 分區」。
+- **(a) 臂。** 受害者 {spin, clk, s8x4, v6_128, moe_128}（S_DEC）× 負載 {inf, c3000, c2400, c1800, c1100, c0500（`yk_rl` 736 blocks，上限單跑校正一次，同 yk9）, pmoe（Triton fused_moe fp8 M＝2048，同 911704／962527）}（S_PRE）；受害者單跑；負載單跑。c3000、c2400 是新加的，補 1.8 TB/s 與不限之間（G0 第 1 點的梯度就在這段）。
+- **重疊旗標的閘控臂（(d) 的 work-conserving 部分）。** g1800、g0500：`yk_rlf`，只在受害者 stream 寫入旗標＝1（緊接在受害者 graph 前）到旗標＝0（緊接在後）之間限速。受害者 {s8x4, clk}；也跑負載單跑（旗標從不設 → 應等於不限）。
+- **(b) 反方向臂。** prefill 型受害者 {pmoe, pstr（`yk_rl` inf、736 blocks）, clk}（S_PRE）× decode 型負載 {dinf, d1800, d1100, d0800, d0500}（`yk_rl` 320 blocks、S_DEC 高優先權，上限在 S_DEC 單跑校正）。**上限只在 decode 型速率低於它的不限速率時才綁**：某個 d 上限下 decode 型臂內速率 ≥ 0.97 × dinf 臂內速率，標「不綁」，只報不解讀。
+- **(c) 開銷。** S_PRE 單跑，每輪 40 回合，每回合隨機順序跑 {plain（`yk_rl` 無限速碼）、c99k（`yk_rl` 上限 99,000）、f0（`yk_rlf` 旗標 0）、f1（`yk_rlf` 旗標 1、上限 99,000）} 各一個 30 次呼叫的 graph；每回合內與 plain 配對算比值。o＝配對比值 −1 的中位數，95% CI 半寬＝1.96 × 1.4826 × MAD／√n（n＝120，3 輪合併）。
+- **(d) 反應延遲。** `yk_rlf` 在 S_PRE 連續跑（上限 c1800 與 c0500 的名目值），S_DEC 發 120 對 set／clear（`yk_flag`，間隔約 150 µs）。每 64 個 warp 抽 1 個（92 個）記第一次看到旗標改變的 %globaltimer；延遲＝觀察時間 − 寫入時間（setter 寫旗標前記的 %globaltimer）。`yk_rlf` 睡眠切成 ≤ min(q/4, 20 µs) 的小段、每段醒來重讀旗標；0→1 與啟動時都加每個 warp 的錯開量（同 `yk_rl` 的雜湊），所以閘控版和 c 臂一樣平滑。setter 是 1 個 CTA 的 kernel（需要一個 SM 槽位；736 blocks 之外還有 320 個空槽）。
+- **量測。** 每臂：受害者 on/alone（raw 與 ÷spin 並列；prefill 型受害者是時間比）、負載臂內 GB/s（串流精確位元組；pmoe 用 962527 量的 NCU 位元組 α＝1.554，跨 job 常數）、合計、burst 內 clk、nvidia-smi 0x4 與最低 MHz。40 ms ON／60 ms OFF、%globaltimer 探針判 on／off、3 輪、每輪順序隨機、負載臂 1.0 s、單跑臂 0.6 s，wall 預算 420 s（同 yk9／yk10）。
+- **閘門（程式內，任何負載臂之前）。** 同 job 分區參照的 s8x4 單跑與 4,044 GB/s 差 > 15% → exit 5。整卡的 s8x4 單跑只報不判（組態不同）。
+- **判準（寫死）。**
+  - **A（主問題：整卡 η 與分區 harness 不同嗎？）** 以 s8x4、inf→c1800 判，每輪各算：d_y＝y_整卡(c1800) − y_分區(rc1800)（y＝on/alone raw），d_η＝η_整卡 − η_分區（η＝受害者多拿的 GB/s ÷ 施壓者臂內少掉的 GB/s）。
+    - **不同**：|中位數 d_y| > 0.05 且三輪同號，或 |中位數 d_η| > 0.10 且三輪同號。
+    - **相同**：|d_y| ≤ 0.03 且 |d_η| ≤ 0.05。
+    - 其餘 **無判定**。v6／moe、其他上限、pmoe 同公式只報。
+  - **B（反方向）**：只報 prefill 型受害者的進度比對 decode 型臂內 GB/s，以及相鄰檔的反向交換率；並和 G0 假設的反方向曲線（兩端點線性）比較，|差| ≤ 0.05 記「與假設一致」，否則「不一致」（只報）。
+  - **C（∞ 開銷）**：對 c99k、f0、f1 各判：CI 半寬 > 0.25% → **無法分辨**；中位數＋半寬 ≤ 0.5% → **過**；中位數 − 半寬 > 0.5% → **不過**；其餘 **邊界**。
+  - **D（旗標反應）**：set 與 clear 各自、c1800 與 c0500 各自，三輪 p99 的中位數 < 該上限的 q（c1800 約 6.7 µs、c0500 約 24 µs，依校正後名目值）→ **過**。另報 p50、max、負值數（應為 0）與覆蓋率（每個事件有多少抽樣 warp 看到）。
+  - 另報（不判）：閘控臂 g1800 的受害者 on/alone 與 c1800 的差、施壓者臂內 GB/s 落在 c1800 與 inf 之間的哪裡（work-conserving 的直接證據）；log 目標檢查 ln y＋ln(x/x_alone) 在 c3000／c2400 相對 inf 的符號。
+- **出乎預期就停下回報，不加臂。** 閘門不過；0x88 節點（開頭就退出並 exclude）；c 上限校正後的單跑偏離目標 > 15%；任何開銷 > 5%；clk 比單跑低 > 5% 或出現 0x4（照實標記，算完再回報）；旗標延遲出現負值（時鐘或量法錯）。
+- **smoke。** 先送 `BW_SMOKE=1`（`--time=00:06:00`，每臂 0.2 s、1 輪、5 回合、40 個事件、閘門只記錄），只驗管線，數字不引用。量具若要修，寫在本登記下方、送正式 job 前 commit。
+- **SU 預估。** billing 2：smoke 約 3 分（約 0.5 SU，上限 6 分＝1.0 SU），正式約 7～8 分（約 1.3 SU，上限 11 分＝1.83 SU）。最壞合計 2.83 SU ≤ 預算 3 SU。
+- **範圍（先寫下）。** 這仍是 microbench：受害者是單一 kernel 類別，不是 decode 一整步；pmoe 的位元組用跨 job 的 α。整卡下受害者與施壓者的 SM 分布由硬體排程決定，不受控（照實記錄 grid）。

@@ -3,7 +3,7 @@
   P: solo prefills (max_new_tokens=1 -> no decode): 256..4000 tokens x2 sequential, then 2x / 4x 4000 concurrent
   D: solo decode sweep: N concurrent requests (2048-token prompts, 300 output tokens, ignore_eos) for N in NS
   M     : mixed, smoke-like: 45 long decodes (2048 in, 600 out) + a 2048-token prefill every 120 ms for 8 s
-usage: tref_drive.py <port> <model_dir> <text_json> <out_phases_json>
+usage: tref_drive.py <port> <model_dir> <text_json> <out_phases_json> [P2]
 """
 import json
 import sys
@@ -55,6 +55,21 @@ print("healthy", time.strftime("%T"), flush=True)
 gen(512, 4)   # warm-up (starts the controller thread)
 time.sleep(1.0)
 ph = []
+if len(sys.argv) > 5 and sys.argv[5] == "P2":
+    # 12-05 extension (after 972150: 52.6% of the smoke's prefill GPU time was in batched prefills > 4000 tokens): solo batched
+    # prefills, k x 2048 (k = 2..8 -> 4096..16384) and k x 4000 (k = 2..4), 3 repetitions each, plus 3072 / 4000 singles as overlap
+    t0 = time.perf_counter()
+    for _ in range(3):
+        gen(3072, 1); gen(4000, 1)
+        for k in range(2, 9):
+            par([(2048, 1)] * k); time.sleep(0.1)
+        for k in range(2, 5):
+            par([(4000, 1)] * k); time.sleep(0.1)
+    ph.append(dict(name="P", t0=t0, t1=time.perf_counter()))
+    ph.append(dict(name="D", t0=-2.0, t1=-1.0))
+    json.dump(ph, open(out, "w"))
+    print("requests done", time.strftime("%T"), flush=True)
+    sys.exit(0)
 # 972131: with 48 output tokens the early requests finished before the last ones were admitted, so steady bs = N never
 # happened above bs 15. Now 300 output tokens (~150 steady steps even at N = 128) and one pass; build / hold-out split by window.
 NS = [1, 4, 8, 16, 32, 48, 64, 96, 128]

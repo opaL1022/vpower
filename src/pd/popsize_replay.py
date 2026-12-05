@@ -38,6 +38,10 @@ for r in sys.argv[7:]:
                 Q = random.Random(seed).sample(P, npop) if npop else []
                 if Q and dpass_q(Q, Sv, Sl, s_l, d['Tv'], d['Tl'], rho_now, d['dv'] - d['k'] * d['sv'], d['dl'] - d['k'] * d['sl']) > 0:
                     acc += 1
-            out.append((d['n'], npop, acc))
+            und = 0   # X5 rule 2: logged reject with UCB<=0, population without a miss and < 378 requests -> undecided
+            if d['r'] == 'reject' and d.get('ucb', 1) <= 0:
+                Q = random.Random(0).sample(P, npop) if npop else []
+                und = int(sum(1 for t, v in Q if not (t <= Sl and v <= Sv)) == 0 and npop < 378)
+            out.append((d['n'], npop, acc, und))
     big = [o for o in out if o[2] >= 5]
-    print(f"r{r} rule {rule}: toY decisions {len(out)}, median npop {st.median([o[1] for o in out]) if out else 0}, accept(>=5/10 seeds) {len(big)} {big[:4]}")
+    print(f"r{r} rule {rule}: toY decisions {len(out)}, median npop {st.median([o[1] for o in out]) if out else 0}, accept(>=5/10 seeds) {len(big)} {[o[:3] for o in big[:4]]}, reject->undecided {sum(o[3] for o in out)}")

@@ -508,8 +508,10 @@ if os.environ.get("VP_BWA") == "1":
             pd = os.environ.get("VP_BWA_CTRL_DIR")
             if pd:
                 sys.path.insert(0, pd)
-            if os.environ.get("VP_BWA_W") in ("X2", "X3", "X3L", "X4"):   # pyhook45 (X3 = bwa_ctrl9: decode side from the decode gap, 12-05; X3L = bwa_ctrl10: X3 + decision records)
-                if os.environ.get("VP_BWA_W") == "X4":
+            if os.environ.get("VP_BWA_W") in ("X2", "X3", "X3L", "X4", "X5"):   # pyhook45 (X3 = bwa_ctrl9: decode side from the decode gap, 12-05; X3L = bwa_ctrl10: X3 + decision records)
+                if os.environ.get("VP_BWA_W") == "X5":
+                    from bwa_ctrl12 import X5 as X2
+                elif os.environ.get("VP_BWA_W") == "X4":
                     from bwa_ctrl11 import X4 as X2
                 elif os.environ.get("VP_BWA_W") == "X3L":
                     from bwa_ctrl10 import X3L as X2
@@ -625,7 +627,7 @@ if os.environ.get("VP_BWA") == "1":
                 if n > 1:
                     fin_tpot.append((tlast - tf) * 1e3 / (n - 1))
                     c_ = _B["ctrl"]
-                    if _B.get("x2") and ttft_ is not None and c_ is not None and c_.i == c_.o and (
+                    if _B.get("x2") and ttft_ is not None and c_ is not None and (c_.i == c_.o or getattr(c_, "pop_any_rung", False)) and (
                             c_.probe is None or (getattr(c_, "pop_in_probe", False) and c_.cur == c_.i)):
                         POP.append((ttft_, (tlast - tf) * 1e3 / (n - 1)))   # pyhook45: origin-only population (X4: also a probe's origin blocks)
                         _B["popn"] = _B.get("popn", 0) + 1
@@ -729,6 +731,8 @@ if os.environ.get("VP_BWA") == "1":
             rung = _B["rung"]
             if not fixed and _B.get("x2"):   # pyhook45: X2 observes every window (None T when a side was idle)
                 ctrl = _B["ctrl"]; L_ = len(LADDER)
+                if getattr(ctrl, "pop_any_rung", False) and _B.get("pop_ep") != (ctrl.i, ctrl.resets):
+                    POP.clear(); _B["pop_ep"] = (ctrl.i, ctrl.resets)   # X5: population local to the committed point
                 if getattr(ctrl, "pop_in_probe", False):
                     ctrl.pop_total = _B.get("popn", 0)   # X4: cumulative population count (to cut the population at the probe start)
                 ctrl.observe(tv, tl, list(POP), s_tpot * 1e3, s_ttft * 1e3, rho=wt["bp"] / (dt * 1e3), head=head, gap=raw[0])

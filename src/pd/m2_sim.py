@@ -12,7 +12,17 @@ K = 2.0; N = round((math.floor(K * K) + 1) / (1 - 0.99))
 job, sc, og, yg = sys.argv[1:5]; seed = int(sys.argv[5]) if len(sys.argv) > 5 else 0
 rng = random.Random(seed)
 import os
-FULL = os.environ.get('M2_FULL') == '1'   # decide only on a full window of N, then start a new one
+FULL = os.environ.get('M2_FULL') == '1'
+MISS = os.environ.get('M2_MODE') == 'miss'   # variant E: block = until floor(k^2)+1 misses or N requests
+NMIN = math.floor(K * K) + 1
+EXACT = os.environ.get('M2_EXACT') == '1'   # exact one-sided binomial sign test at alpha = 1 - Phi(k) instead of the normal approximation
+from statistics import NormalDist
+ALPHA = 1 - NormalDist().cdf(K)
+if EXACT:
+    NMIN = next(n for n in range(1, 50) if 0.5 ** n < ALPHA)
+def sig(x, n):
+    if not EXACT: return x - (n - x) > K * math.sqrt(n)
+    return sum(math.comb(n, j) for j in range(x, n + 1)) * 0.5 ** n < ALPHA   # decide only on a full window of N, then start a new one
 SV = {'a': 27.1, 'c': 28.2}[sc]; SL = {'a': 281.0, 'c': 1090.0}[sc]
 RATES = {'a': ['1', '2.5', '5', '8', '11', '12', '13', '14', '15', '16'], 'c': ['0.5', '1', '1.75', '3', '3.5', '4', '4.5', '5']}[sc]
 def load(g, r):
@@ -31,16 +41,19 @@ for r in RATES:
         t, v = x; tot += 1; ok += (t <= SL and v <= SV)
         if hold > 0: hold -= 1; continue
         win.append(x)
-        if FULL and len(win) < N: continue
+        if MISS:   # block closes at the sign test's smallest decisive miss count (or N requests): one look per block
+            nm = sum(1 for t_, v_ in win if t_ > SL or v_ > SV)
+            if nm < NMIN and len(win) < N: continue
+        elif FULL and len(win) < N: continue
         win = win[-N:]
         a = sum(1 for t, v in win if t > SL and v <= SV); b = sum(1 for t, v in win if t <= SL and v > SV); c = sum(1 for t, v in win if t > SL and v > SV)
         n = a + b + c
-        if n and a - (b + c) > K * math.sqrt(n) and i > 0:
+        if n and sig(a, n) and i > 0:
             i -= 1
-        elif n and b - (a + c) > K * math.sqrt(n) and i < len(LAD) - 1:
+        elif n and sig(b, n) and i < len(LAD) - 1:
             i += 1; pmhits += LAD[i] == 'pm85'
         else:
-            if FULL: win = []   # one look per N requests: the window is the test's sample, then a fresh one
+            if FULL or MISS: win = []   # one look per N requests: the window is the test's sample, then a fresh one
             continue
         mt = sum(t for t, _ in win) / len(win)
         hold = int((math.ceil(mt / 50) + 16) * 0.05 * float(r)); win = []

@@ -1,5 +1,5 @@
 """pyhook45 -- G3 X2 (2026-12-05; pd/MEASURE.md "G3 X2"). Copy of src/pyhook44/sitecustomize.py (+ its generated ph41y.py) with
-VP_BWA_W=X2: the controller is bwa_ctrl8.X2 (single variable x, queue-aware counterfactual counting, stability guard; read from
+VP_BWA_W=X2: the controller is bwa_ctrl8.X2 (VP_BWA_W=X3: bwa_ctrl9.X3, same interface) (single variable x, queue-aware counterfactual counting, stability guard; read from
 VP_BWA_CTRL_DIR like the others). X2's ladder index = len - 1 - this hook's ladder index (X2: 0 = smallest prefill share).
 Population = (TTFT, TPOT) of requests that finished while X2 was at the origin and not probing ((A) principle; frozen elsewhere).
 Per window X2 gets T_v / T_l (contended windows), rho = prefill busy ms / window ms, the queue-head wait, the mean decode gap / SLO.
@@ -508,8 +508,11 @@ if os.environ.get("VP_BWA") == "1":
             pd = os.environ.get("VP_BWA_CTRL_DIR")
             if pd:
                 sys.path.insert(0, pd)
-            if os.environ.get("VP_BWA_W") == "X2":   # pyhook45
-                from bwa_ctrl8 import X2
+            if os.environ.get("VP_BWA_W") in ("X2", "X3"):   # pyhook45 (X3 = bwa_ctrl9: decode side from the decode gap, 12-05)
+                if os.environ.get("VP_BWA_W") == "X3":
+                    from bwa_ctrl9 import X3 as X2
+                else:
+                    from bwa_ctrl8 import X2
                 ctrl = X2(len(LADDER), len(LADDER) - 1 - ORIGIN)
                 for _df in range(1, 201):
                     ctrl._tq(_df)   # warm the t-quantile cache before serving
@@ -520,7 +523,7 @@ if os.environ.get("VP_BWA") == "1":
                 fx = os.environ.get("VP_BWA_FIXED")
                 _apply(LADDER.index(fx) if fx else ORIGIN)
                 threading.Thread(target=_loop, name="vp_bwa", daemon=True).start()
-                _log(f"pacing at {PACE_AT}, lead k {LEAD_K}, SM axis {'on' if SMAXIS else 'off'}; controller X2 (k {ctrl.k}, eps {ctrl.eps}, "
+                _log(f"pacing at {PACE_AT}, lead k {LEAD_K}, SM axis {'on' if SMAXIS else 'off'}; controller {type(ctrl).__name__} (k {ctrl.k}, eps {ctrl.eps}, "
                      f"pmax_tech {ctrl.pmax_tech}, pop_cap {ctrl.pop_cap}), ladder {LADDER} origin {ORIGIN}, fixed {fx}")
                 return
             from bwa_ctrl import VERSIONS

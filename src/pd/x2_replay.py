@@ -7,6 +7,7 @@ Population = the pd_prio_go arm's requests at that rate (g1 for (a), g5 for (c))
 real hook would use the requests finished at the committed rung, ~4 s lagged). SLOs from the arm's slo.json.
 Output per segment: dwell % by rung for X2, X1 and the actual ES9-D run, X2 guard / probe / reset counts. 3 cyclic offsets.
 """
+import bisect
 import collections
 import glob
 import json
@@ -17,10 +18,13 @@ R, cdir, hdir = sys.argv[1:4]
 sys.path.insert(0, cdir); sys.path.insert(0, hdir)
 from bwa_ctrl7 import X1     # noqa: E402
 from bwa_ctrl8 import X2     # noqa: E402
+from bwa_ctrl9 import X3     # noqa: E402
 from seg_stats import segments  # noqa: E402
 
 import os
-PROG = os.environ.get("X2_PROG") == "1"   # 12-05: feed wall-clock progress rates (X3 candidate)
+PROG = os.environ.get("X2_PROG") == "1"
+SUF = os.environ.get("X2_SUF", "_kcD")
+TNEAR = os.environ.get("X2_TNEAR") == "1"   # nearest-in-time window selection   # the BWA arm whose windows form the pools (972546: _kcX2)   # 12-05: feed wall-clock progress rates (X3 candidate)
 LAD = ["pm@40", "pm40", "pm55", "pm70", "pm85", "pmoe", "Y4", "Y2", "Y1"]; O = 5
 A = "pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC"
 
@@ -33,7 +37,7 @@ def reqs(p):
 for sc, g, gp, segs in (("a", 2, 1, ["r11", "r12", "r13", "r14", "r15", "r16"]), ("c", 6, 5, ["r3", "r3.5", "r4", "r4.5", "r5"])):
     slo = json.load(open(glob.glob(f"{R}/g{g}/*slo.json")[0]))
     Sv = slo.get("tpot_ms") or slo.get("TPOT") or list(slo.values())[0]; Sl = slo.get("ttft_ms") or slo.get("TTFT") or list(slo.values())[1]
-    SG = segments(glob.glob(f"{R}/g{g}/*_kcD.bwa.jsonl")[0], f"{R}/pk_g{g}.out")
+    SG = segments(glob.glob(f"{R}/g{g}/*{SUF}.bwa.jsonl")[0], f"{R}/pk_g{g}.out")
     order = list(SG)
     print(f"({sc}) SLO TPOT {Sv:.1f} ms TTFT {Sl:.0f} ms")
     data = {}
@@ -51,20 +55,26 @@ for sc, g, gp, segs in (("a", 2, 1, ["r11", "r12", "r13", "r14", "r15", "r16"]),
         r = LAD[c.cur]
         if r not in pools:
             r = LAD[c.cur + (1 if c.cur < O else -1)]
-        o, ws = pools[r]; w = ws[ptr.get(r, 0) % len(ws)]; ptr[r] = ptr.get(r, 0) + 1
+        o, ws = pools[r]
+        if TNEAR and o == ptr.get("_seg"):   # 12-05: the window of rung r nearest in time to the replay clock (paired probes in
+            ts = ptr["_ts"].setdefault(r, [x["t"] for x in ws])   # the real hook are adjacent in time; cyclic pools mixed times)
+            j = bisect.bisect_left(ts, ptr["_t0"] + ptr["_k"] * 0.05); j = min(len(ws) - 1, max(0, j + ptr.get(r, 0) % 3 - 1))
+            w = ws[j]; ptr[r] = ptr.get(r, 0) + 1; ptr["_k"] += 1
+        else:
+            w = ws[ptr.get(r, 0) % len(ws)]; ptr[r] = ptr.get(r, 0) + 1
         tv, tl = (w["tv"], w["tl"]) if w["cont"] and w.get("tv") and w.get("tl") else (None, None)
         if PROG and tv is not None:   # wall-clock progress (ref ms per wall ms) instead of busy-time T
             tv, tl = tv * (w["bd"] + w.get("yms", 0)) / (w["dt"] * 1e3), tl * w["bp"] / (w["dt"] * 1e3)
-        if nm == "X2":
+        if nm in ("X2", "X3"):
             c.observe(tv, tl, pop, Sv, Sl, rho=w["bp"] / (w["dt"] * 1e3), head=w["head"], gap=w["raw"][0])
         else:
             c.observe(tv, tl, pop, Sv, Sl)
-        return LAD[c.cur]
+        return LAD[c.i]   # committed rung (probe windows excluded from the dwell)
 
     for mode in ("continuous", "fresh"):
         print(f"  -- {mode}: " + ("one controller through all segments in order" if mode == "continuous" else "a new controller per segment"))
-        dws = {(nm, sg): collections.Counter() for nm in ("X2", "X1") for sg in segs}
-        for nm, C in (("X2", X2), ("X1", X1)):
+        dws = {(nm, sg): collections.Counter() for nm in ("X3", "X2") for sg in segs}
+        for nm, C in (("X3", X3), ("X2", X2)):
             for off in range(3):
                 c = C(len(LAD), O); ptr = {}
                 for sg in segs:
@@ -72,12 +82,13 @@ for sc, g, gp, segs in (("a", 2, 1, ["r11", "r12", "r13", "r14", "r15", "r16"]),
                     if mode == "fresh":
                         c = C(len(LAD), O)
                     ptr = {r: off * 97 for r in pools}
+                    ptr.update(_seg=sg, _ts={}, _t0=SG[sg][0]["t"], _k=off * 7)
                     for _ in range(nwin):
                         dws[(nm, sg)][step(c, nm, pools, pop, ptr)] += 1
         for sg in segs:
             pools, pop, nwin, act = data[sg]
             print(f"  {sg:5s} windows {nwin:5d} | ES9-D actual: " + " ".join(f"{k}:{100 * v / nwin:.0f}" for k, v in act.most_common(5)))
-            for nm in ("X2", "X1"):
+            for nm in ("X3", "X2"):
                 dw = dws[(nm, sg)]; tot = sum(dw.values())
                 lim = sum(dw[k] for k in LAD[:O]) / tot; yl = sum(dw[k] for k in LAD[O + 1:]) / tot
                 print(f"        {nm}: " + " ".join(f"{k}:{100 * dw[k] / tot:.0f}" for k in LAD if dw[k] and 100 * dw[k] / tot >= 1)

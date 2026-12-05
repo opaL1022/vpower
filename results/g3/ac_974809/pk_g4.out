@@ -1,0 +1,56 @@
+==== jsrvm2: wl c lrates 0.5 1 1.75 rates 3 3.5 4 4.5 5 21:24:37
+== node 25a-hgpn025 2026-12-05T21:24:37+08:00 port 26200 model /work/$USER/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=c in=8192 out=256 arms=mixed4096_p256_v3 rates=3 3.5 4 4.5 5 nreq=400 moecfg=/work/$USER/vp/moecfg_tuned
+NVIDIA H200, 43, 131.88 W, 1980 MHz, 0x0000000000000000
+== health2: 0,0x0000000000000001,39,82.65,1.389,1440,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+   60 s load clock 1440 MHz (record only)
+== decode-attention gate 21:25:47
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0006868132040835917, "max_rel_graph": 0.0006868132040835917, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0007716049440205097, "max_rel_graph": 0.0007716049440205097, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0005252101109363139, "max_rel_graph": 0.0005252101109363139, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 56,57,58,59,60,61,62,63 | client 64,65 ; triton 3.7.1
+== arm mixed4096_p256_v3 21:25:57 41, 0x0000000000000000
+   env: X=1 PYTHONPATH=/work/$USER/vp/pyhook41 VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 VP_PD_ADAPT_LOG=/work/$USER/vp/bCac1_974809_g4/mixed4096_p256_v3.adapt.csv  args: --model-path /work/$USER/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 26200 --mem-fraction-static 0.80 --context-length 9216 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size 4096 --enable-mixed-chunk  --page-size 256    (taskset -c 56,57,58,59,60,61,62,63)
+   healthy=1 after ~192 s
+   mixed4096_p256_v3.warm uses prompt slice k0
+   mixed4096_p256_v3.warm rc=0 21:29:42 Output token throughput (tok/s)=1156.59 Median TTFT (ms)=4733.51 Median TPOT (ms)=34.23 P99 ITL (ms)=88.39 
+   kernel:       1 [vp_dec_attn] calls v3 1000 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] calls v3 1 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] installed mode v3
+   mixed4096_p256_v3.solo uses prompt slice k1
+   mixed4096_p256_v3.solo rc=0 21:31:13 Output token throughput (tok/s)=231.47 Median TTFT (ms)=145.87 Median TPOT (ms)=3.76 P99 ITL (ms)=4.03 
+   mixed4096_p256_v3.r0.5 uses prompt slice k2
+   mixed4096_p256_v3.r0.5 rc=0 21:35:52 Output token throughput (tok/s)=148.90 Median TTFT (ms)=147.13 Median TPOT (ms)=4.46 P99 ITL (ms)=7.72 
+   mixed4096_p256_v3.r1 uses prompt slice k3
+   mixed4096_p256_v3.r1 rc=0 21:38:53 Output token throughput (tok/s)=240.09 Median TTFT (ms)=151.08 Median TPOT (ms)=5.23 P99 ITL (ms)=50.20 
+   mixed4096_p256_v3.r1.75 uses prompt slice k4
+   mixed4096_p256_v3.r1.75 rc=0 21:40:37 Output token throughput (tok/s)=463.54 Median TTFT (ms)=160.56 Median TPOT (ms)=7.40 P99 ITL (ms)=74.18 
+   mixed4096_p256_v3.r3 uses prompt slice k5
+   mixed4096_p256_v3.r3 rc=0 21:43:14 Output token throughput (tok/s)=767.58 Median TTFT (ms)=217.45 Median TPOT (ms)=14.89 P99 ITL (ms)=80.90 
+   mixed4096_p256_v3.r3.5 uses prompt slice k6
+   mixed4096_p256_v3.r3.5 rc=0 21:45:29 Output token throughput (tok/s)=925.74 Median TTFT (ms)=244.89 Median TPOT (ms)=25.55 P99 ITL (ms)=84.98 
+   mixed4096_p256_v3.r4 uses prompt slice k7
+   mixed4096_p256_v3.r4 rc=0 21:47:37 Output token throughput (tok/s)=987.21 Median TTFT (ms)=276.86 Median TPOT (ms)=25.87 P99 ITL (ms)=88.67 
+   mixed4096_p256_v3.r4.5 uses prompt slice k8
+   mixed4096_p256_v3.r4.5 rc=0 21:49:33 Output token throughput (tok/s)=1109.86 Median TTFT (ms)=354.68 Median TPOT (ms)=36.06 P99 ITL (ms)=94.14 
+   mixed4096_p256_v3.r5 uses prompt slice k9
+   mixed4096_p256_v3.r5 rc=0 21:51:20 Output token throughput (tok/s)=1235.92 Median TTFT (ms)=2487.19 Median TPOT (ms)=77.34 P99 ITL (ms)=103.24 
+   lp_probe: 8 prompts -> /work/$USER/vp/bCac1_974809_g4/mixed4096_p256_v3.lp.json
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"f74968857a194965
+   moecfg: Using MoE kernel config from /work/$USER/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   log: [vp_dec_attn] installed mode v3 v6 max SM 64 v6 cfg 1402 flags 1 (BLOCK_N 128, warps 4, stages 2, min bs 32)
+   log:   0%|          | 0/36 [00:00<?, ?it/s]Capturing batches (bs=256 avail_mem=26.42 GB):   0%|          | 0/36 [00:00<?, ?it/s][vp_dec_attn] calls v3 1 v6 0 fa3 fallbacks 0
+   log: Capturing batches (bs=256 avail_mem=26.42 GB):   3%|▎         | 1/36 [00:00<00:08,  3.93it/s]Capturing batches (bs=248 avail_mem=26.41 GB):   3%|▎         | 1/36 [00:00<00:08,  3.93it/s]Capturing batches (bs=248 avail_mem=26.41 GB):   6%|▌        
+   log: Capturing batches (bs=208 avail_mem=26.40 GB):  19%|█▉        | 7/36 [00:01<00:06,  4.21it/s]Capturing batches (bs=200 avail_mem=26.40 GB):  19%|█▉        | 7/36 [00:01<00:06,  4.21it/s]Capturing batches (bs=200 avail_mem=26.40 GB):  22%|██▏      
+   log: [vp_dec_attn] fallback to FA3: bs<32
+   log: [vp_dec_attn] fallback to FA3: bs<32
+== compare 21:51:31
+   Traceback (most recent call last):
+     File "/work/$USER/vp/pd/x3_srv_cmp.py", line 13, in <module>
+       if j: print(f"{ph:5s} {a:24s} done={j.get('completed')} tpot_p50={j.get('median_tpot_ms', 0):.2f}ms ttft_p50={j.get('median_ttft_ms', 0):.1f}ms out_tok/s={j.get('output_throughput', 0):.0f}")
+                                           ^^^^^
+   AttributeError: 'list' object has no attribute 'get'
+17M	/work/$USER/vp/bCac1_974809_g4
+== done 2026-12-05T21:51:31+08:00
+==== jsrvm2 done 21:51:31

@@ -9051,3 +9051,24 @@ v1 goodput（ref＝972794 mixed solo）：
 - **975159**（`jobs/bwa_m2b_ct.job.sh`，`pack_m2b_ct.lst`，TAG bDt，g0 (b)、g1 (c)）：
   - 送前今日 2,460 SU（sacct），加最壞 60 SU 是 2,520 < 3,000。
   - md5：pack a8cd0571、job 1ec20120、pyhook45 38566412；遠端 py_compile 通過。
+
+### 975159（2 GPU，hgpn?，29:14，約 49 SU）：補上前段時間後 (b) 仍然不動；差距主要在輸出端
+
+明細：`results/g3/ct_975159/`（`score_v1.txt`，對照 974967／974809／974399；`committed_by_rate.txt`）。
+
+- **(b)**：v1 20.45／16.79（974967 M2b 20.48／16.77，Y1 22.24）。走法和 974967 完全相同：Y4 撐到 r19，r22 才移動。
+- **(c)**：3.30／2.38（974809 M2b 3.28／2.31）。走法相同（r3.5 Y4 77%），沒有被多出的 TTFT 計數推壞。
+- **為什麼 (b) 沒變【已證，窗口 log `pre`】**：
+  - 新加的前段時間（wait_queue_entry − created_time）在 r19 平均只有 8.3 ms（solo 2.0 ms、r25 10.2 ms）。
+  - hook TTFT 中位數 59.5 ms，客戶端是 86.8 ms，還差約 27 ms，r19 的決策區塊仍只數到 0 和 1 個未達。
+  - 剩下的差距在終點：hook 以 scheduler 的 prefill_finished_time 當第一個 token 的時間，客戶端則要等首 token 經過輸出處理、detokenizer、tokenizer manager 再串流出去。
+  - (b) r19 的輸出約 9,700 tok/s，這段輸出路徑在高負載下會變慢。
+- **修法第二步（pyhook45 `_p_tm`）**：
+  - 在 API server 行程包住 `TokenizerManager._handle_batch_output`，請求第一次拿到 first_token_time 時，送出 (rid, first_token_time − created_time)。兩個時間都在 API server 行程內，起點和終點都和客戶端一致，只差網路與 HTTP 寫出。
+  - 用本機 datagram socket 傳（TMPDIR 底下的 socket 檔；jsrv44 把 TMPDIR 設成各臂私有的 OUT/tmp；路徑太長時改用 abstract 名稱）。
+  - scheduler hook 每個窗口收一次，用 rid 對上請求，覆寫族群用的 TTFT。窗口 log 加了 `tt`＝[API server TTFT − hook TTFT 的平均差, 筆數]。
+  - 只改量法，沒有新常數。
+  - 本機模擬：兩個請求各送一次（21.4 ms），第二批不重送。
+- **975301**（`jobs/bwa_m2b_tt.job.sh`，`pack_m2b_tt.lst`，TAG bEt，(b)＋(c)）：
+  - 送前今日 2,509 SU，加最壞 60 SU 是 2,569 < 3,000。
+  - md5：pack 9a0ac92a、job e5757419、pyhook45 ab228bd4。

@@ -464,8 +464,51 @@ if os.environ.get("VP_BWA") == "1":
         C.__getstate__ = gs; C._vp_ct = True
         _log("APIServerReqTimeStats: created_time propagated to the scheduler (TTFT basis = API-server arrival)")
 
+    def _tt_addr():
+        """address of the TTFT channel (API server -> scheduler hook): a socket file in TMPDIR (jsrv44 sets it to the arm's private
+        OUT/tmp), or an abstract name if that path is too long for AF_UNIX."""
+        import hashlib, tempfile
+        p = os.path.join(tempfile.gettempdir(), "vptt.sock")
+        if len(p) < 100:
+            return p
+        return "\0vptt_" + hashlib.sha1(os.environ.get("VP_BWA_LOG", "").encode()).hexdigest()[:16]
+
+    def _p_tm(mod):
+        """pyhook45 12-05 night (measurement basis, part 2): the client's TTFT ends when the first token reaches the API server and
+        is streamed out; under load the output path (scheduler -> detokenizer -> tokenizer manager) adds 20-30 ms at (b) r19 that
+        prefill_finished_time does not see (975159). The API server's own TTFT = first_token_time - created_time (both its
+        perf_counter) is sent per request (rid, ms) over a local datagram socket to the scheduler hook. Measurement only."""
+        TM = getattr(mod, "TokenizerManager", None)
+        if TM is None or getattr(TM, "_vp_tt", False):
+            return
+        import socket
+        o = TM._handle_batch_output
+        sk = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM); sk.setblocking(False); addr = _tt_addr()
+
+        async def h(self, recv_obj):
+            pend = []
+            try:
+                for rid in recv_obj.rids:
+                    st = self.rid_to_state.get(rid, None)
+                    if st is not None and st.time_stats.first_token_time == 0.0:
+                        pend.append((rid, st))
+            except Exception:
+                pend = []
+            r = await o(self, recv_obj)
+            for rid, st in pend:
+                ts = st.time_stats
+                if ts.first_token_time and ts.created_time:
+                    try:
+                        sk.sendto(f"{rid} {(ts.first_token_time - ts.created_time) * 1e3:.3f}".encode(), addr)
+                    except OSError:
+                        pass
+            return r
+        TM._handle_batch_output = h; TM._vp_tt = True
+        _log(f"TokenizerManager: API-server TTFT sent per request to the scheduler hook ({addr!r})")
+
     _TG = {"sglang.srt.layers.attention.flashattention_backend": _p_fa3,
            "sglang.srt.observability.req_time_stats": _p_rts,
+           "sglang.srt.managers.tokenizer_manager": _p_tm,
            "sglang.srt.model_executor.runner.decode_cuda_graph_runner": _p_dec,
            "sglang.srt.managers.tp_worker": _p_tp,
            "sglang.srt.model_executor.model_runner": _p_mr,
@@ -636,6 +679,16 @@ if os.environ.get("VP_BWA") == "1":
         RT = {}; fin_ttft = collections.deque(maxlen=DN); fin_tpot = collections.deque(maxlen=DN)
         POP = collections.deque(maxlen=4000)   # pyhook45: X2's population (= X2.pop_cap)
         WS = {"warm": [], "a": None, "ema": None, "last_dec_t": None, "y_prev": 0.0, "bad_clock": 0}
+        TTR = None; TT = {}   # pyhook45 12-05 night: API-server TTFT per rid (from _p_tm)
+        try:
+            import socket
+            _a = _tt_addr()
+            if not _a.startswith("\0") and os.path.exists(_a):
+                os.unlink(_a)
+            TTR = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM); TTR.bind(_a); TTR.setblocking(False)
+            _log(f"TTFT channel bound ({_a!r})")
+        except Exception as _e:
+            TTR = None; _log(f"WARNING: TTFT channel off ({_e!r}); hook TTFT basis stays")
         SLOF = os.environ.get("VP_BWA_SLO_FILE")   # written by jsrv44 after this arm's solo phase: 7.5 x its solo TTFT / TPOT medians
 
         def _scan(now):
@@ -670,6 +723,24 @@ if os.environ.get("VP_BWA") == "1":
                     RT[rid] = [tf, n, now, (tf - wq) * 1e3 if (wq > 0 and 0 < tf - wq < 600) else None]
                 else:
                     st[1] = n; st[2] = now
+            while TTR is not None:   # pyhook45 12-05 night: API-server TTFTs that arrived since the last window
+                try:
+                    _m = TTR.recv(256).decode().split()
+                except (BlockingIOError, OSError):
+                    break
+                try:
+                    TT[_m[0]] = float(_m[1])
+                except (IndexError, ValueError):
+                    pass
+            for rid in list(TT):
+                stt = RT.get(rid)
+                if stt is not None:
+                    v = TT.pop(rid)
+                    if stt[3] is not None:
+                        WS["tt_d"] = WS.get("tt_d", 0.0) + (v - stt[3]); WS["tt_n"] = WS.get("tt_n", 0) + 1
+                    stt[3] = v
+            if len(TT) > 4000:
+                TT.clear()
             for rid in [x for x in RT if x not in seen]:
                 tf, n, tlast, ttft_ = RT.pop(rid)
                 if n > 1:
@@ -804,7 +875,7 @@ if os.environ.get("VP_BWA") == "1":
             if lf:
                 lf.write(json.dumps(dict(t=t1, dt=dt, rung=LADDER[rung], nd=nd, np=npf, cont=cont, tv=tv, tl=tl, w=w,
                                          bd=round(wt["bd"], 3), bp=round(wt["bp"], 3), Tv1=wt["tv"], Tl1=wt["tl"],
-                                         miss=(wt["miss_d"], wt["miss_p"]), yms=round(yms, 3), raw=raw, nttft=len(new_ttft), pre=(round(WS.pop('pre_ms', 0.0) / max(1, WS.get('pre_n', 0)), 2), WS.pop('pre_n', 0)),
+                                         miss=(wt["miss_d"], wt["miss_p"]), yms=round(yms, 3), raw=raw, nttft=len(new_ttft), pre=(round(WS.pop('pre_ms', 0.0) / max(1, WS.get('pre_n', 0)), 2), WS.pop('pre_n', 0)), tt=(round(WS.pop('tt_d', 0.0) / max(1, WS.get('tt_n', 0)), 2), WS.pop('tt_n', 0)),
                                          head=round(head, 1), B=round(_B["ctrl"].B, 5) if (_B["ctrl"] is not None and hasattr(_B["ctrl"], "B")) else None,
                                          **(dict(x=dict(i=_B["ctrl"].i, probe=_B["ctrl"].probe is not None, g=_B["ctrl"].guards,
                                                         blk=[_B["ctrl"].blk[-1], _B["ctrl"].blk[1]], r=_B["ctrl"].resets,

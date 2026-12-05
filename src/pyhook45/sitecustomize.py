@@ -508,8 +508,10 @@ if os.environ.get("VP_BWA") == "1":
             pd = os.environ.get("VP_BWA_CTRL_DIR")
             if pd:
                 sys.path.insert(0, pd)
-            if os.environ.get("VP_BWA_W") in ("X2", "X3"):   # pyhook45 (X3 = bwa_ctrl9: decode side from the decode gap, 12-05)
-                if os.environ.get("VP_BWA_W") == "X3":
+            if os.environ.get("VP_BWA_W") in ("X2", "X3", "X3L"):   # pyhook45 (X3 = bwa_ctrl9: decode side from the decode gap, 12-05; X3L = bwa_ctrl10: X3 + decision records)
+                if os.environ.get("VP_BWA_W") == "X3L":
+                    from bwa_ctrl10 import X3L as X2
+                elif os.environ.get("VP_BWA_W") == "X3":
                     from bwa_ctrl9 import X3 as X2
                 else:
                     from bwa_ctrl8 import X2
@@ -741,8 +743,11 @@ if os.environ.get("VP_BWA") == "1":
                                          head=round(head, 1), B=round(_B["ctrl"].B, 5) if (_B["ctrl"] is not None and hasattr(_B["ctrl"], "B")) else None,
                                          **(dict(x=dict(i=_B["ctrl"].i, probe=_B["ctrl"].probe is not None, g=_B["ctrl"].guards,
                                                         blk=[_B["ctrl"].blk[-1], _B["ctrl"].blk[1]], r=_B["ctrl"].resets,
-                                                        a=_B["ctrl"].accepts, np=len(POP), rho=round(wt["bp"] / (dt * 1e3), 3)))
+                                                        a=_B["ctrl"].accepts, np=len(POP), rho=round(wt["bp"] / (dt * 1e3), 3)),
+                                                 **(dict(xd=_B["ctrl"].dlog[:]) if getattr(_B["ctrl"], "dlog", None) else {}))
                                             if _B.get("x2") else {}))) + "\n")
+                if _B.get("x2") and getattr(_B["ctrl"], "dlog", None):
+                    _B["ctrl"].dlog.clear()   # X3L decision records: written once
                 if nwin % 100 == 0:
                     lf.flush()
                     if sl:

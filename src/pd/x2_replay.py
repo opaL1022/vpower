@@ -19,6 +19,8 @@ from bwa_ctrl7 import X1     # noqa: E402
 from bwa_ctrl8 import X2     # noqa: E402
 from seg_stats import segments  # noqa: E402
 
+import os
+PROG = os.environ.get("X2_PROG") == "1"   # 12-05: feed wall-clock progress rates (X3 candidate)
 LAD = ["pm@40", "pm40", "pm55", "pm70", "pm85", "pmoe", "Y4", "Y2", "Y1"]; O = 5
 A = "pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC"
 
@@ -51,6 +53,8 @@ for sc, g, gp, segs in (("a", 2, 1, ["r11", "r12", "r13", "r14", "r15", "r16"]),
             r = LAD[c.cur + (1 if c.cur < O else -1)]
         o, ws = pools[r]; w = ws[ptr.get(r, 0) % len(ws)]; ptr[r] = ptr.get(r, 0) + 1
         tv, tl = (w["tv"], w["tl"]) if w["cont"] and w.get("tv") and w.get("tl") else (None, None)
+        if PROG and tv is not None:   # wall-clock progress (ref ms per wall ms) instead of busy-time T
+            tv, tl = tv * (w["bd"] + w.get("yms", 0)) / (w["dt"] * 1e3), tl * w["bp"] / (w["dt"] * 1e3)
         if nm == "X2":
             c.observe(tv, tl, pop, Sv, Sl, rho=w["bp"] / (w["dt"] * 1e3), head=w["head"], gap=w["raw"][0])
         else:

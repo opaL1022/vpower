@@ -8365,3 +8365,48 @@ v1 goodput（req/s；k=7.5，ref＝同 job mixed solo；雜訊底取 972208／97
 - 跳過 smoke：hook 只多了類別切換（`VP_BWA_W=X3`），observe 介面不變，已做離線單元測試。
 - 正式 972794（pack_x3_ac：每個場景 mixed／pdgo／X3／固定 Y1，36 分，最壞約 240 SU）。
 - 監看：X3 臂在跑完前出現 Traceback 就 scancel。
+
+## G3 X3 正式 (a)+(c) 結果（972794，hgpn056，31:20，80×31.33/60×5＝208.9 SU；本帳號今日合計約 829 SU）
+
+v1 goodput（req/s；k=7.5，ref＝同 job mixed solo）。注意：每個場景只有**一個** pdgo 臂（mixed 臂沒換掉）。
+
+| | pd_prio_go | X3 | 固定 Y1 | mixed |
+|--|--:|--:|--:|--:|
+| (a) @90% | 12.88 | **15.39** | 15.37 | 15.54 |
+| (a) @99% | 10.00 | 10.50 | 15.02 | 15.05 |
+| (c) @90% | 3.30 | **3.53** | 3.22 | 3.15 |
+| (c) @99% | 2.58 | 2.46 | 3.02 | 3.01 |
+
+good output tok/s（out tok/s × 達標率）：
+- (a) r13／r14／r15：pdgo 2951／2988／2736，X3 3081／3378／3608，Y1 3305／3440／3690。
+- (c) r3.5／r4／r4.5：pdgo 783／673／492，X3 844／714／536，Y1 720／586／397。
+- throughput 三臂相同（(a) r13 約 3316，(c) r4 約 988 tok/s）。
+
+明細：`results/g3/ac_972794/`（`rates.txt`、`score_v1.txt`、`rung_by_rate.txt`、`committed_by_rate.txt`、`invariant_g2/g6.txt`）。
+承諾 rung 依 `x.i` 用 `src/pd/committed_by_rate.py` 算。
+
+**判讀**
+- (a)【已證，n=1】X3 @90% 比 pdgo +19.5%，和固定 Y1 打平（+0.1%）。保住 X2 的 +20%（972546 X2 +20.7%）。
+  - r14／r15 達標 0.982／0.972（pdgo 0.868／0.736）。
+- (a) @99% 輸 Y1 很多（10.50 vs 15.02）。
+  - r5–r13 承諾 rung 100% 在原點 pmoe，r13 達標 0.929。X2 在 972546 的 r13 已離開原點。
+  - X3 在 r2.5–r13 共 reject 24 次、accept 0 次（`x.r` 1→25）；r14–r16 才 accept 7 次。
+  - 哪一側讓檢定否決（TPOT' 還是 TTFT'，或 flip 規則）沒有記錄（`self.last` 沒寫進 log），待補。
+- (c)【已證，n=1】下限守住：X3 3.53，同 job pdgo 3.30，972546 pdgo 3.56。
+  - 增益【未證】。同 job 是 +7.0%，對 972546 的 pdgo 是 −0.8%。
+  - pdgo 在兩個 job 間差 −7.3%，同時 Y1（3.22／3.22）和 mixed（3.15／3.15）都重現。差異來自 pdgo 的 r3.5（0.927→0.845）。
+  - 統一用 972546 的 ref 重算，仍是 pdgo 3.33 vs 3.56，所以不是 ref 漂移。單臂 pdgo 的跨 job 散布遠大於先前以為的 ±1.7%。
+- (c) 機制：X3 仍往 Y 側承諾。
+  - r3.5 Y4 34%、r4.5 Y4 39%、r5 Y2 22%＋Y4 19%＋Y1 5%。
+  - 實際 rung 時間（含 probe）在 Y 側更多，例如 r3.5 Y4 46%＋Y2 12%。
+  - 但達標率在 r3.5–r4.5 都高於同 job pdgo（0.910／0.723／0.482 vs 0.845／0.682／0.443）。TTFT 未達少很多（5／21／7 vs 25／34／23），TPOT 未達多一些。
+  - 所以「X2 在 (c) 輸是因為往 Y 漂」這個先前的歸因要存疑：X3 漂得差不多，卻沒有輸。
+- 不變式：g2 worst 1.01 PASS；g6 worst 1.07 FAIL（ph2 讓出段 1.06）。和 972546 g6 一樣，成因未查清，仍待查。
+  - 全窗加總的臨時算法是 0.974／0.951，但那不是 smoke_check 的指標，不能拿來說已解決。
+- 4 個臂（g0／g1／g3／g6）的 server log 各有一次 Traceback，都是收尾時的 starlette lifespan `CancelledError`，不是錯誤。
+
+**下一步**：確認趟 973004（`jobs/bwa_x3ac2_pack.job.sh`，`pack_x3_ac2.lst`，TAG=b3b）。
+- 規格同 972794，但每個場景的 mixed 改成第二個 pdgo 臂，用來量同 job 內的 pdgo 散布。
+- v1 ref 固定用 972794 的 mixed solo。
+- 最壞 240 SU，送出後本帳號今日累計最壞約 1,070 SU。
+- 控制器不改：X3 @90% 在兩個場景都已不輸任何固定臂，先確認這個資料點。

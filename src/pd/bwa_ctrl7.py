@@ -50,13 +50,26 @@ def flip_dT(pop, Sv, Sl, Tv, Tl):
     return bv, bl
 
 
+_TC = {}
+
+
 def _tcdf(x, df):
-    """Student-t CDF by Simpson integration of the density (df >= 1; enough for a decision threshold)."""
-    c = math.exp(math.lgamma((df + 1) / 2) - math.lgamma(df / 2)) / math.sqrt(df * math.pi)
-    f = lambda u: c * (1 + u * u / df) ** (-(df + 1) / 2)
-    N = 2000; h = x / N
-    s = f(0) + f(x) + sum((4 if i % 2 else 2) * f(i * h) for i in range(1, N))
-    return 0.5 + s * h / 3
+    """Student-t CDF for integer df (closed form, Abramowitz-Stegun 26.7.3/26.7.4); exact, microseconds."""
+    df = int(df); th = math.atan(x / math.sqrt(df)); c2 = math.cos(th) ** 2; sn = math.sin(th)
+    if df % 2 == 1:
+        a = th
+        if df > 1:
+            term = 1.0; acc = 1.0
+            for j in range(1, (df - 3) // 2 + 1):
+                term *= (2 * j) / (2 * j + 1) * c2; acc += term
+            a += sn * math.cos(th) * acc
+        A = 2 * a / math.pi
+    else:
+        term = 1.0; acc = 1.0
+        for j in range(1, (df - 2) // 2 + 1):
+            term *= (2 * j - 1) / (2 * j) * c2; acc += term
+        A = sn * acc
+    return 0.5 + A / 2
 
 
 class X1:
@@ -64,7 +77,7 @@ class X1:
         self.n, self.o, self.k, self.eps, self.block = n, origin, k, eps, block
         self.pop_cap, self.pmax_tech = pop_cap, pmax_tech
         from statistics import NormalDist
-        self._tc = {}
+        self._tc = _TC   # shared across instances (the t quantiles depend only on k)
         self.zdet = NormalDist().inv_cdf(1 - eps / 2)   # load-change detector threshold (3.48 at eps 0.0005)
         self.i = origin; self.cur = origin
         self.probe = None            # dict(d, pairs, phase, pos, a, b)
@@ -85,15 +98,15 @@ class X1:
     def _tq(self, df, looks=1):
         """t quantile with df degrees of freedom at the one-sided confidence that k has under the normal (k = 2 -> 97.7%),
         the tail split over `looks` tests."""
-        if (df, looks) not in self._tc:
+        if (self.k, df, looks) not in self._tc:
             from statistics import NormalDist
             p = 1 - (1 - NormalDist().cdf(self.k)) / looks; lo, hi = self.k, 1e3
             for _ in range(80):   # bisection on the t CDF (regularised incomplete beta via continued fraction is overkill: numeric)
                 mid = (lo + hi) / 2
                 if _tcdf(mid, df) < p: lo = mid
                 else: hi = mid
-            self._tc[(df, looks)] = hi
-        return self._tc[(df, looks)]
+            self._tc[(self.k, df, looks)] = hi
+        return self._tc[(self.k, df, looks)]
 
     def _decide(self, pop, Sv, Sl):
         """corner test (frozen 12-05 after x1_eval; the delta-method / per-pair / Bonferroni-look variants were worse there)."""

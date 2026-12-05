@@ -593,6 +593,21 @@ if os.environ.get("VP_BWA") == "1":
         MINB = float(os.environ.get("VP_BWA_MIN_BUSY_MS", "5"))
         tfl = open(os.environ["VP_BWA_TREF_LOG"], "a", buffering=1) if os.environ.get("VP_BWA_TREF_LOG") else None
         sl = open(os.environ["VP_BWA_STEPLOG"], "a", buffering=1) if os.environ.get("VP_BWA_STEPLOG") else None
+        # pyhook45 12-05 night (logging only, no control effect): per-yield (end, seconds) events. ph41y does `_VP_YK[1] += dur`
+        # once at the end of each yield; a float subclass records that add (start = end - dur). The window's yms is unchanged.
+        class _YF(float):
+            EV = collections.deque(maxlen=20000)
+            def __add__(self, x):
+                try:
+                    _YF.EV.append((time.perf_counter(), float(x)))
+                except Exception:
+                    pass
+                return _YF(float(self) + x)
+        try:
+            if sl:
+                _g41["_VP_YK"][1] = _YF(_g41["_VP_YK"][1])
+        except Exception as e:
+            _log(f"WARNING: yield event log off ({e!r})")
         r_dec = r_pre = None; w = (1.0, 1.0); prev_cont = False; tl_ = time.perf_counter(); nwin = 0; nobs = 0
         # ---- pyhook44: per-request latency tracker (running batch sampled once per window) and weights A2 / D
         import math
@@ -712,9 +727,16 @@ if os.environ.get("VP_BWA") == "1":
                     ref.update("pre", li)
                 if tfl and nwin % 1200 == 0:
                     tfl.write(json.dumps(dict(t=t1, nwin=nwin, n_est=ref.n_est, n_upd=ref.n_upd, n_new=ref.n_new, **ref.snapshot())) + "\n")
-            if sl and (di or li):
+            ye = []
+            try:
+                while _YF.EV:
+                    ye.append(_YF.EV.popleft())
+            except (IndexError, NameError):
+                pass
+            if sl and (di or li or ye):   # pyhook45 12-05 night: + decode launch CPU times (dts, same order as d), yield events
                 sl.write(json.dumps(dict(t=t1, dt=dt, cont=cont, rung=LADDER[_B["rung"]], d=[(b, round(x, 4)) for b, x in di],
-                                         l=[(n_, round(x, 4)) for n_, x in li])) + "\n")
+                                         l=[(n_, round(x, 4)) for n_, x in li], dl=[round(x, 6) for x in dts],
+                                         ye=[(round(e_, 6), round(d_ * 1e3, 4)) for e_, d_ in ye])) + "\n")
             if wmode == "A" and cont and prev_cont and ld:
                 w = (dt / max(1, len(ld)) / s_tpot, (sum(lp) / len(lp) / s_ttft) if lp else w[1])
             raw = ((statistics.mean(gaps) / 1e3 / s_tpot) if gaps else None,

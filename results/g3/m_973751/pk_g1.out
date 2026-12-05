@@ -1,0 +1,106 @@
+==== jsrvm2: wl c lrates 0.5 1 1.75 rates 3 3.5 4 4.5 5 15:46:48
+== node 25a-hgpn012 2026-12-05T15:46:48+08:00 port 25025 model /work/$USER/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=c in=8192 out=256 arms=pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC_kcM rates=3 3.5 4 4.5 5 nreq=400 moecfg=/work/$USER/vp/moecfg_tuned
+NVIDIA H200, 46, 185.12 W, 1980 MHz, 0x0000000000000000
+== health2: 0,0x0000000000000001,42,84.03,1.393,1440,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+   60 s load clock 1440 MHz (record only)
+== decode-attention gate 15:47:53
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0007062146905809641, "max_rel_graph": 0.0007062146905809641, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0006410256610251963, "max_rel_graph": 0.0006410256610251963, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.000739644980058074, "max_rel_graph": 0.0005605381447821856, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 62,63,64,65,90,91,92,93 | client 94,95 ; triton 3.7.1
+== build vp_pace.so + yld_side_k.so (pyhook43) 15:47:59
+   08f3fa99a63d66c1d9c41d4196e7ac71  /work/$USER/vp/pyhook43/bwa_ctrl2.py
+   5276dc50858635ba774be9ab61e8988c  /work/$USER/vp/pyhook43/bwa_ctrl4.py
+   ffedfd82851122c63a2f431e43f2bb6f  /work/$USER/vp/pyhook43/bwa_ctrl5.py
+   1e93ecda9a677a3453828aa9303cbc1d  /work/$USER/vp/pyhook43/bwa_ctrl.py
+   d5e12b466e64adb0d99e067e863e5bac  /work/$USER/vp/pyhook43/bwa_tref.py
+   c3ea74c3c10f980c10207ae15ea3c699  /work/$USER/vp/pyhook43/mb_pool.py
+   a0a1d17f04a594041fcec1cea4d20c6b  /work/$USER/vp/pyhook43/pace.py
+   8ebf7b220095cd11609d9b6f0b3e67e7  /work/$USER/vp/pyhook43/sitecustomize.py
+   c576e4709dedbe9f9c2c002ee9a32e64  /work/$USER/vp/pyhook43/sm_place.py
+   7d01f52de4df073fde05bf17e3443b39  /work/$USER/vp/pyhook43/tref_drive.py
+   c5b14214845ab17f7229f57640a1c554  /work/$USER/vp/pyhook43/tref_tool.py
+   0a0580b04fa290dacbee33c8b7299868  /work/$USER/vp/pyhook43/yld_place.py
+   4c83a364d2886eb8810f45923a0a0660  /work/$USER/vp/pyhook43/yld_side.py
+   5e928e98e2ef7995f897ca9a2e6a20e8  /work/$USER/vp/pyhook43/vp_pace.cu
+   43badae68718fabcb1b7deab66029545  /work/$USER/vp/pyhook43/yld_side_k.cu
+   4eb7a6d9aa769b91fd3dbc4bdbd9157c  /work/$USER/vp/pyhook44/bwa_ctrl10.py
+   fe0db0272a0593c9aaeff7d410266560  /work/$USER/vp/pyhook44/bwa_ctrl11.py
+   f56e786062ed2cedc6ce1a679f038e94  /work/$USER/vp/pyhook44/bwa_ctrl12.py
+   09274a104e542bcaba0438fa88ac1a18  /work/$USER/vp/pyhook44/bwa_ctrl13.py
+   9c920ed982692d4549cc0daa67f421fa  /work/$USER/vp/pyhook44/bwa_ctrl14.py
+   ffedfd82851122c63a2f431e43f2bb6f  /work/$USER/vp/pyhook44/bwa_ctrl5.py
+   23bdecaf6105c0c9f35a161fc4dd5634  /work/$USER/vp/pyhook44/bwa_ctrl6.py
+   dffa83eb07a54ac90fa968dc498b934c  /work/$USER/vp/pyhook44/bwa_ctrl7.py
+   b81593f5583b849c5f365ddd5c2ca7cd  /work/$USER/vp/pyhook44/bwa_ctrl8.py
+   20652a1e7a41cff2f998076727d13084  /work/$USER/vp/pyhook44/bwa_ctrl9.py
+   1e93ecda9a677a3453828aa9303cbc1d  /work/$USER/vp/pyhook44/bwa_ctrl.py
+   2ea1bac816aa725065bac6bfbf6b8cfc  /work/$USER/vp/pyhook44/ph41y.py
+   8bf74779e25c272b5fdfafdb2eb134e0  /work/$USER/vp/pyhook44/sitecustomize.py
+   0a0580b04fa290dacbee33c8b7299868  /work/$USER/vp/pyhook44/yld_place.py
+   4c83a364d2886eb8810f45923a0a0660  /work/$USER/vp/pyhook44/yld_side.py
+== arm pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC_kcM 15:48:01 41, 0x0000000000000001
+   env: PYTHONPATH=/work/$USER/vp/pyhook45 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=/work/$USER/vp/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_PGRAPH=1 VP_PDMUX_OVERLAP=1 VP_PDMUX_LOG=/work/$USER/vp/b6mc1_973751_g1/pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC_kcM.ctl.csv VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 VP_BWA=1 VP_BWA_SMAXIS=1 VP_BWA_REVERSE=1 VP_BWA_LEAD_K=4 VP_PACE_LIB=/work/$USER/vp/b6mc1_973751_g1/vp_pace.so YS_LIB=/work/$USER/vp/b6mc1_973751_g1/yld_side_k.so VP_PH43_DIR=/work/$USER/vp/pyhook43 VP_PH41_DIR=/work/$USER/vp/pyhook41 VP_BWA_CTRL_DIR=/work/$USER/vp/pyhook44 VP_BWA_LOG=/work/$USER/vp/b6mc1_973751_g1/pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC_kcM.bwa.jsonl VP_BWA_TREF=/work/$USER/vp/pyhook43/tref.json VP_BWA_STEPLOG=/work/$USER/vp/b6mc1_973751_g1/pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC_kcM.steplog.jsonl VP_BWA_TREF_MODE=fill VP_BWA_TREF_LOG=/work/$USER/vp/b6mc1_973751_g1/pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC_kcM.tref.jsonl VP_BWA_W=M VP_BWA_SLO_TPOT_MS=28.2 VP_BWA_SLO_TTFT_MS=1090 VP_BWA_SLO_FILE=/work/$USER/vp/b6mc1_973751_g1/pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC_kcM.slo.json  VP_PD_REUSECHK=1 VP_PD_ADAPT=4 VP_PD_PIPE=1 VP_PD_SJF=1 VP_PD_CHUNK=4096 VP_PD_FENCE=4 VP_PD_DEFER=1 VP_PD_ADAPT_LOG=/work/$USER/vp/b6mc1_973751_g1/pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC_kcM.adapt.csv  args: --model-path /work/$USER/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 25025 --mem-fraction-static 0.80 --context-length 9216 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size -1 --enable-pdmux --pdmux-config-path /work/$USER/vp/b6mc1_973751_g1/pdmux.yaml --cuda-graph-bs-prefill 128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3328 3584 3840 4096 4608 5120 5632 6144 6656 7168 7680 8192 8704 9216 9728 10240 10752 11264 11776 12288 12800 13312 13824 14336 14848 15360 15872 16384  --page-size 256    (taskset -c 62,63,64,65,90,91,92,93)
+   healthy=1 after ~243 s
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC_kcM.warm uses prompt slice k0
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC_kcM.warm rc=0 15:52:39 Output token throughput (tok/s)=1074.56 Median TTFT (ms)=6045.68 Median TPOT (ms)=26.02 P99 ITL (ms)=42.00 
+   kernel:       1 [vp_dec_attn] calls v3 1000 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] calls v3 1 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] installed mode v3
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC_kcM.solo uses prompt slice k1
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC_kcM.solo rc=0 15:54:12 Output token throughput (tok/s)=231.37 Median TTFT (ms)=141.01 Median TPOT (ms)=3.78 P99 ITL (ms)=4.08 
+   controller SLO from solo: TTFT 1058 ms TPOT 28.4 ms
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC_kcM.r0.5 uses prompt slice k2
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC_kcM.r0.5 rc=0 15:58:54 Output token throughput (tok/s)=148.89 Median TTFT (ms)=143.84 Median TPOT (ms)=4.39 P99 ITL (ms)=12.31 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC_kcM.r1 uses prompt slice k3
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC_kcM.r1 rc=0 16:01:59 Output token throughput (tok/s)=240.09 Median TTFT (ms)=167.30 Median TPOT (ms)=4.98 P99 ITL (ms)=15.16 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC_kcM.r1.75 uses prompt slice k4
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC_kcM.r1.75 rc=0 16:03:45 Output token throughput (tok/s)=464.01 Median TTFT (ms)=183.40 Median TPOT (ms)=6.78 P99 ITL (ms)=18.58 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC_kcM.r3 uses prompt slice k5
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC_kcM.r3 rc=0 16:06:27 Output token throughput (tok/s)=767.36 Median TTFT (ms)=318.22 Median TPOT (ms)=12.60 P99 ITL (ms)=29.83 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC_kcM.r3.5 uses prompt slice k6
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC_kcM.r3.5 rc=0 16:08:44 Output token throughput (tok/s)=927.12 Median TTFT (ms)=415.77 Median TPOT (ms)=19.15 P99 ITL (ms)=41.61 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC_kcM.r4 uses prompt slice k7
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC_kcM.r4 rc=0 16:10:56 Output token throughput (tok/s)=987.75 Median TTFT (ms)=533.46 Median TPOT (ms)=20.58 P99 ITL (ms)=44.16 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC_kcM.r4.5 uses prompt slice k8
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC_kcM.r4.5 rc=0 16:12:54 Output token throughput (tok/s)=1110.45 Median TTFT (ms)=734.94 Median TPOT (ms)=26.90 P99 ITL (ms)=49.59 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC_kcM.r5 uses prompt slice k9
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC_kcM.r5 rc=0 16:14:45 Output token throughput (tok/s)=1217.22 Median TTFT (ms)=5058.58 Median TPOT (ms)=35.65 P99 ITL (ms)=52.81 
+   lp_probe: 8 prompts -> /work/$USER/vp/b6mc1_973751_g1/pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC_kcM.lp.json
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"64db71c873f04802
+   moecfg: Using MoE kernel config from /work/$USER/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   yields: [vp_pdmux] prefill launches 1400 boosted 0 decode yields 40 chunk batches 0 parks 0 pipelined mid chunks 0 adaptive on/off 0/0 batches formed chunk-mode/whole-mode 0/1400 fences 3646281 req-pool reuse hits 0 (step still running; reuse after the step finished: 
+   yields: [vp_pdmux] prefill launches 1600 boosted 0 decode yields 40 chunk batches 0 parks 0 pipelined mid chunks 0 adaptive on/off 0/0 batches formed chunk-mode/whole-mode 0/1600 fences 3884353 req-pool reuse hits 0 (step still running; reuse after the step finished: 
+   yields: [vp_pdmux] prefill launches 1800 boosted 0 decode yields 40 chunk batches 0 parks 0 pipelined mid chunks 0 adaptive on/off 0/0 batches formed chunk-mode/whole-mode 0/1800 fences 4134322 req-pool reuse hits 0 (step still running; reuse after the step finished: 
+   bwa: [vp_bwa] installed (pyhook41 loaded from /work/$USER/vp/pyhook45/ph41y.py)
+   bwa: [vp_bwa] DecodeCudaGraphRunner.execute: completions timed
+   bwa: [vp_bwa] prefill graph capture stream: overridable per SM rung
+   bwa: [vp_bwa] installed (pyhook41 loaded from /work/$USER/vp/pyhook45/ph41y.py)
+   bwa: [vp_bwa] installed (pyhook41 loaded from /work/$USER/vp/pyhook45/ph41y.py)
+   bwa: [vp_bwa] installed (pyhook41 loaded from /work/$USER/vp/pyhook45/ph41y.py)
+   bwa: [vp_bwa] DecodeCudaGraphRunner.execute: completions timed
+   bwa: [vp_bwa] prefill graph capture stream: overridable per SM rung
+   bwa: [vp_bwa] forward_batch_split_prefill: rung stream + completion timing
+   bwa: [vp_bwa] ModelRunner.init_cuda_graphs: + one prefill graph per SM rung
+   bwa: [vp_bwa] FlashAttentionBackend.forward_extend: layer pacing at the eager attention breaks (slot 0; nothing launched at infinity)
+   bwa: [vp_bwa] pacer ready (/work/$USER/vp/b6mc1_973751_g1/vp_pace.so)
+   bwa: [vp_bwa] all graphs of SGLang (decode + whole-card prefill): 3.29 GiB
+   bwa: [vp_bwa] green contexts part 92 SM groups [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], pm@40 40 SM groups [0, 1, 2, 3, 4] (placement measured, p40 sides (2, 3), [])
+   bwa windows 27140 contended 9803 observed 9531 rungs {'pmoe': 26671, 'Y4': 72, 'pm85': 215, 'Y2': 127, 'pm70': 55}
+   log: [vp_pdmux] pdmux 'not compatible with overlap schedule' assertion removed
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled loop WITH decode-side overlap
+   log: [vp_pdmux] Scheduler.enable_overlap is thread-aware (prefill worker threads see False)
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled loop WITH decode-side overlap
+== compare 16:14:56
+   Traceback (most recent call last):
+     File "/work/$USER/vp/pd/x3_srv_cmp.py", line 13, in <module>
+       if j: print(f"{ph:5s} {a:24s} done={j.get('completed')} tpot_p50={j.get('median_tpot_ms', 0):.2f}ms ttft_p50={j.get('median_ttft_ms', 0):.1f}ms out_tok/s={j.get('output_throughput', 0):.0f}")
+                                           ^^^^^
+   AttributeError: 'list' object has no attribute 'get'
+34M	/work/$USER/vp/b6mc1_973751_g1
+== done 2026-12-05T16:14:57+08:00
+==== jsrvm2 done 16:14:57

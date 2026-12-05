@@ -1,0 +1,31 @@
+(a) SLO TTFT 317 / TPOT 27.1 ms
+  1. model check: arm, measured attainment, predicted from k=inf requests + arm T (dPass / N)
+     Y4: measured 0.960  predicted 0.941  (T_v 0.241 T_l 0.270; k=inf 0.246 0.224)
+     Y2: measured 0.990  predicted 0.985  (T_v 0.226 T_l 0.332; k=inf 0.246 0.224)
+     Y1: measured 1.000  predicted 0.996  (T_v 0.209 T_l 0.399; k=inf 0.246 0.224)
+     attainment by rung: V2 0.472*, V1 0.664*, pmoe 0.880, Y4 0.960, Y2 0.990, Y1 1.000   (* = re-timed, 推論)
+(c) SLO TTFT 1298 / TPOT 27.8 ms
+  1. model check: arm, measured attainment, predicted from k=inf requests + arm T (dPass / N)
+     Y4: measured 0.866  predicted 0.852  (T_v 0.192 T_l 0.381; k=inf 0.209 0.323)
+     Y2: measured 0.831  predicted 0.824  (T_v 0.184 T_l 0.436; k=inf 0.209 0.323)
+     Y1: measured 0.729  predicted 0.778  (T_v 0.165 T_l 0.492; k=inf 0.209 0.323)
+     attainment by rung: V2 0.856*, V1 0.932*, pmoe 0.895, Y4 0.866, Y2 0.831, Y1 0.729   (* = re-timed, 推論)
+2. steady state, 5 seeds x 4000 windows: dwell %, projected attainment (mean, min..max over seeds)
+  (a) X1 load-change resets per seed [5, 3, 0, 0, 4], probes [50, 38, 8, 12, 40]
+  (a) X1     attain 0.990 [0.986..0.996]  (lower bound k=inf 0.880, best arm 1.000)  dwell {'pmoe': 3.1, 'Y4': 8.1, 'Y2': 30.9, 'Y1': 57.9}
+  (a) ES9-D  attain 0.934 [0.902..0.953]  (lower bound k=inf 0.880, best arm 1.000)  dwell {'V2': 4.3, 'V1': 4.3, 'pmoe': 20.6, 'Y4': 5.9, 'Y2': 18.9, 'Y1': 46.0}
+  (c) X1 load-change resets per seed [2, 0, 0, 0, 2], probes [15, 10, 13, 11, 17]
+  (c) X1     attain 0.905 [0.890..0.913]  (lower bound k=inf 0.895, best arm 0.932)  dwell {'V2': 3.4, 'V1': 46.9, 'pmoe': 36.2, 'Y4': 9.9, 'Y2': 2.7, 'Y1': 0.9}
+  (c) ES9-D  attain 0.895 [0.895..0.895]  (lower bound k=inf 0.895, best arm 0.932)  dwell {'V2': 1.0, 'V1': 1.3, 'pmoe': 97.7}
+3. switch (a) -> (c) at window 3000, 5 seeds
+  X1     phase (a) attain 0.988 dwell {'pmoe': 4.0, 'Y4': 9.8, 'Y2': 31.4, 'Y1': 54.9}
+  X1     phase (c) attain 0.903 dwell {'V2': 4.0, 'V1': 43.9, 'pmoe': 38.1, 'Y4': 8.4, 'Y2': 5.0, 'Y1': 0.6}; windows to leave Y after the switch [1052, 6, 25, 10, 20]
+  ES9-D  phase (a) attain 0.925 dwell {'V2': 4.7, 'V1': 4.7, 'pmoe': 25.1, 'Y4': 6.0, 'Y2': 15.1, 'Y1': 44.4}
+  ES9-D  phase (c) attain 0.893 dwell {'V2': 16.4, 'V1': 17.1, 'pmoe': 64.4, 'Y4': 0.1, 'Y2': 1.6, 'Y1': 0.4}; windows to leave Y after the switch [38, 233, 15, 25, 0]
+4. X1 sensitivity (steady state, 5 seeds): k, eps -> projected attainment (a) / (c), probes per 1000 windows
+  k 1.5 eps 0.0005: (a) 0.994 probes/1k 8.8  (c) 0.913 probes/1k 4.8
+  k 1.5 eps 0.005: (a) 0.987 probes/1k 16.2  (c) 0.907 probes/1k 6.1
+  k 2.0 eps 0.0005: (a) 0.990 probes/1k 7.4  (c) 0.905 probes/1k 3.3
+  k 2.0 eps 0.005: (a) 0.982 probes/1k 12.2  (c) 0.897 probes/1k 3.9
+  k 3.0 eps 0.0005: (a) 0.981 probes/1k 5.5  (c) 0.897 probes/1k 1.8
+  k 3.0 eps 0.005: (a) 0.974 probes/1k 5.5  (c) 0.899 probes/1k 2.2

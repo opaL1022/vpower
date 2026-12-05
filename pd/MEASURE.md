@@ -373,7 +373,7 @@ c＝prefill chunk 的已算 context。「prefill attn 增量」＝mixed 的 attn
 
 ## 續作：dense 對照與 M1 人為因素拆解（2026-11-23 晚）
 
-- **環境。** /work 在下載 Qwen3-8B-FP8（8.9 GB，`/work/<user>/models/Qwen3-8B-FP8`，36 層，hidden 4096，32 q／8 kv heads，block FP8）後是 9.4G，coordinator 准許照投；每個 job 寫入 <3 MB，量測期間維持 9.4G。
+- **環境。** /work 在下載 Qwen3-8B-FP8（8.9 GB，`/work/$USER/models/Qwen3-8B-FP8`，36 層，hidden 4096，32 q／8 kv heads，block FP8）後是 9.4G，coordinator 准許照投；每個 job 寫入 <3 MB，量測期間維持 9.4G。
 - **新模式。** `pdm.py --vp-mode art／m1art／moecfg`；分析 `src/pd/pdm_art.py`。
 - **smoke。** 846587（30B art）、846588（8B m1art）兩個都通過。
 
@@ -9135,3 +9135,32 @@ v1 goodput（ref＝972794 mixed solo）：
   - 再送 2 GPU 的 (b)＋(d)，不送 (c)，因為 (d) 是會變的那個。
   - 以路徑判讀（`committed_by_rate` 與 `xd` 對 client 同門檻的計數），不以 goodput。
     這趟同 job 沒有 mixed，ref 是跨 job 的。
+
+## G3 M2b 計分器 SLO＋載入時清空證據（12-06，協調者採用；4 GPU 975525）
+
+**決定**（協調者）：控制量＝計分量。SLO 是營運方給的規格，所以控制器用計分器那一份：
+mixed solo 為參考，TTFT 依輸入長度內插，TPOT 用 T_iter。載入 SLO 時清空證據（含暖機與 solo）。兩項都沒有新常數。
+
+**實作**（控制器 `bwa_ctrl16.py` M2b 一行未改，只改量法）
+- `src/pd/slo_ref.py`（遠端 `g3/slo_ref.py`）＋`jobs/jsrv45.job.sh`（＝jsrv44＋`BWA_SLO_REF`）：
+  - solo 階段結束時寫 `$arm.slo.json`：`ttft_ms`＝7.5×參考 solo 中位數，`tpot_ms`＝7.5×參考 T_iter（`score_multi.py` 同一個 pct .5）。
+  - `ttft_L`＝[[L, 7.5×該長度參考 solo 中位數]]。
+- `src/pyhook45/sitecustomize.py`：
+  - RT 多記輸入長度（`len(origin_input_ids)`）。
+  - 有 `ttft_L` 時，完成請求的 TTFT 以 `_TF` float 進母體。它的 `>` 比的是自己長度的 SLO（線性內插、兩端夾住，同 v1），
+    數值仍是 TTFT 本身，所以 dwell 不變。
+  - 載入 SLO 時 `POP.clear()`，並把 `ctrl.mark` 設成目前累計數：之後要重新收滿 500 筆才判斷。
+  - 前 8 筆印出「長度→SLO」供核對。
+- 參考 solo（固定，和 score_v1 的 ref 一致）：
+  - (a) 972794 g0、(c) 972794 g4（pinned）；
+  - (b) 974967 g0、(d) 974967 g4（同 job mixed）。
+  - 上傳到 `g3/ref/`。
+- 0 SU 檢查：本機單元測試 `_TF` 比較與內插；遠端 venv `py_compile` 過；`slo_ref.py` 對 (d) 參考產出 511: 140、8187–8191: 1089–1104 ms。
+  確認 sglang 的 Req 有 `origin_input_ids`。
+
+**job 975525**（`jobs/bwa_m2b_ref.job.sh`，`pack_m2b_ref.lst`，TAG bGr）
+- g0 (a)、g1 (b)、g2 (c)、g3 (d)，各一臂 M2b。rate 格點同 974809／974967。
+- 送前今日 2,557.2 SU，最壞 40×0.6 h×5＝120，合計 2,677 < 3,000。
+- md5（本機＝遠端）：
+  - pyhook45 8fe6359d、jsrv45 40efb605、slo_ref 713e15f4；
+  - pack 5919c4e2、job 7809e290。

@@ -690,6 +690,25 @@ if os.environ.get("VP_BWA") == "1":
         except Exception as _e:
             TTR = None; _log(f"WARNING: TTFT channel off ({_e!r}); hook TTFT basis stays")
         SLOF = os.environ.get("VP_BWA_SLO_FILE")   # written by jsrv44 after this arm's solo phase: 7.5 x its solo TTFT / TPOT medians
+        # pyhook45 12-06 (coordinator: controlled quantity = scored quantity): jsrv45 may write the scorer's SLO instead -- 7.5 x the
+        # reference (mixed) solo TTFT per input length ("ttft_L": [[L, ms], ...], interpolated linearly in L, clamped at the ends, as
+        # score_multi.py v1) and 7.5 x its TPOT. Each finished request's TTFT then enters the population as a float that compares
+        # against its own length's SLO (the controller's `t > Sl` test); its value (used by the dwell) is the TTFT itself.
+        SLOL = []
+
+        def _slo_l(L):
+            import bisect
+            xs = [x for x, _ in SLOL]; i = bisect.bisect_left(xs, L)
+            if i <= 0: return SLOL[0][1]
+            if i >= len(xs): return SLOL[-1][1]
+            (x0, y0), (x1, y1) = SLOL[i - 1], SLOL[i]
+            return y0 + (y1 - y0) * (L - x0) / (x1 - x0)
+
+        class _TF(float):
+            def __new__(cls, v, slo):
+                o = float.__new__(cls, v); o.slo = slo; return o
+            def __gt__(self, other):   # TTFT miss test against this request's own SLO (the scalar Sl is ignored)
+                return float(self) > self.slo
 
         def _scan(now):
             """new requests in the running batch -> their TTFT (queueing included); requests gone -> their TPOT. Returns (TTFTs of
@@ -720,7 +739,8 @@ if os.environ.get("VP_BWA") == "1":
                         new.append((tf - wq) * 1e3)
                     elif wq > 0:
                         WS["bad_clock"] += 1
-                    RT[rid] = [tf, n, now, (tf - wq) * 1e3 if (wq > 0 and 0 < tf - wq < 600) else None]
+                    RT[rid] = [tf, n, now, (tf - wq) * 1e3 if (wq > 0 and 0 < tf - wq < 600) else None,
+                               len(getattr(r, "origin_input_ids", None) or ())]   # input length (per-length SLO)
                 else:
                     st[1] = n; st[2] = now
             while TTR is not None:   # pyhook45 12-05 night: API-server TTFTs that arrived since the last window
@@ -742,13 +762,15 @@ if os.environ.get("VP_BWA") == "1":
             if len(TT) > 4000:
                 TT.clear()
             for rid in [x for x in RT if x not in seen]:
-                tf, n, tlast, ttft_ = RT.pop(rid)
+                tf, n, tlast, ttft_, L_ = RT.pop(rid)
                 if n > 1:
                     fin_tpot.append((tlast - tf) * 1e3 / (n - 1))
                     c_ = _B["ctrl"]
                     if _B.get("x2") and ttft_ is not None and c_ is not None and (c_.i == c_.o or getattr(c_, "pop_any_rung", False)) and (
                             c_.probe is None or (getattr(c_, "pop_in_probe", False) and c_.cur == c_.i)):
-                        POP.append((ttft_, (tlast - tf) * 1e3 / (n - 1)))   # pyhook45: origin-only population (X4: also a probe's origin blocks)
+                        POP.append((_TF(ttft_, _slo_l(L_)) if SLOL else ttft_, (tlast - tf) * 1e3 / (n - 1)))
+                        if SLOL and WS.get("nL", 0) < 8:
+                            WS["nL"] = WS.get("nL", 0) + 1; _log(f"per-length SLO: input length {L_} -> TTFT SLO {_slo_l(L_):.0f} ms, TTFT {ttft_:.1f} ms")   # pyhook45: origin-only population (X4: also a probe's origin blocks)
                         _B["popn"] = _B.get("popn", 0) + 1
             fin_ttft.extend(new)
             head = 0.0
@@ -844,7 +866,17 @@ if os.environ.get("VP_BWA") == "1":
             if SLOF and nwin % 100 == 0 and not WS.get("slo_loaded") and os.path.exists(SLOF):
                 try:
                     _d = json.load(open(SLOF)); s_tpot = float(_d["tpot_ms"]) / 1e3; s_ttft = float(_d["ttft_ms"]) / 1e3
-                    WS["slo_loaded"] = True; _log(f"SLO from this arm's solo: TPOT {s_tpot * 1e3:.1f} ms, TTFT {s_ttft * 1e3:.0f} ms")
+                    if _d.get("ttft_L"):
+                        SLOL[:] = sorted((float(x), float(y)) for x, y in _d["ttft_L"])
+                    WS["slo_loaded"] = True
+                    _log(f"SLO from {_d.get('src', 'this arm solo')}: TPOT {s_tpot * 1e3:.1f} ms, TTFT {s_ttft * 1e3:.0f} ms"
+                         + (f", per length {[(int(x), round(y)) for x, y in SLOL]}" if SLOL else ""))
+                    # pyhook45 12-06: the evidence gathered before the SLO existed (warm-up, solo) is dropped -- the warm-up's cold
+                    # requests (59-64 of 64 over the SLO) made the first decision block of (a)(b)(d) (MEASURE 975301)
+                    _n0 = len(POP); POP.clear()
+                    if _B.get("ctrl") is not None:
+                        _B["ctrl"].mark = _B.get("popn", 0)
+                    _log(f"evidence cleared at the SLO load: {_n0} requests dropped")
                 except Exception as _e:
                     WS["slo_loaded"] = True; _log(f"WARNING: SLO file {SLOF} unreadable ({_e!r}); keeping the env SLOs")
             if (wmode in ("A2", "D") and cont and prev_cont and tv is not None and tl is not None and ctrl_ is not None

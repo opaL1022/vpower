@@ -5,7 +5,7 @@
 #SBATCH --gres=gpu:8
 #SBATCH --cpus-per-task=80
 #SBATCH --mem=640G
-#SBATCH --exclude=25a-hgpn004,25a-hgpn006,25a-hgpn007,25a-hgpn008,25a-hgpn009,25a-hgpn010,25a-hgpn036,25a-hgpn[101-177]
+#SBATCH --exclude=25a-hgpn004,25a-hgpn006,25a-hgpn007,25a-hgpn008,25a-hgpn009,25a-hgpn010,25a-hgpn016,25a-hgpn036,25a-hgpn[101-177]
 #SBATCH --time=00:36:00
 #SBATCH --no-requeue
 # G3 M2b formal (12-05; pd/MEASURE.md "G3 M2"): same spec as bwa_x3ac2_pack.job.sh (973004) with _kcM2b (bwa_ctrl16.M2b) as the

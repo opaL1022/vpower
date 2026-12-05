@@ -8447,3 +8447,39 @@ good output tok/s（out tok/s × 達標率）：
 - 跑 X3L（`src/pd/bwa_ctrl10.py`），行為和 X3 相同，但每個 probe 的決策都寫進 log 的 `xd` 欄。
 - 記錄內容：r／why（lcb>0、ucb<=0、flip、pmax、rho>=1、nopop），以及 n、dv、sv、dl、sl、lcb、ucb、fv、fl、rho。
 - pyhook45 新增 `VP_BWA_W=X3L` 和 `xd` 欄位；X2／X3 的行為不變。
+
+## G3 X3L 診斷（973185，2 GPU，28:14，20×28.23/60×5＝47.1 SU）與 X4
+
+X3L＝X3＋每個 probe 的決策記錄（log 頂層欄位 `xd`，`src/pd/x3l_decisions.py` 彙整），行為與 X3 相同。
+
+**第三個 X3 複本**（ref 固定用 972794 的 mixed solo）：
+- (a) @90% **14.01**／@99% 10.50。前兩次是 15.39／15.42。
+  - 這次到 r15 才第一次 accept，r14 以前 100% 在原點；前兩次是 r14 就出手。
+  - 所以 (a) 的 +19% 實際是 3 次中 2 次。離開原點的時點落在 r13–r14 附近，直接決定 @90%。
+- (c) @90% 3.37／@99% 2.58，在 pdgo 雙峰 3.29–3.56 之內。
+
+**xd 判讀【已證】**（`results/g3/x3l_973185/decisions_a.txt`、`decisions_c.txt`）
+- (a) r1–r11 往 Y 的 probe 全部以 `ucb<=0` 被拒，而且 UCB 剛好是 0：母體裡沒有任何一個請求可能翻轉。
+- (a) r12–r14 的拒絕是 `pmax`：n＝100 時 LCB 0、UCB 1–4（母體約 1,000–1,400）。這時 prefill 側增益已經量得出來（dl ＋0.015～＋0.028，SE 0.005–0.009）。
+- TPOT 側沒有否決（被拒的不是 LCB<0 的情形）；負載偵測器的 reset 不在拒絕路徑上。
+- **原因是證據過期**：
+  - 母體 POP（4,000 筆，只在原點非 probe 時餵）到 r11–r13 時大多還是 r1–r8 的請求，而那些請求都遠低於 SLO。
+  - ρ 是最近 4,000 個非 probe 窗的平均：r13 決策用 0.22，同時段窗口實測 0.47（`rho_staleness.txt`）。
+- 0 SU 換輸入回放（`src/pd/x3l_swap_replay.py`，`swap_replay_a/c.txt`）：
+  - 只把母體換成當前負載的請求（A），r12／r13／r14 各有一個 n＝100 的 probe 變成 accept（LCB 4／5／5）。r11 也有一個 n＝2 的 probe 翻成 accept。
+  - 再換成當前 ρ（B）結果一樣；換成由母體等待反推的 ρ_eff（C）時增益放大 2–4 倍。
+  - (c) 在三種換法下都沒有多出往 Y 的 accept。
+- ρ 的尺度：母體實測的平均等待／s_l 約 2.4–4.3，而 ρ/(1−ρ) 只有 0.7–1.1（M/M/1 低估約 3 倍）。這次先不換模型。
+- 自相關修正的 SE（`src/pd/detector_replay.py`）兩種估法都不能用：
+  - 用 reset 以來的序列估 VIF，序列本身含負載階躍，VIF 被灌大，(a) 11 個真實階躍只偵測到 4 個；
+  - 改用區塊去均值的殘差，VIF≈1，結果和原版完全相同。
+  - 偵測器維持原樣，reset 和「不出手」無因果。
+- **TPOT 趨勢保護沒有做**：xd 顯示 TPOT 側沒有否決，(c) 也沒有因 TPOT 往 Y 漂而輸，目前沒有需要它的證據。
+
+**X4**（`src/pd/bwa_ctrl11.py`，pyhook45 `VP_BWA_W=X4`）只加一條規則，沒有常數：反事實的證據取自和配對 T 測量同一段時間。
+- 母體＝這次 probe 的原點區塊裡完成的原點請求。hook 新增 `pop_in_probe` 與累計計數 `popn`。
+- ρ＝probe 期間各窗的平均。
+- 母體為空時 probe 繼續，直到既有的 probe 長度上限。
+- 其餘（X3 的 decode 側、guard、dwell、偵測器）不變，決策記錄照開。
+- 離線單元測試通過。
+- 測試趟 973423（2 GPU，`jobs/bwa_x4.job.sh`，`pack_x4.lst`，TAG=b4x，最壞 60 SU）。

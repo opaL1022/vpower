@@ -1,0 +1,26 @@
+==== jsrvm2: wl b lrates 2 5 9 14 rates 16 19 22 25 28 03:11:36
+== node 25a-hgpn018 2026-12-06T03:11:37+08:00 port 11535 model /work/$USER/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=b in=512 out=512 arms=pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC_kY1 rates=16 19 22 25 28 nreq=1000 moecfg=/work/$USER/vp/moecfg_tuned
+NVIDIA H200, 43, 130.00 W, 1980 MHz, 0x0000000000000000
+== health2: 0,0x0000000000000001,40,81.40,1.416,1455,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.373
+   60 s load clock 1455 MHz (record only)
+== decode-attention gate 03:12:48
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0005868544685654342, "max_rel_graph": 0.0005868544685654342, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0012886597542092204, "max_rel_graph": 0.0006443298771046102, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0006009615608491004, "max_rel_graph": 0.0011363636003807187, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 30,31,32,33,34,35,36,37 | client 38,39 ; triton 3.7.1
+== arm pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC_kY1 03:12:57 41, 0x0000000000000000
+   env: PYTHONPATH=/work/$USER/vp/pyhook41 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=/work/$USER/vp/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_PGRAPH=1 VP_PDMUX_OVERLAP=1 VP_PDMUX_LOG=/work/$USER/vp/bHbb1_976076_g3/pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC_kY1.ctl.csv VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 VP_PF_YIELD_K=1 VP_PD_REUSECHK=1 VP_PD_ADAPT=4 VP_PD_PIPE=1 VP_PD_SJF=1 VP_PD_CHUNK=4096 VP_PD_FENCE=4 VP_PD_DEFER=1 VP_PD_ADAPT_LOG=/work/$USER/vp/bHbb1_976076_g3/pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC_kY1.adapt.csv  args: --model-path /work/$USER/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 11535 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size -1 --enable-pdmux --pdmux-config-path /work/$USER/vp/bHbb1_976076_g3/pdmux.yaml --cuda-graph-bs-prefill 128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3328 3584 3840 4096 4608 5120 5632 6144 6656 7168 7680 8192 8704 9216 9728 10240 10752 11264 11776 12288 12800 13312 13824 14336 14848 15360 15872 16384  --page-size 256    (taskset -c 30,31,32,33,34,35,36,37)
+/work/$USER/vp/jsrv42.job.sh: line 264: 131814 Killed                  env $envp timeout ${SRV_TO:-1700} taskset -c $SRV $NSL $PY -m sglang.launch_server $BASE $extra > $OUT/$arm.server.log 2>&1
+   healthy=0 after ~57 s
+   log: [vp_pdmux] pdmux 'not compatible with overlap schedule' assertion removed
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled loop WITH decode-side overlap
+   log: [vp_pdmux] Scheduler.enable_overlap is thread-aware (prefill worker threads see False)
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled loop WITH decode-side overlap
+== compare 03:13:59
+56K	/work/$USER/vp/bHbb1_976076_g3
+== done 2026-12-06T03:13:59+08:00
+==== jsrvm2 done 03:13:59

@@ -508,8 +508,10 @@ if os.environ.get("VP_BWA") == "1":
             pd = os.environ.get("VP_BWA_CTRL_DIR")
             if pd:
                 sys.path.insert(0, pd)
-            if os.environ.get("VP_BWA_W") in ("X2", "X3", "X3L", "X4", "X5", "X5b", "M", "M2", "M2b"):   # pyhook45 (X3 = bwa_ctrl9: decode side from the decode gap, 12-05; X3L = bwa_ctrl10: X3 + decision records)
-                if os.environ.get("VP_BWA_W") == "M2b":
+            if os.environ.get("VP_BWA_W") in ("X2", "X3", "X3L", "X4", "X5", "X5b", "M", "M2", "M2b", "M3"):   # pyhook45 (X3 = bwa_ctrl9: decode side from the decode gap, 12-05; X3L = bwa_ctrl10: X3 + decision records)
+                if os.environ.get("VP_BWA_W") == "M3":
+                    from bwa_ctrl17 import M3 as X2   # pyhook45 12-05 night: M2b + near-miss padding
+                elif os.environ.get("VP_BWA_W") == "M2b":
                     from bwa_ctrl16 import M2b as X2
                 elif os.environ.get("VP_BWA_W") == "M2":
                     from bwa_ctrl15 import M2 as X2

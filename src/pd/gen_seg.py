@@ -14,14 +14,16 @@ def slo(L):
     if i <= 0: return 7.5 * ys[0]
     if i >= len(xs): return 7.5 * ys[-1]
     return 7.5 * (ys[i - 1] + (ys[i] - ys[i - 1]) * (L - xs[i - 1]) / (xs[i] - xs[i - 1]))
-W = [json.loads(x) for x in open(f)]
+import os
+W = [json.loads(x) for x in open(f)] if os.path.exists(f) else []   # fixed arms have no window log
 ends = []
 for l in open(pk, errors='ignore'):
     if 'rc=0' in l:
         p = l.split(); k = p[0].rfind('.r'); nm = p[0][k + 1:] if k >= 0 else p[0].split('.')[-1]
         h, m, s = map(int, p[2].split(':')); ends.append((nm, h * 3600 + m * 60 + s))
-off = ends[-1][1] + 3 - W[-1]['t']; prev = ends[0][1]
+off = (ends[-1][1] + 3 - W[-1]['t']) if W else 0; prev = ends[0][1]
 def share(ws):
+    if not W: return '-'
     c = collections.Counter(w['rung'] for w in ws); n = sum(c.values()) or 1
     return ' '.join(f"{k}:{100 * v // n}" for k, v in c.most_common())
 print("segment | rung share 1st half | 2nd half | v1 all | v1 2nd half | n")

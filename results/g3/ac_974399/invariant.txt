@@ -1,0 +1,18 @@
+== g2
+yields 3969 (48.72 s), decode steps 131558; steps launched inside a yield: 0; yields overlapping the previous step's GPU interval (launch + gpu ms, an upper bound): 36, 0.01 s = 0.0% of yield time
+ph2 yield windows 3422: logged (bd+yms)/dt 0.985  clipped (decode+yield)/dt 0.951  decode-yield overlap 11 ms
+ac_974399/g2 ph2: yield-only 0.985 (n 3422)  all contended 0.965  yield+previous 0.964
+ac_974399/g2 ph2: yield 0.985 (n 3422, excess -2575 ms)  predecessor-only 0.919 (n 1577)  other no-yield 0.973; predecessor deficit vs other -4275 ms
+ac_974399/g2 ph2: yield 0.985 (excess -2575 ms)  successor-only 0.915 (n 1118)  other no-yield 0.949; successor deficit vs other -1934 ms; yield+successor pooled 0.968
+[g2]   invariant ph2    noyld: n 1988, bd/dt 0.93, (bd+yield)/dt 0.93
+[g2]   invariant ph2    yield: n 3422, bd/dt 0.71, (bd+yield)/dt 0.98
+[g2] INVARIANT sum(bd+yield)/sum(dt) worst 1.00 -> PASS (tolerance 1.05)
+== g6
+yields 586 (9.45 s), decode steps 110432; steps launched inside a yield: 0; yields overlapping the previous step's GPU interval (launch + gpu ms, an upper bound): 0, 0.00 s = 0.0% of yield time
+ph2 yield windows 497: logged (bd+yms)/dt 1.046  clipped (decode+yield)/dt 0.963  decode-yield overlap 0 ms
+ac_974399/g6 ph2: yield-only 1.046 (n 497)  all contended 0.991  yield+previous 1.005
+ac_974399/g6 ph2: yield 1.046 (n 497, excess +1147 ms)  predecessor-only 0.962 (n 465)  other no-yield 0.988; predecessor deficit vs other -613 ms
+ac_974399/g6 ph2: yield 1.046 (excess +1147 ms)  successor-only 0.957 (n 395)  other no-yield 0.988; successor deficit vs other -608 ms; yield+successor pooled 1.007
+[g6]   invariant ph2    noyld: n 5546, bd/dt 0.99, (bd+yield)/dt 0.99
+[g6]   invariant ph2    yield: n 502, bd/dt 0.72, (bd+yield)/dt 1.05
+[g6] INVARIANT sum(bd+yield)/sum(dt) worst 1.05 -> PASS (tolerance 1.05)

@@ -15,6 +15,8 @@ import os
 FULL = os.environ.get('M2_FULL') == '1'
 MISS = os.environ.get('M2_MODE') == 'miss'   # variant E: block = until floor(k^2)+1 misses or N requests
 NMIN = math.floor(K * K) + 1
+DBG = os.environ.get('M2_DBG') == '1'
+MULTI = os.environ.get('M2_MULTI') == '1'
 EXACT = os.environ.get('M2_EXACT') == '1'   # exact one-sided binomial sign test at alpha = 1 - Phi(k) instead of the normal approximation
 from statistics import NormalDist
 ALPHA = 1 - NormalDist().cdf(K)
@@ -48,10 +50,13 @@ for r in RATES:
         win = win[-N:]
         a = sum(1 for t, v in win if t > SL and v <= SV); b = sum(1 for t, v in win if t <= SL and v > SV); c = sum(1 for t, v in win if t > SL and v > SV)
         n = a + b + c
+        # variant MULTI: step count = floor(excess / (k sqrt n)) (the test's own scale; 1 at the threshold), capped by the ladder
+        st = (lambda x: max(1, int((x - (n - x)) / (K * math.sqrt(n))))) if MULTI else (lambda x: 1)
         if n and sig(a, n) and i > 0:
-            i -= 1
+            i = max(0, i - st(a))
         elif n and sig(b, n) and i < len(LAD) - 1:
-            i += 1; pmhits += LAD[i] == 'pm85'
+            i = min(len(LAD) - 1, i + st(b)); pmhits += LAD[i] == 'pm85'
+            if DBG and LAD[i] == 'pm85': print(f'  DBG r{r} q {q}/{min(len(O), len(Y))} step-> pm85 from {LAD[i-1]} abc {a} {b} {c} blk {len(win)}')
         else:
             if FULL or MISS: win = []   # one look per N requests: the window is the test's sample, then a fresh one
             continue

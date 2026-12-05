@@ -446,7 +446,26 @@ if os.environ.get("VP_BWA") == "1":
         mod.TpModelWorker.forward_batch_split_prefill = fbsp
         _log("forward_batch_split_prefill: rung stream + completion timing")
 
+    def _p_rts(mod):
+        """pyhook45 12-05 night (measurement basis): the API server's created_time (perf_counter at the HTTP request's arrival
+        in the tokenizer manager) is not propagated to the scheduler; SGLang's own APIServerReqTimeStats.__getstate__ leaves this
+        as a commented extension point. Propagating it lets the controller measure TTFT from the same start the client (and the
+        SLO, 7.5 x the client's solo TTFT) uses, instead of from the wait-queue entry. Measurement only."""
+        C = getattr(mod, "APIServerReqTimeStats", None)
+        if C is None or getattr(C, "_vp_ct", False):
+            return
+        o = C.__getstate__
+
+        def gs(self):
+            st = o(self)
+            if getattr(self, "created_time", 0.0):
+                st["created_time"] = self.created_time
+            return st
+        C.__getstate__ = gs; C._vp_ct = True
+        _log("APIServerReqTimeStats: created_time propagated to the scheduler (TTFT basis = API-server arrival)")
+
     _TG = {"sglang.srt.layers.attention.flashattention_backend": _p_fa3,
+           "sglang.srt.observability.req_time_stats": _p_rts,
            "sglang.srt.model_executor.runner.decode_cuda_graph_runner": _p_dec,
            "sglang.srt.managers.tp_worker": _p_tp,
            "sglang.srt.model_executor.model_runner": _p_mr,
@@ -639,6 +658,10 @@ if os.environ.get("VP_BWA") == "1":
                     ts = getattr(r, "time_stats", None)
                     wq = float(getattr(ts, "wait_queue_entry_time", 0.0) or 0.0)
                     pf = float(getattr(ts, "prefill_finished_time", 0.0) or 0.0)
+                    ct = float(getattr(ts, "created_time", 0.0) or 0.0)   # pyhook45 12-05 night: API-server arrival (_p_rts)
+                    if wq > 0 and 0 < ct <= wq + 0.001 and wq - ct < 600:
+                        WS["pre_ms"] = WS.get("pre_ms", 0.0) + (wq - ct) * 1e3; WS["pre_n"] = WS.get("pre_n", 0) + 1
+                        wq = ct
                     tf = pf if (wq > 0 and wq < pf <= now) else now - WIN / 2   # first token: SGLang's stamp, else mid-window
                     if wq > 0 and 0 < tf - wq < 600:
                         new.append((tf - wq) * 1e3)
@@ -781,7 +804,7 @@ if os.environ.get("VP_BWA") == "1":
             if lf:
                 lf.write(json.dumps(dict(t=t1, dt=dt, rung=LADDER[rung], nd=nd, np=npf, cont=cont, tv=tv, tl=tl, w=w,
                                          bd=round(wt["bd"], 3), bp=round(wt["bp"], 3), Tv1=wt["tv"], Tl1=wt["tl"],
-                                         miss=(wt["miss_d"], wt["miss_p"]), yms=round(yms, 3), raw=raw, nttft=len(new_ttft),
+                                         miss=(wt["miss_d"], wt["miss_p"]), yms=round(yms, 3), raw=raw, nttft=len(new_ttft), pre=(round(WS.pop('pre_ms', 0.0) / max(1, WS.get('pre_n', 0)), 2), WS.pop('pre_n', 0)),
                                          head=round(head, 1), B=round(_B["ctrl"].B, 5) if (_B["ctrl"] is not None and hasattr(_B["ctrl"], "B")) else None,
                                          **(dict(x=dict(i=_B["ctrl"].i, probe=_B["ctrl"].probe is not None, g=_B["ctrl"].guards,
                                                         blk=[_B["ctrl"].blk[-1], _B["ctrl"].blk[1]], r=_B["ctrl"].resets,

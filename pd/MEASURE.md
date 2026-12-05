@@ -9017,3 +9017,37 @@ v1 goodput（ref＝972794 mixed solo）：
 - **(b) 弱點**：r19 在 Y4 時，客戶端算到 39 個 TTFT 未達（0.961），控制器兩個區塊只數到 0 和 1 個（決策記錄）。
   【推論】hook 的 TTFT 不含前端時間，加上 SLO 只有 148 ms，所以量法不一致；下一步要讓 SLO 和 TTFT 用同一種量法。
 - 新的 pack 與 job：`pack_m2b4_ac.lst`／`pack_m2b4_bd.lst`、`jobs/bwa_m2b4_ac.job.sh`／`bwa_m2b4_bd.job.sh`（TAG bCa／bCb）。
+
+## G3 控制器的 TTFT 基準（12-05 夜）：0 SU 證據＋修法＋2 GPU 測試 975159
+
+**0 SU 證據**（`src/pd/ttft_basis.py`，`results/g3/ttft_basis.txt`；用 974967／974809 的窗口 log）
+- hook 的 TTFT＝prefill_finished_time − wait_queue_entry_time。從 raw[1]×s_ttft 取回只含 1 個請求的窗口，和客戶端 TTFT 比較。
+- **差距隨負載變大，不是固定的前端成本【已證】。** 客戶端 p50 − hook p50：
+  - (b)：solo 4.0 ms → r16 24.9 → r19 38.3 → r22 44.2 ms；
+  - (a)：solo 7.0 → r11–r16 41–63 ms；
+  - (c)：solo 19.2 → r4 306 ms。
+- 原因（讀碼）：請求在 tokenizer 之後、進入 scheduler 等待佇列之前的排隊時間（scheduler 迴圈忙時，請求留在 IPC 裡還沒被讀）不在 hook 的量測範圍內。
+- **用控制器自己的 SLO 定義（客戶端 TTFT > 7.5×solo 中位數）比較未達數**（客戶端／目前 hook）：
+  - (b) r19 21／0、r22 122／9；
+  - (a) r12 12／5、r13 15／5、r16 8／0；
+  - (c) r3 11／4、r4 85／74；
+  - (d) 大致相同（例如 r1 61／42、r9.5 147／142）。
+  - 所以 (a)(c) 也少算了，只是 (b) 的 SLO 短（148 ms），少算最嚴重。
+  - 前面寫的「39」是計分器用的 v1 定義（SLO 依輸入長度內插，ref 為同 job solo）；控制器定義下 r19 是 21。
+- **兩個候選修法都不對：**
+  - (A) SLO 改成 7.5×hook solo TTFT（118 ms）：(b)(d) 的計數接近客戶端，但 (a)(c) 會多算（(a) r13 29 對 15、(c) r4.5 151 對 115）。原因是把差距乘了 7.5 倍。
+  - (B) hook TTFT 加上 solo 時量到的差距（4 ms）：幾乎沒有改變，因為差距是隨負載長出來的。
+
+**修法：補上前段時間，用真正的起點（pyhook45 `_p_rts`）**
+- SGLang 的 API server 在請求到達時記下 created_time（perf_counter，CLOCK_MONOTONIC，全機共用）。
+- `APIServerReqTimeStats.__getstate__` 原本刻意不傳給 scheduler，原始碼裡留了註解的擴充點。hook 在這個擴充點把 created_time 加進去；scheduler 端的 `SchedulerReqTimeStats.new_from_obj` 本來就有這個欄位，會照抄，`__setstate__` 也會做跨行程時鐘換算。
+- hook 的 TTFT 改從 created_time 起算（需 0 < created_time ≤ wait_queue_entry）。
+- 這是量法修正：沒有新常數、不改任何規則，起點和客戶端以及 SLO（7.5×客戶端 solo）一致；剩下的只有網路往返與串流回傳約數 ms。
+- 窗口 log 加了 `pre`＝[本窗新請求的平均前段 ms, 筆數]，用來驗證。
+- 登入節點 0 SU 測試：在 sglang venv 裡 pickle 後再 `new_from_obj`，created_time 原樣傳到（差 0.02 µs）；沒有 patch 時是 0。
+- **預期對 (a)(c)(d) 的影響**：計數會往客戶端定義移動（(a)(c) 多算到正確值），不是「不變」。
+  (a) 是提早往 Y，屬於有利方向；(c) r3.5–r4.5 多出的 TTFT 計數可能把控制器推向 Y，風險最大。
+  所以 2 GPU 測試選 (b)＋(c)，而不是協調者列的 (b)＋(d) 或 (b)＋(a)：(d) 的計數本來就幾乎正確，(a) 的變化方向有利，(c) 才需要驗證。
+- **975159**（`jobs/bwa_m2b_ct.job.sh`，`pack_m2b_ct.lst`，TAG bDt，g0 (b)、g1 (c)）：
+  - 送前今日 2,460 SU（sacct），加最壞 60 SU 是 2,520 < 3,000。
+  - md5：pack a8cd0571、job 1ec20120、pyhook45 38566412；遠端 py_compile 通過。

@@ -1034,44 +1034,46 @@ BBR 原文沒有讀（類比只用到 probe 的概念）；只用 web search 與
 > 方法：arXiv PDF 全文以 pdftotext 轉出後 `grep -a`（關鍵字：tensor/pipeline/expert parallel、NCCL、all-reduce、NVLink、rank、TP=、communicat）＋讀命中段落；
 > 程式碼：shallow clone `infinigence/Semi-PD`、`zejia-lin/Bullet`、`sgl-project/sglang`（main 與 tag v0.5.6），只讀不跑；SGLang PR 用 `gh pr view`。
 > 標記：**[已證]**＝讀到原文段落或原始碼；**[摘要]**＝只看 abs／blog／搜尋摘要；**[推論]**＝我的推論，沒有直接證據。
-> ⚠ 注意：先前 §2 有幾篇的「沒提到」是 WebFetch 截斷造成；本節改讀 PDF 全文，結論以本節為準。
+> 關鍵字另以詞幹（`tensor|pipeline|expert|paral-|lelism|rank`）重 grep 一次，避免 pdftotext 把詞切到兩行而漏掉；「無命中」只代表 PDF 全文沒有這些詞。
+> **§2 已記到多卡的系統**：semi-PD（70B 4×A100、405B 32×A100、V3 8×H200）、MuxWise（8×A100／H100／H200）、Nexus（Qwen2.5-14B 雙卡）、Bullet（8×A100／H100／H20）、DuetServe（TP2、TP8 附錄）、RAPID-Serve（8×MI300X）；AgentServe 把多卡列為 future work。§2 只記了 GPU 數，沒有記平行方式與跨 rank 行為，本節補上。
 
 ### 10.1 結論先講
 
-1. **所有同卡 PD 系統都只做「每張卡內部切 SM＋卡間 TP」；大部分只做 TP。PP 只有 semi-PD 做過（DistServe 版的 405B，TP8×PP4）；EP 沒有任何一篇當成設計對象**，MoE 只是用 TP 跑（Bullet、MuxWise 的 Qwen3-235B，RAPID-Serve 的 Mixtral）。[已證]
+1. **所有同卡 PD 系統都只做「每張卡內部切 SM＋卡間 TP」；大部分只做 TP。PP 只有 semi-PD 做過（DistServe 版的 405B，TP8×PP4）；EP 沒有任何一篇當成設計對象**，MoE 只是用 TP 跑：Bullet 明寫「All multi-GPU setups use tensor parallelism」；MuxWise 固定 TP=8。這兩篇的 Qwen3-235B 是 [已證]。RAPID-Serve 的 Mixtral 沒有寫平行方式，屬 [推論]。
 2. **各 rank 的切法都是一樣的（SPMD），沒有一篇做「各 rank 切法不同」或依 rank 做協調**。實作上的一致性多半是「附帶」得到的（決策輸入是已經廣播過的 batch 內容），不是刻意設計的：
    - SGLang pdmux：用 decode batch size 選分組，prefill 完成時另做一次 CPU all-reduce 共識。[已證]
    - semi-PD：用環境變數設一組固定的 MPS%。[已證]
    - Bullet：同節點共用一塊 shared memory 狀態，但各 rank 各自呼叫決策函式，沒有 barrier。[已證；一致性是推論]
+   - SGLang 社群 PR #42413（未合併）的動機段直接寫：「Uneven attention-DP ranks must use the same prefill intervals, stream selection and communication geometry」，修改項裡也有「make split decisions and stream selection consistent across ranks」。這等於實作者承認，在 DP／EP 下各 rank 一致**不是自動成立的**。[已證]
 3. **通訊干擾（NCCL 佔 SM／NVLink、P 和 D 的 collective 同時跑）沒有一篇在同卡 PD 的情境下量過**。有兩篇把它寫進成本模型但沒有量干擾：
-   - DuetServe 的 ring all-reduce 模型有一項隨分區 SM 數縮放。[已證]
+   - DuetServe 的 ring all-reduce 模型有一項 ∝ 1/Π_SM(S)，是 reduction 運算，隨分區 SM 數縮放。[已證]
    - Bullet 的 SRM 把網路頻寬當資源，並宣稱 contention 下延遲穩定（95% 在 ±6.8% 內），但沒有拆出通訊的部分。[已證]
 
    NanoFlow 量過 network kernel 和 GEMM／GEMV 的成對干擾，但它不是 P/D 切分。[已證]
-4. **「用同卡共置去填 PP bubble」與「PP stage 對兩個 phase 都平衡」在同卡 SM 切分這條線上沒人做**。PP 線上相關的工作都是時間多工，沒有一篇切 SM：
+4. **PP＋同卡 SM 切分只有 semi-PD 實際跑過**（405B TP8×PP4，每個 stage 內 P、D 各有一個 MPS 分區）。但它**完全沒有分析或量測 PP bubble 和 stage 平衡**：全文 grep `bubble` 沒有命中。「刻意用同卡共置的另一個 phase 去填 PP bubble」與「PP stage 對兩個 phase 都平衡」沒人研究。PP 線上處理 bubble 的工作都是時間多工，沒有一篇切 SM：
    - Sarathi-Serve：均勻的 chunk 讓 PP bubble 變少。
    - gLLM：Token Throttling，P、D token 數分開調。
    - TD-Pipe：時間上分批，先做一批 P 再做一批 D。
 
    【針對性搜尋沒找到】，查詢字串見 10.6。
-5. **SGLang 上游的 pdmux 已在 2026-10-30 被移除**（PR #43898：「few users and no CI coverage」）。多卡 DP／EP 對齊的 PR（#42413、#42513）都在 2026-11 初關閉、沒有合併，而且 PR 自述「GPU multi-rank accuracy, stress and throughput remain unvalidated」。[已證] ⇒ **要在多卡 TP 下跑同卡 PD，現在沒有能直接用的上游實作**。如果要沿用，只能釘在 v0.5.x（例如 v0.5.6）。
+5. **SGLang 上游的 pdmux 已在 2026-10-30 被移除**（PR #43898：「few users and no CI coverage」）。多卡 DP／EP 對齊的 PR（#42413、#42513）都在 2026-11 初關閉、沒有合併，而且 PR 自述「GPU multi-rank accuracy, stress and throughput remain unvalidated」。[已證] ⇒ **要在多卡 TP 下跑同卡 PD，現在沒有能直接用的上游實作**。如果要沿用，只能釘在 v0.5.x（例如 v0.5.6）。另外 #37905 指出，移除前的 main 上 pdmux 已經因為 Scheduler 欄位改名（`gpu_id`／`tp_size` 搬到 `ParallelState`）而無法啟動，所以版本要選得更早。
 
 ### 10.2 逐系統
 
 | 系統 | 支援的平行 | 評估過的最大組態 | P/D 切法和平行的互動 | 通訊干擾 |
 |---|---|---|---|---|
-| **semi-PD** | **TP＋PP**（P、D 必須同一種平行）；EP 沒提 | Llama3.1-405B **TP8×PP4、32×A100-40G**（跨 4 節點）；DeepSeek-V3 TP8 8×H200 | 每卡一個 P 程序、一個 D 程序；**P 程序之間、D 程序之間各自一套 TP／PP 通訊**（§4.5、Fig. 8）。開源 SGLang fork：P、D 用不同的 NCCL port（`p_nccl_port`／`d_nccl_port`），每個 rank 用同一個環境變數 `SEMI_PD_PREFILL_SM_PERCENTILE`（預設 80）／`DECODE`（100）＝**各 rank 一樣、靜態**；開 semi-PD 時強制關掉 custom all-reduce（"to prevent hanging"），DP attention 不相容。論文的動態重切要殺掉並重啟 MPS 程序（§4.3），多 rank 下 NCCL group 怎麼重建沒有寫 | 沒有量。只說「資料量和 unified 系統一樣」 |
+| **semi-PD** | **TP＋PP**（P、D 必須同一種平行）；EP 沒提 | Llama3.1-405B **TP8×PP4、32×A100-40G**（跨 4 節點）；DeepSeek-V3 TP8 8×H200 | 每卡一個 P 程序、一個 D 程序；**P 程序之間、D 程序之間各自一套 TP／PP 通訊**（§4.5、Fig. 8）。開源 SGLang fork：P、D 用不同的 NCCL port（`p_nccl_port`／`d_nccl_port`），每個 rank 用同一個環境變數 `SEMI_PD_PREFILL_SM_PERCENTILE`（預設 80）／`DECODE`（100）＝**各 rank 一樣、靜態**；「Disable custom all reduce to prevent hanging」這段只在 DP attention 分支裡，純 TP 時不會強制關，而且同一段 assert DP attention 和 semi-PD 不能同時開。論文的動態重切要殺掉並重啟 MPS 程序（§4.3），多 rank 下 NCCL group 怎麼重建沒有寫 | 沒有量。只說「資料量和 unified 系統一樣」 |
 | **MuxWise / Drift** | **TP**（論文固定 TP=8）；PP 沒提；Qwen3-235B MoE 用 TP | Llama-70B、Qwen3-235B-A22B，**8×A100／8×H100／8×H200** | 論文動機一節直接假設「All GPUs are configured with the same partial compute resource」(§2)；論文本身沒有任何跨 rank 協調的描述（grep `rank` 無命中）。SGLang PoC：見下一列 | 沒有量。Contention guard 只量 P↔D 記憶體干擾 |
-| **SGLang pdmux**（上游 PoC，已移除） | **TP**；`assert pp_size == 1`；不能和 chunked prefill、PD 分離、overlap schedule 一起開 | LMSYS blog：Llama3.1-70B 8×A100、Qwen-235B 初步結果（沒寫 TP 值）[摘要] | **每個 TP rank 各有一個 scheduler，各自選 stream group**。依據是 `running_batch.batch_size()`（TP 間已廣播、決定性的）⇒ 各 rank 一樣。prefill 是否完成用 `tp_cpu_group.allreduce(flags)`，等全部 rank 都完成才合併。**P 有一套複製出來的 TP group**（`_PDMUX_PREFILL_TP_GROUP`），兩套都設 `pynccl_use_current_stream=True` ⇒ **P 的 all-reduce 跑在 P 的 green-ctx stream、D 的跑在 D 的** ⇒ 各自吃自己分區的 SM。decode CUDA graph 每個 stream group 各 capture 一份。**MoE 的 EP group 在 ep==tp 時直接共用 `_TP`，沒有複製**（v0.5.6 `parallel_state.py`）。PR #42413 的修正內容之一是「Use matching prefill TP groups … for MoE dispatch」，可以佐證這是實際踩到的問題 | 沒有量。blog：PyTorch>2.6 時「CUDA Graphs＋NCCL」有 NVIDIA 內部問題；另有 #37905：同一層 P／D 並行時共用 Marlin workspace 會讓 CTA 死鎖 |
-| **Nexus** | **TP**（「all configured with the same tensor parallelism」）；PP／EP 沒提 | Qwen2.5-14B **2×L20** | 沒有描述（沒開源） | 沒有量 |
+| **SGLang pdmux**（上游 PoC，已移除） | **TP**；`assert pp_size == 1`；不能和 chunked prefill、PD 分離、overlap schedule 一起開 | LMSYS blog：Llama3.1-70B 8×A100、Qwen-235B 初步結果（沒寫 TP 值）[摘要] | **每個 TP rank 各有一個 scheduler，各自選 stream group**。依據是 `running_batch.batch_size()`（TP 間已廣播、決定性的）⇒ 各 rank 一樣。prefill 是否完成用 `tp_cpu_group.allreduce(flags)`，等全部 rank 都完成才合併。**P 有一套複製出來的 TP group**（`_PDMUX_PREFILL_TP_GROUP`），兩套都設 `pynccl_use_current_stream=True` ⇒ **P 的 all-reduce 跑在 P 的 green-ctx stream、D 的跑在 D 的** ⇒ 各自吃自己分區的 SM。decode CUDA graph 每個 stream group 各 capture 一份。**MoE 的 EP group 在 ep==tp 時直接共用 `_TP`，沒有複製**（v0.5.6 `parallel_state.py`）。PR #42413 修改項原文：「Use matching prefill TP groups and restore the active batch's DP-buffer metadata for MoE dispatch.」可以佐證 P／D 和 MoE 的 group 對應是實際踩到的問題。custom all-reduce 在 pdmux 下沒有被關掉（v0.5.6 只在 deterministic 模式關）；它的 kernel 也在 current stream 上發，所以同樣落在各自分區，這點是 [推論]，只有 pynccl 那半是 [已證] | 沒有量。blog：PyTorch>2.6 時「CUDA Graphs＋NCCL」有 NVIDIA 內部問題；另有 #37905：同一層 P／D 並行時共用 Marlin workspace 會讓 CTA 死鎖 |
+| **Nexus** | **TP**（「all configured with the same tensor parallelism」）；PP／EP 沒提 | Qwen2.5-14B **2×L20**（TP=2 是推論：只寫「same tensor parallelism」，沒有寫數值） | 沒有描述（沒開源） | 沒有量 |
 | **Bullet** | **TP**（「All multi-GPU setups use tensor parallelism」§4.1）；PP／EP 沒提 | Llama3.1-70B **8×A100**；Qwen3-235B-A22B-FP8（MoE，TP）；8×H20 | 程式碼：`SharedManager` 是**同節點所有 rank 共用**的 shared memory（`shared_array_{launcher_pid}`）。只有 tp_rank 0 寫 prefill_size／decode_size，但**每個 rank 自己呼叫 `set_adaptive_*_num_tpcs` 再對自己的 stream 設 libsmctrl mask**，沒有 barrier；輸入裡的 `longest_queue_ms` 來自各 rank 自己的時間戳 ⇒ **各 rank 的 mask 可能短暫不一致**。[推論] | SRM 模型裡有網路頻寬項（§3.2.2）；contention 驗證在 8×H20 Qwen3-32B 上做，但沒有拆出通訊干擾 |
-| **DuetServe** | **TP**；PP／EP 沒提 | Qwen3-32B **TP8、8×H100**（附錄 B Table 3）；正文 Qwen3-14B TP2 | 沒有描述跨 rank 協調（單一 scheduler 決定一組 (Sp,Sd,k)，各 rank 推論上用同一組）。**all-reduce 成本模型 `t = 2(N−1)α + 2(N−1)B/(N·B_NVLink) + (N−1)B/Π_SM(S)`**，最後一項是 reduction 運算，隨分區 SM 數縮放（§4.1）＝承認通訊在分區內跑 | **有建模、沒有量干擾**。自承多節點通訊建模是 future work。TP8 對 Dynamo：吞吐 8.02 vs 5.69 req/s，但 **TBT 104.7 vs 23.1 ms** |
-| **RAPID-Serve** | 論文只寫 8×MI300X；**自己的 TP 值沒寫**（只寫跨卡基線是 4P4D、各 TP4）；Mixtral 用 vLLM 預設 | LLaMA-3.1-70B、Mixtral 8×7B，8×MI300X | 沒有描述 | 沒有量（只量 P↔D 記憶體干擾 2–5%） |
+| **DuetServe** | **TP**；PP／EP 沒提 | Qwen3-32B **TP8、8×H100**（附錄 B Table 3）；正文 Qwen3-14B TP2 | 沒有描述跨 rank 協調（單一 scheduler 決定一組 (Sp,Sd,k)，各 rank 推論上用同一組）。**all-reduce 成本模型＝啟動延遲＋NVLink 傳輸項＋reduction 運算項**，最後一項 ∝ 1/Π_SM(S)，隨分區 SM 數縮放（§4.1，公式細節以原文為準；pdftotext 抽出來的公式有亂碼）＝承認通訊在分區內跑 | **有建模、沒有量干擾**。自承多節點通訊建模是 future work。TP8 對 Dynamo：吞吐 8.02 vs 5.69 req/s，但 **TBT 104.7 vs 23.1 ms** |
+| **RAPID-Serve** | 論文只寫 8×MI300X；**自己的 TP 值沒寫**，只寫跨卡基線是 4P4D、各 TP4（詞幹 grep 只有這一處命中） | LLaMA-3.1-70B、Mixtral 8×7B，8×MI300X | 沒有描述 | 沒有量（只量 P↔D 記憶體干擾 2–5%） |
 | **AgentServe** | 單卡；多卡列為 future work（§2 已記） | — | — | — |
 | **POD-Attention** | 和 TP 正交（只改 attention kernel，每個 rank 本地）；Llama-2-7B／Llama-3-8B 用 2×A100 | 2×A100 | 不需要協調（kernel 內 CTA 排程） | 不適用 |
 | **NanoFlow** | **TP8**（Llama-2-70B 8×A100 DGX；另有 Qwen2-72B、Mixtral 等）；PP 只在背景提 | 8×A100 | 不是 P/D 切分，是 nano-batch 在卡內重疊運算／記憶體／網路 | **有量**：成對 profile GEMM、GEMV、network kernel 的干擾，並掃 thread block 數（§4.1.1）。最接近「通訊佔 SM」的量測，但不是 PD 情境 |
 | **Sarathi-Serve** | TP、**PP**（Falcon-180B，2-way PP×4-way TP） | Falcon-180B | 時間多工：uniform hybrid batch 讓 micro-batch 等長，PP bubble 變少 | 不適用 |
-| **gLLM**（SC '25，2504.14775，和 Bullet 同一組 SYSU） | **PP**（和 TP 比較） | 見原文 | 時間多工：decode token 在各 micro-batch 間平均分配，prefill token 依 pending 量和 KV 使用率調，以消除 PP bubble | 不適用 |
+| **gLLM**（SC '25，2504.14775，和 Bullet 同一組 SYSU） | **PP**（和 TP 比較） | Qwen2.5-14B／32B、Llama-3.1-100B（由 405B 縮小）；4×L20／4×A100-40G／4×A800，含跨節點 | 時間多工：decode token 在各 micro-batch 間平均分配，prefill token 依 pending 量和 KV 使用率調，以消除 PP bubble | 不適用 |
 | **TD-Pipe**（2506.10470） | **PP**（PCIe-only 4 卡） | Llama2、Qwen | 時間上分開 P、D（一批 P 接一批 D），減少換 phase 造成的 PP bubble；可以看成「PP 下的時間版 PD 分離」 | 不適用 |
 | **DynaServe**（2504.09285） | 跨 instance 的 micro-request 切分（不是同卡切 SM） | Qwen-2.5 14B／32B／72B | 不是同卡 PD，只當鄰近工作 | — |
 | **ExpertPlex／GC-MoE**（§2.4 已記） | EP | 8×H800／H20 | ExpertPlex：attention 仍跨卡分 P/D，只在專家 GPU 上做同卡 P/D；GC-MoE：green ctx 切的是「dispatch 通訊 SM／GEMM SM」，不是 P/D | GC-MoE 是唯一用 green ctx 給通訊專屬分區的（但沒有 P/D） |
@@ -1095,9 +1097,9 @@ Bullet 程式：`python/sglang/srt/managers/tp_worker.py`（約 248–268 行）
 | # | 缺口 | 強度 |
 |---|---|---|
 | G1 | **同卡 PD 下的通訊干擾沒人量**：P 的 all-reduce（大訊息、頻寬綁）和 D 的 all-reduce（小訊息、延遲綁）同時佔 NVLink；NCCL kernel 被限制在分區內 SM 時變慢多少；D 分區很小時 all-reduce 的 reduction 會不會變成瓶頸（DuetServe 模型的 Π_SM 項暗示會，但沒驗證） | 【針對性搜尋沒找到】；本節讀過的 8 篇 [已證] 沒有量 |
-| G2 | **各 rank 切法一致性與協調協定沒人研究**：現有系統都假設 SPMD 一致；Bullet 的實作可能不一致（[推論]）；沒有人分析「某 rank 的 D 分區先跑完、在 all-reduce 等其他 rank」造成的跨 rank straggler，也沒人分析各 rank 切法不同時（例如 floorsweeping 讓各卡 SM 佈局不同、§2.4 Die-scaling）的影響 | 【針對性搜尋沒找到】＋[推論] |
+| G2 | **各 rank 切法一致性與協調協定沒人研究**：現有系統都假設 SPMD 一致；Bullet 的實作可能不一致（[推論]）；SGLang PR #42413 已經碰到 DP／EP 下各 rank 必須對齊的問題，但沒合併、也沒在 GPU 上驗證（[已證]）；沒有人分析「某 rank 的 D 分區先跑完、在 all-reduce 等其他 rank」造成的跨 rank straggler，也沒人分析各 rank 切法不同時（例如 floorsweeping 讓各卡 SM 佈局不同、§2.4 Die-scaling）的影響 | 【針對性搜尋沒找到】＋[推論] |
 | G3 | **EP／MoE all-to-all 與同卡 PD**：沒有系統把 EP 當設計對象；SGLang pdmux 的 EP group 沒有複製（[已證]）、對齊 PR 未合併。P、D 的 dispatch／combine 要用同一個 communicator 還是兩個？DeepEP 這類吃 SM 的通訊 kernel 要放在哪個分區？ | [已證]（沒人做）＋[推論]（問題本身） |
-| G4 | **用同卡共置填 PP bubble**：Sarathi／gLLM／TD-Pipe 都用時間多工解 PP bubble；沒有人在 PP stage 內用 SM 切分讓 P 填 D 的 bubble（或反過來） | 【針對性搜尋沒找到】 |
+| G4 | **用同卡共置填 PP bubble**：semi-PD 在 PP 下跑了 SM 切分，但沒有分析 bubble（[已證]：全文無 `bubble`）；Sarathi／gLLM／TD-Pipe 都用時間多工解 PP bubble。沒有人刻意在 PP stage 內用 SM 切分讓 P 填 D 的 bubble（或反過來），也沒人量過切分後的 bubble 比例 | 【針對性搜尋沒找到】 |
 | G5 | **PP stage 對兩個 phase 都平衡**：prefill 和 decode 各層的成本比例不同（attention 佔比隨上下文長度變），一種 layer 切法沒辦法同時平衡 P 和 D；semi-PD 自己也說「P、D 必須同一種平行」，並以 DistServe 的實驗主張這不重要（只測 TP vs PP，沒有測 stage 不平衡） | [已證]（限制來自原文）＋[推論]（不平衡的機制） |
 | G6 | **TP 下的 TBT 代價**：DuetServe TP8 的 TBT 是 Dynamo 的 4.5×（104.7 vs 23.1 ms）。同卡 PD 在 TP 下省了 GPU，但 decode 的延遲不見得守得住，而且沒有人拆解這段 TBT 有多少來自 all-reduce | [已證]（數字）＋[推論]（原因） |
 | G7 | **多 rank 下重切的成本**：semi-PD 重切要重啟 MPS 程序，多 rank 時要重建 NCCL；green ctx 重切要先讓所有 rank 對齊（pdmux 在合併點做 CPU all-reduce）。重切延遲沒有人在多卡下量過 | [已證]（機制）＋【我讀的這幾篇沒做】（量測） |

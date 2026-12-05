@@ -393,6 +393,15 @@ if os.environ.get("VP_BWA") == "1":
             _B["q_dec"].append((ev, bs, time.perf_counter(), e0))
             return out
         mod.DecodeCudaGraphRunner.execute = execute
+
+        def _dec_idle():
+            """pyhook44 12-05: True when the last recorded decode step has completed (ph41y starts the yield clock then)."""
+            q = _B["q_dec"]
+            try:
+                return (not q) or q[-1][0].query()
+            except IndexError:   # drained concurrently by _loop -> it had completed
+                return True
+        _g41["_VP_YK"][3] = _dec_idle
         _log("DecodeCudaGraphRunner.execute: completions timed")
 
     # ---- 2. + 3. prefill call: stream of the rung, completion timing

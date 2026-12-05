@@ -4,8 +4,10 @@ asserted to match exactly once, so a changed pyhook41 makes this script fail ins
   1. module global _VP_YK = [k, yield_seconds, scheduler] next to _VP_INFLIGHT;
   2. the overlap loop publishes VP_PF_YIELD_K into _VP_YK[0] (if not already set) and its scheduler into _VP_YK[2], and the yield
      condition reads _VP_YK[0] instead of the local pf_k -> the decode-yield k can be switched at runtime (0 = no yield);
-  3. the wall time of every yield (from the decision to the next loop iteration) is added to _VP_YK[1], so the controller can put
-     the yield gaps into T_v's denominator.
+  3. the wall time of every yield during which the decode stream is IDLE is added to _VP_YK[1], so the controller can put the
+     yield gaps into T_v's denominator. 12-05 fix (smoke 972328: sum(bd + yield) / sum(wall) = 1.16-1.22 in Y1 windows): under
+     the overlap schedule the previous decode step is still on the GPU when the yield starts, so the clock starts only when
+     _VP_YK[3]() (set by pyhook44: "last recorded decode step completed") is true; None -> starts at the decision (old behaviour).
 With _VP_YK[0] fixed at VP_PF_YIELD_K the generated hook behaves exactly as pyhook41.
 usage: python3 make_ph41y.py   (prints the md5 of the source and of the output)
 """
@@ -18,18 +20,24 @@ dst = os.path.join(here, "ph41y.py")
 s = open(src).read()
 SUBS = [
     ("_VP_INFLIGHT = [0]\n",
-     "_VP_INFLIGHT = [0]\n_VP_YK = [0, 0.0, None]   # pyhook44: runtime decode-yield k, accumulated yield seconds, the scheduler\n"),
+     "_VP_INFLIGHT = [0]\n_VP_YK = [0, 0.0, None, None]   # pyhook44: runtime decode-yield k, idle yield seconds, the scheduler, decode-idle probe\n"),
     ('        pf_k = int(os.environ.get("VP_PF_YIELD_K", "0"))\n',
      '        pf_k = int(os.environ.get("VP_PF_YIELD_K", "0"))\n'
      '        _VP_YK[0] = _VP_YK[0] or pf_k; _VP_YK[2] = self   # pyhook44\n'),
     ('            if (((pf_k > 0 and kst["since"] >= pf_k) or',
      '            if (((_VP_YK[0] > 0 and kst["since"] >= _VP_YK[0]) or'),
-    ('                kst["since"] = 0\n                kst["yields"] += 1\n',
-     '                kst["since"] = 0\n                kst["yields"] += 1\n                _ty0 = time.perf_counter()   # pyhook44\n'),
+    ('                kst["since"] = 0\n                kst["yields"] += 1\n                if rq:\n',
+     '                kst["since"] = 0\n                kst["yields"] += 1\n'
+     '                _ty0 = None if (_VP_YK[3] is not None and not _VP_YK[3]()) else time.perf_counter()   # pyhook44\n'
+     '                if rq:\n'),
     ('                while time.perf_counter() < _te and not (job["done"].is_set() and job["ev"].query()):\n'
      '                    time.sleep(0.0003)\n                last = None\n                continue\n',
      '                while time.perf_counter() < _te and not (job["done"].is_set() and job["ev"].query()):\n'
-     '                    time.sleep(0.0003)\n                _VP_YK[1] += time.perf_counter() - _ty0   # pyhook44\n'
+     '                    if _ty0 is None and _VP_YK[3]():   # pyhook44: decode stream became idle\n'
+     '                        _ty0 = time.perf_counter()\n'
+     '                    time.sleep(0.0003)\n'
+     '                if _ty0 is not None:   # pyhook44\n'
+     '                    _VP_YK[1] += time.perf_counter() - _ty0\n'
      '                last = None\n                continue\n'),
 ]
 for a, b in SUBS:

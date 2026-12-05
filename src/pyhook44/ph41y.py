@@ -98,7 +98,7 @@ if _layout or _probe or os.environ.get("VP_DEC_ATTN", "") == "auto":
 #   therm : itl + cut 30% while NVML reports a thermal / power-cap clock event or temp >= VP_PDMUX_TEMP_C
 # Every 100 ms a CSV row goes to VP_PDMUX_LOG.
 _VP_INFLIGHT = [0]
-_VP_YK = [0, 0.0, None]   # pyhook44: runtime decode-yield k, accumulated yield seconds, the scheduler
+_VP_YK = [0, 0.0, None, None]   # pyhook44: runtime decode-yield k, idle yield seconds, the scheduler, decode-idle probe
 
 
 def _install_ctl(cls):
@@ -1017,13 +1017,16 @@ def _install_async(cls, mod):
                 # next decode step's seq lens / KV slots and must be followed by a launch)
                 kst["since"] = 0
                 kst["yields"] += 1
-                _ty0 = time.perf_counter()   # pyhook44
+                _ty0 = None if (_VP_YK[3] is not None and not _VP_YK[3]()) else time.perf_counter()   # pyhook44
                 if rq:
                     pop_and_process()
                 _te = time.perf_counter() + min(0.05, kst["step"])
                 while time.perf_counter() < _te and not (job["done"].is_set() and job["ev"].query()):
+                    if _ty0 is None and _VP_YK[3]():   # pyhook44: decode stream became idle
+                        _ty0 = time.perf_counter()
                     time.sleep(0.0003)
-                _VP_YK[1] += time.perf_counter() - _ty0   # pyhook44
+                if _ty0 is not None:   # pyhook44
+                    _VP_YK[1] += time.perf_counter() - _ty0
                 last = None
                 continue
             running_batch = self.update_running_batch(self.running_batch)

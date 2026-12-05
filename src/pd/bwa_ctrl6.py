@@ -70,12 +70,12 @@ class ES9(ES8):
                 self.cand = nxt; self.acc_c = _Pairs(); self.probes += 1; self.wl = 0.0; self.S = 0.0
         else:
             self.acc_c.append((mv, ml))
-            m = self.m; hJ = self.hk * self.m * (P ** 0.5) / 3
+            m = self.m; hJ = self.hk * self.m * (P ** 0.5) / 3; h = hJ
             abort = False if (self.eps is None or self.abort_mode == "sprt") else (self.B < -hJ if self.abort_mode == "Bh" else self.B < 0)
             ref = st.mean(self.acc_cur.J(w)) if self.acc_cur else meas
             if self.seq:
                 # S re-summed at the current weights (weights are frozen during a probe, so this equals the running sum)
-                self.S = sum(x - ref for x in self.acc_c.J(w)); h = hJ
+                self.S = sum(x - ref for x in self.acc_c.J(w))
                 done = abort or self.S > h or self.S < -h or len(self.acc_c) >= self.pmax
             else:
                 done = abort or len(self.acc_c) >= P

@@ -352,3 +352,30 @@ job 977037（2 GPU，billing 10，11:08 → 約 9.3 SU）。結果 `results/mg/p
    `reduce`／`all_gather` 的 Python 呼叫與其所屬模組，直接定位。
 3. 找到後把該路徑加入通訊器層級計數，重跑本關（同 mg_p2s2，最壞約 33 SU）。976964 的分歧在這一趟一併繼續監看（ring dump 已就位）。
 4. 共識合併版（§7）照裁定等分歧點定位後再決定是否同趟上。
+
+## §10 找到 decode all-reduce 的路徑：FlashInfer AllReduce Fusion 被自動開啟（0 SU 讀碼，2026-12-06）
+
+【已證】兩趟（976964、977037）兩臂的 server log 都有：
+`Auto-enabling FlashInfer AllReduce Fusion on SM90/SM10X for Qwen3MoeForCausalLM` 與
+`FlashInfer AllReduce Fusion enabled and workspace initialized: backend=trtllm, rank=k, world_size=2, max_token_num=2048, hidden_dim=2048`。
+`server_info` 裡的 `enable_flashinfer_allreduce_fusion` 仍是 false（`flashinfer_allreduce_fusion_backend`＝"auto"），
+所以**第 7 條原本檢查的是錯的欄位，兩趟都誤判為通過**。這是我的登記／檢查錯誤；檢查器已改成讀 log，兩趟回溯都判 FAIL。
+
+機制（讀 SGLang 0.5.19 原始碼）：
+- `layers/communicator.py`：token 數 ≤2048（`FUSE_ALLREDUCE_MAX_BATCH_SIZE`）時，層間 all-reduce 走 `input_layernorm.forward_with_allreduce_fusion`
+  （fused AR＋RMSNorm），**不經過** `GroupCoordinator` 的任何方法，也不經過 CA／pynccl 通訊器 → 探針看不到 decode 的 all-reduce（解釋了 §9 的覆蓋缺口，
+  以及 prefill graph ≤2048 token 的尺寸在 GC 層只出現約 2 次的現象）。
+- `layers/flashinfer_comm_fusion.py` `_get_workspace_manager(use_attn_tp_group)`：workspace 依「角色」（attention／MoE）取一份**行程全域**的 buffer，
+  **不看執行緒、也不看 group**。router（缺口 B）只改了 `get_tp_group()` 系列，碰不到這條。
+
+後果【推論，強】：pdgo 下 P 執行緒的短 prefill（≤2048 token：adaptive chunk 的短 prompt、prefill graph 的小尺寸）與 D 執行緒的 decode
+**同時使用同一份 trtllm all-reduce workspace**，跨 GPU 的 one-shot/two-shot 同步旗標與資料 buffer 會互相踩到。
+這能直接解釋 976964 的 RANK MISMATCH（某一步的歸約結果錯 → 兩個 rank 取到不同 token）；977037 沒重現只代表那趟沒撞上，
+也可能有**沒造成 token 分歧但數值已經錯**的情況（第 3 關的文字比對會看到）。
+
+修正提案（簡單、對稱、無新常數；**未實作，等裁定**）：
+- 兩臂都加 `--enforce-disable-flashinfer-allreduce-fusion`（SGLang 現成參數），all-reduce 全部回到 `GroupCoordinator` → router 管得到、探針看得到。
+  代價：兩臂 decode 都改走 CA 非融合（多一個 RMSNorm kernel），mixed 與 pdgo 同時受影響，比較仍公平；TP2 絕對數字會和自動融合時不同，要註明。
+- 不採用「給 P group 另建一份 workspace」：要改 SGLang 的資源管理與 router，屬新機制。
+- 第 7 條改為「兩臂 log 都沒有 `FlashInfer AllReduce Fusion enabled`」，然後重跑第 2 關（同 mg_p2s2＋上述參數，最壞約 33 SU）；
+  若 976964 型的 mismatch 從此不再出現且覆蓋檢查通過，才進第 3 關。

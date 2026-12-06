@@ -54,6 +54,9 @@ for arm in (MIX, PDG):
     except Exception:
         pass
     ck(not v, f"7 [{arm}] enable_flashinfer_allreduce_fusion = {v}")
+    # v2b (design 10): the server flag stays false while SGLang auto-enables the fusion on SM90 for Qwen3-MoE; check the log
+    k = len(re.findall(r"FlashInfer AllReduce Fusion enabled", lg))
+    ck(k == 0, f"7 [{arm}] 'FlashInfer AllReduce Fusion enabled' log lines: {k}")
 
 lg = log(PDG)
 # 3

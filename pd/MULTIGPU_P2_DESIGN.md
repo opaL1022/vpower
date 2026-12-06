@@ -863,3 +863,50 @@ job `jobs/mg_p2dl.job.sh`（TAG mgdl，2 GPU 同一對、10 CPU，上限 50 分�
 - 只有 TP2、單節點、n=1；PP／EP 都沒做。
 
 **狀態**：多卡量測階段收尾；不投新 job，等使用者決定方向。
+
+## §26 PRIO 死結：機制最後一環（0 SU，讀碼＋§24／§25 現有證據；12-07）
+使用者方向：先修 PRIO 死結，再上 BWA。本節只用既有資料。
+
+### 三次卡死的共同快照（977704 A、977704 B、978755 PRIO）【已證】
+- GPU0（rank 0）：唯一 active kernel＝D 組 custom AR `all_reduce_1shot_push_kernel`（grid 132×256），**active SM 128／132**（SM 31、93、106、107 全空）。
+- GPU1（rank 1）：唯一 active kernel＝P 組 `ncclDevKernel_AllReduce_Sum_bf16_RING_LL`（24×544），active SM 24／132。
+- 三次都是 rank 0＝D 的 CA、rank 1＝P 的 NCCL。
+- CPU：兩 rank 的 P 執行緒都在 `cuGraphLaunch` 內 `pthread_cond_timedwait`；兩 rank 的 D 主執行緒都在 `cuEventCreate` 內等 driver 的 `pthread_rwlock_wrlock`。
+
+### 核心問題：GPU0 上 P 的 NCCL 為什麼沒在跑？—— **不是 SM 被佔滿**
+- 資源【已證】（cuobjdump）：執行中這支 CA kernel（`custom_all_reduce_bf16_t_2`）每 thread 35 registers、0 shared memory ⇒ 每 block 約 10K registers（上限 64K）；P 的 NCCL kernel 每 thread 96 registers、shared 最多 37.8 KB ⇒ 每 block 約 52K。一個 CA block 加一個 NCCL block 放得進同一個 SM，而且還有 4 個 SM 完全空著。
+- ⇒ 若 GPU0 上 P 有任何 kernel 已排到 GPU 上可以跑，它會跑。**GPU0 的 P 沒有可跑的工作**：不是被 D 的 CA 擠掉 SM，而是根本沒送到 GPU，或卡在某個非 SM 的依賴後面。
+- 讀碼排除 GPU 端的跨 stream 等待【已證】：VP_PD_FENCE=4 時 prefill stream 只等 `alloc_ev`（side stream 上的 release，而 release 只有在 CPU 端 `ev.query()` 看到 decode 那一步已經完成後才 enqueue）；merge 也是 CPU 端 `query()` 判定。P stream 在 GPU 上不等 D 進行中的工作。
+
+### 等待環（目前能寫出的版本）
+```
+GPU0: D-CA 自旋（等 GPU1 的 D-CA）
+   └─▶ GPU1 的 D-CA 沒發出：rank1 D 執行緒卡在 cuEventCreate（driver rwlock 寫鎖）
+          └─▶ 鎖被持有：rank1 P 執行緒在 cuGraphLaunch 內 cond-wait（持鎖者是 P 執行緒＝推論；NCCL proxy 執行緒 py-spy 看不到）
+                 └─▶ rank1 P 的 graph launch 在等：GPU1 上 P 的工作佇列塞滿（佇列頭＝P-NCCL 自旋）〔推論〕
+                        └─▶ GPU1 P-NCCL 等 GPU0 的 P-NCCL
+                               └─▶ GPU0 P-NCCL 沒在跑，SM 是空的 ⇒ 卡在「送上 GPU」這段：
+                                      rank0 P 執行緒同樣卡在 cuGraphLaunch〔已證〕
+                                      └─▶ 為什麼？最一致的假設 H1：P 與 D 的工作落在同一條硬體工作佇列（CUDA 把 stream 多工到有限的
+                                          hardware connection，預設 CUDA_DEVICE_MAX_CONNECTIONS=8；graph launch 的內部 stream 也在其中），
+                                          GPU0 那條佇列卡在 D-CA 後面 ⇒ P 的 kernel 在佇列裡排在自旋的 D-CA 之後，launch 端則因佇列滿而阻塞〔推論〕
+                                             └─▶ 回到 GPU0: D-CA 自旋
+```
+- 環上**已證**的節點：兩卡各自在跑的 kernel、兩卡 SM 有空、CPU 各執行緒停在哪個 driver 呼叫、P stream 沒有 GPU 端等 D。
+- **未證**：(1) driver 鎖的持有者是 P 執行緒；(2) P 的 graph launch 阻塞的原因是佇列滿；(3) H1「P 與 D 共用硬體佇列造成假依賴」。替代假設 H2：driver 在 graph launch 內等某個跟 D 共用的內部資源（不是佇列）。
+- green ctx 不卡也與 H1 一致：P、D 在兩個 green context 裡，各有自己的 SM 與工作佇列〔推論〕。
+
+### 修法候選與它打斷環的哪一邊
+| 候選 | 打斷哪裡 | 依 §26 證據的預期 | 成本 |
+|---|---|---|---|
+| (a) 共駐保證：限 collective CTA 數 | GPU0「P-NCCL 排不進 SM」 | **預期無效**：卡死當下 SM 本來就有空（4 個全空＋每 SM 都還塞得下一個 NCCL block） | 低（環境變數／kernel 參數） |
+| (b) 全序：共識決定兩組 collective 的發出順序 | 兩卡跑不同 collective | **只排 CPU 發出順序不夠**：GPU 上兩個 stream 的執行先後仍可能不同；要保證得在 GPU 上序列化 P 與 D 的 collective ⇒ 失去重疊 | 高（效能） |
+| (c) CPU 端：D 的計時／copy event 預先建立，熱路徑不呼叫 cuEventCreate | rank1「D 執行緒拿不到 driver 寫鎖」 | **只在 H1 不成立時有效**：若 GPU1 上 D 的工作也排在 P-NCCL 同一條佇列後，D-CA 發出了也跑不到 | 中（要找出 D 路徑所有建 event／malloc 的地方） |
+| (d) 新增：保證 P、D 各自的硬體佇列不共用（例如提高 CUDA_DEVICE_MAX_CONNECTIONS、或用兩個「不切 SM」的 green context 各放 P、D 的 stream） | GPU0「P 排在 D-CA 後面」 | **H1 成立時直接打斷環**，且保留 PRIO 的整卡共用 | 低～中 |
+
+### 下一步提案（先分辨 H1／H2，再挑修法）
+單卡 microbench（不需 SGLang、不需第二張卡，約 1–2 SU）：
+- D stream（高優先）launch 一個模仿 CA 的自旋 kernel（128 blocks，等一個 host-mapped 旗標）；P stream（低優先）在另一個執行緒反覆 launch 一個 CUDA graph（多個小 kernel，每個寫一個 host-mapped 計數器）；同時第三個執行緒反覆 `cuEventCreate`。
+- 量：自旋期間 P 的 kernel 有沒有在跑（計數器有沒有前進）、P 的 graph launch 在第幾次開始阻塞、`cuEventCreate` 會不會跟著卡住；最後放旗標收尾。
+- 變因：CUDA_DEVICE_MAX_CONNECTIONS 預設／32；P 用 graph launch／直接 launch；有／無 stream 優先權；P、D 放在兩個不切 SM 的 green context。
+- 判讀（預先寫）：預設組態下 P 計數器不前進且 launch 阻塞、而提高 connection 數或分 green context 後前進 ⇒ H1 成立，選 (d)；P 計數器照常前進 ⇒ H1 不成立，改查 H2／(c)。

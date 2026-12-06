@@ -187,3 +187,29 @@ def forbid_tp(cond, what):
 def take_hist():
     h = ST["hist"]; ST["hist"] = []
     return h
+
+
+# ---------------------------------------------------------------- process-global comm resources (design 12-13)
+SHARED = {"multimem_p_bypass": 0, "multimem_d": 0}
+
+
+def patch_multimem(mod):
+    """triton_symm_mem_ag.MultimemAllGatherer (logits all-gather) owns ONE symmetric buffer per instance, rendezvoused on the
+    TP group of whichever thread calls it first, and skips its entry barrier. The prefill thread must never use it (977065:
+    concurrent P/D use gave a rank-divergent first token). On the prefill thread it takes SGLang's own NCCL fallback
+    (tensor_model_parallel_all_gather -> get_tp_group() -> router -> prefill group); the decode thread is unchanged. With
+    tp 1 or no router (mixed arms) is_p() is always False, so mixed is untouched."""
+    cls = getattr(mod, "MultimemAllGatherer", None)
+    if cls is None:
+        return
+    o = cls.__call__
+
+    def __call__(self, x, _o=o):
+        if is_p():
+            SHARED["multimem_p_bypass"] += 1
+            from sglang.srt.distributed import tensor_model_parallel_all_gather
+            return tensor_model_parallel_all_gather(x, dim=-1)
+        SHARED["multimem_d"] += 1
+        return _o(self, x)
+    cls.__call__ = __call__
+    print(f"[vp_tp2 r{ST['rank']}] MultimemAllGatherer: prefill thread -> NCCL fallback via router", file=sys.stderr, flush=True)

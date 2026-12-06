@@ -94,6 +94,13 @@ dcap = [u for u in use if u[1] == "main" and u[2] == "False" and u[3].startswith
 ck(sorted(set(u[0] for u in dcap)) == ["0", "1"], f"4 [pdgo] decode-graph capture collectives seen at device level on both ranks: {sorted(set((u[5], u[6]) for u in dcap))}")
 wdev = [u for u in use if u[1] == "worker" and u[4] == "dev"]
 ck(bool(wdev), f"4 [pdgo] prefill worker collectives seen at device level: {sorted(set((u[3], u[5], u[6]) for u in wdev))}")
+# v3 (design 13): the prefill thread's logits all-gather took the router fallback (bypass count > 0 on both ranks), and the
+# FlashInfer fusion workspace was never touched (fusion disabled in both arms)
+for r in "01":
+    sh = re.findall(rf"\[vp_tp2p r{r}\] shared resource use: multimem p_bypass=(\d+) d=(\d+); (.*)", lg)
+    ck(bool(sh) and int(sh[-1][0]) > 0, f"4 [pdgo r{r}] prefill-thread multimem bypass used: {sh[-1][:2] if sh else None}")
+    ck(bool(sh) and "fi_workspace" not in sh[-1][2] and "multimem_inner/worker" not in sh[-1][2] and "/p1=" not in sh[-1][2],
+       f"4 [pdgo r{r}] no prefill-thread use of shared resources: {sh[-1][2] if sh else None}")
 ca_small = [u for u in use if u[3].startswith("tp:") and u[6] in ("<=256KB", "<=1MB") and u[4] == "all_reduce"]
 ck(bool(ca_small) and all(u[5] == "ca" for u in ca_small), f"4 [pdgo] decode-group all-reduce <=1MB backends {sorted(set(u[5] for u in ca_small))}")
 big = [u for u in use if u[3].startswith("pdmux_prefill_tp") and u[6] in ("<=32MB", ">32MB") and u[4] == "all_reduce"]

@@ -431,3 +431,42 @@ job 977065（billing 10，11:02 → 約 9.2 SU）。結果 `results/mg/p2s3_9770
 
 只報：r3.5 mixed 888.8 tok/s、TTFT 147.1、TPOT 9.04、P99 ITL 52.35 ms（fusion 關閉，與開啟時 888.8／147.9／9.05／52.82 幾乎相同）。
 共識成本負載窗 5.6–7.3%（只有 1 個負載視窗，樣本少）。
+
+## §13 系統性盤點：繞過 router 的通訊資源（0 SU，協調者 12-06 裁定）
+
+範圍：本機 SGLang 0.5.19（nano4 venv）`sglang/srt` 全部 `.py`；先用關鍵字粗篩（symm_mem／multimem／rendezvous／CustomAllreduce(V2)／QuickAllReduce／
+mscclpp／DeepEP／all_to_all／workspace／IPC buffer／`device_group`／`cpu_group`／`tp_sync_group`／init 時存成屬性或模組變數的 group 引用），
+再逐一讀 Qwen3-MoE TP2 實際會走到的檔案（qwen3_moe、linear、vocab embedding、layernorm、communicator、logits_processor、sampler、fused MoE、topk、
+standard dispatcher、fp8、dp_attention、communication_op、parallel_state、tp_worker、model_runner、scheduler、兩個 graph runner、multiplex）。
+「P 會不會走到」依本組態的 server_info 判定（dp attention／dp lm head／tp lm head a2a／symm mem／mscclpp／torch symm mem 都關，
+`moe_a2a_backend`＝none，`speculative_algorithm`＝null）。
+
+| # | 資源 | 建在哪 | 呼叫點 | P 執行緒會走到？ | 處理 |
+|---|---|---|---|---|---|
+| 1 | GroupCoordinator 內的 CA（CustomAllReduceV2）、pynccl、QR、torch symm mem、mscclpp 通訊器 | 每個 group 各一份（`GroupCoordinator.__init__`） | `all_reduce`／`_all_reduce_out_place`／`_in_place`、custom op 依 group 名稱查表 | 會 | router 轉 P group（已證：977037 通訊器層級 P 只用 P 的 CA／pynccl）；探針通訊器層級 CROSS（v2） |
+| 2 | **FlashInfer AR fusion workspace**（trtllm，attn／moe 各一份） | 行程全域，`_get_workspace_manager` 依角色取 | communicator 4 處 `apply_flashinfer_allreduce_fusion`、layernorm `forward_with_allreduce_fusion`、`flashinfer_allreduce` | 會（≤2048 token） | **兩臂都關**（§11）；探針包 `_get_workspace_manager`，P 或 worker 呼叫＝SHARED CROSS |
+| 3 | **MultimemAllGatherer**（logits all-gather 的 symmetric buffer，跳過 entry sync） | 每個 LogitsProcessor 一份，第一次 eager 呼叫時用當下的 TP group 建 | `logits_processor` 的 `_logits_gatherer(logits)` | 會（prefill 只 gather 最後位置，必進快路徑） | **P 走 SGLang 自帶 fallback `tensor_model_parallel_all_gather`**（經 router → P group），D 照舊；探針包 `all_gather_inner`，P 或 worker 進到＝SHARED CROSS |
+| 4 | sampler `tp_sync_group` | init 時綁 D 的 device_group | `_sync_token_ids_across_tp` | 不會（只有 `SYNC_TOKEN_IDS_ACROSS_TP` 或 grammar 才用；本組態沒有） | 不適用；探針計數，且 `torch.distributed` 在 D／P device_group 的呼叫依執行緒計數，worker 或 P flag 碰 D＝CPU CROSS |
+| 5 | scheduler 的 `tp_group`／`tp_cpu_group`／`world_group`、`recv_requests` 的 broadcast | init 綁 D | 主執行緒排程迴圈 | 不會（977037 `cpu group use`：worker 只碰 P.cpu） | 不適用；探針 CPU CROSS（v2） |
+| 6 | tp_worker `world_group`、model_runner 的 barrier／elastic 同步 | init | 只在初始化、elastic EP | 不會 | 不適用 |
+| 7 | pynccl allocator 的 symmetric memory pool（`use_symmetric_memory`） | 每 group | linear／embedding／MoE／topk／fp8 的輸出配置 | 停用（`is_allocation_symmetric()`＝false、`enable_symm_mem`＝false） | 不適用 |
+| 8 | DeepEP／pplx／mooncake／flashinfer A2A dispatcher 與其 buffer | `create_moe_dispatcher` init 綁 group | MoE dispatch／combine | 不會（a2a backend＝none → StandardDispatcher，每次呼叫取 `get_tp_group()`） | 不適用 |
+| 9 | lm head all-to-all、dp lm head 的 attn-TP gather | — | logits_processor | 不會（兩個開關都關） | 不適用 |
+| 10 | spec／drafter 的 gatherer（`kimi_k25_eagle3` 也有一份 MultimemAllGatherer） | — | drafter | 不會（沒開 spec） | 不適用；若之後開 EAGLE，同 #3 處理 |
+| 11 | multiplexing_mixin 原生 pdmux 迴圈的 `tp_cpu_group.allreduce` | init | 原生 pdmux event loop | 不會（pdgo 用 ph41t 的迴圈取代） | 不適用 |
+| 12 | `_groups` 名稱表（custom op 依名稱找 group） | 每 group 註冊 | `inplace/outplace_all_reduce`、`flashinfer_allreduce` | 會 | router 回傳的 `unique_name` 依執行緒，查到的是對的 group（已涵蓋在 #1） |
+| 13 | **ForwardFlags 的 plain-slot 旗標**（`fuse_mlp_allreduce`、`mlp_reduce_scatter`、`is_extend_in_batch`、`attn_input_scattered`…） | 行程全域 dict（SGLang 註明「每行程單執行緒」） | qwen3_moe 每層 `scoped(fuse_mlp_allreduce=…)`、MoE 是否跳過 all-reduce、communicator | 會寫也會讀 | fusion 關閉時兩個執行緒寫的都是 False，`attn_input_scattered` 在本組態恆 False，`is_extend_in_batch` 只有 EP dispatcher／aiter 讀（本組態不走）→ **目前無害**；但它擋住了下面的「只讓 P 不走 fusion」 |
+
+### 「只讓 P 不走 fusion、D 拿回融合」的評估 → **不安全，維持兩臂都關**
+1. fusion 的決策分散在 communicator 4 處＋qwen3_moe 每層的 `get_forward().scoped(fuse_mlp_allreduce=…)`，MoE 層再讀這個旗標決定要不要跳過自己的 all-reduce。
+   這個旗標是行程全域的 plain slot（#13）：D 設 True 的同時 P 讀到 True，P 的 MoE 會跳過 all-reduce，而 P 自己的 postprocess 又沒做融合 → P 少一次歸約；反之 D 可能多做一次。
+2. layernorm 的 fusion 入口在 workspace 不可用時直接回傳**沒有 all-reduce 的 norm**（只有 aiter 路徑會補 all-reduce），所以不能用「讓 P 拿不到 workspace」的方式讓它退回。
+3. D 在服務中是 graph replay、不跑 Python，旗標競爭理論上只發生在 eager 路徑，但這需要逐一證明，不確定 → 依裁定維持兩臂都關，下一階段若要做，前提是把 #13 的相關旗標改成執行緒區域（或 P 的 eager forward 完全不經過這些旗標）。
+
+### 處理後的探針 v3（`src/pyhook46/`）與第 2 關重跑 3 的登記
+- 行為改動只有一處：`tp2_route.patch_multimem`（#3 的 P bypass）。其餘都是計數／CROSS：`patch_fi_fusion`（#2）、`patch_multimem_probe`（#3）、`patch_sampler`（#4）、
+  `torch.distributed` 在 D／P device_group 的計數（#4）。每 20 s 印一行 `shared resource use`。
+- job `jobs/mg_p2s4.job.sh`（TAG mgs4）＝mg_p2s3（fusion 兩臂都關）＋探針 v3。
+- 過關條件＝§8＋§11，加：
+  - 第 2 條的 `CROSS` 涵蓋 `SHARED CROSS`；
+  - 第 4 條新增：pdgo 兩個 rank 的 `multimem p_bypass` > 0（證明 P 的 logits gather 確實走了 fallback），且 `shared resource use` 裡沒有任何 P flag 或 worker 的項目、沒有 `fi_workspace`。

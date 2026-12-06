@@ -32,11 +32,20 @@ def _ps(mod):
     tp2_probe.patch_torch_dist()
 
 
+def _mm(mod):
+    tp2_route.patch_multimem(mod)        # behaviour: prefill thread -> NCCL fallback via router
+    tp2_probe.patch_multimem_probe(mod)  # check: nobody with the P flag reaches the symmetric buffer
+
+
 _TARGETS = {
     "sglang.srt.distributed.parallel_state": _ps,
     "sglang.srt.distributed.bootstrap": tp2_route.patch_bootstrap,
     "sglang.srt.model_executor.runner.decode_cuda_graph_runner": tp2_probe.patch_decode_runner,
     "sglang.srt.managers.scheduler": tp2_probe.patch_scheduler,
+    # v3 (design 13): process-global communication resources outside GroupCoordinator
+    "sglang.srt.distributed.device_communicators.triton_symm_mem_ag": _mm,
+    "sglang.srt.layers.flashinfer_comm_fusion": tp2_probe.patch_fi_fusion,
+    "sglang.srt.layers.sampler": tp2_probe.patch_sampler,
 }
 
 

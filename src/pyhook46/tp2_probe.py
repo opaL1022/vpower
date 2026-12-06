@@ -1,4 +1,4 @@
-"""pyhook46 tp2_probe (v2) -- measurement and safety checks for TP2 (pd/MULTIGPU_P2_DESIGN.md 1.5 and 3.2). Changes no scheduling
+"""pyhook46 tp2_probe (v3) -- measurement and safety checks for TP2 (pd/MULTIGPU_P2_DESIGN.md 1.5 and 3.2). Changes no scheduling
 decision. Active in every arm that loads pyhook46 (mixed and pdgo); with tp_size == 1 only the step log and the cost report run.
 
   group usage   every GroupCoordinator collective called from Python (eager calls and CUDA-graph captures) is counted by
@@ -43,7 +43,7 @@ S = {"use": collections.Counter(), "cross": 0, "flag_bad": 0, "sched": None, "la
      "crc": 0, "nb": 0, "checks": 0, "mism": 0, "check_us": 0.0, "probe_buf": None, "dec_t": [], "started": False,
      "agree_f": None, "crc_t": 0, "ring": collections.deque(maxlen=2 * CHECK_EVERY),
      "pf_ring": collections.deque(maxlen=2 * CHECK_EVERY), "comm_owner": {}, "comm_patched": set(),
-     "cpu_use": collections.Counter(), "cpu_cross": 0, "dcpu_n": 0}
+     "cpu_use": collections.Counter(), "cpu_cross": 0, "dcpu_n": 0, "shared": collections.Counter()}
 
 
 def _bucket(nb):
@@ -309,6 +309,10 @@ def patch_torch_dist():
             return "D.cpu"
         if P is not None and g is P.cpu_group:
             return "P.cpu"
+        if D is not None and g is D.device_group:   # v3: raw torch.distributed on the NCCL groups too (sampler tp_sync_group ...)
+            return "D.dev"
+        if P is not None and g is P.device_group:
+            return "P.dev"
         return None
     for n in names:
         o = getattr(dist, n, None)
@@ -324,10 +328,10 @@ def patch_torch_dist():
                     S["cpu_use"][key] += 1
                     if S["cpu_use"][key] == 1:
                         _log(f"cpu group use: thread {t} group {g} op {_n}")
-                    if g == "D.cpu" and t != "main":
+                    if g in ("D.cpu", "D.dev") and (t != "main" or _t2.is_p()):
                         S["cpu_cross"] += 1
                         if S["cpu_cross"] <= 5:
-                            _log(f"CPU CROSS: thread {t} called {_n} on the decode cpu_group")
+                            _log(f"CPU CROSS: thread {t} (P flag {_t2.is_p()}) called {_n} on {g}")
                     if t == "main" and g == "D.cpu":
                         S["dcpu_n"] += 1
             except Exception:
@@ -336,6 +340,61 @@ def patch_torch_dist():
         w._vp_tp2 = True
         setattr(dist, n, w)
     _log("torch.distributed collectives on the decode / prefill cpu_group counted by thread")
+
+
+# ---------------------------------------------------------------- process-global comm resources (v3, design 13)
+def patch_fi_fusion(mod):
+    """FlashInfer AR fusion: every use of its process-global workspace goes through _get_workspace_manager (looked up as a
+    module global at call time). The prefill thread must never reach it (with fusion disabled nobody should): a call from a
+    P-flag thread is a SHARED CROSS; decode-thread calls are counted."""
+    o = getattr(mod, "_get_workspace_manager", None)
+    if o is None:
+        return
+
+    def w(*a, _o=o, **k):
+        key = ("fi_workspace", _tkind(), _t2.is_p())
+        S["shared"][key] += 1
+        if _t2.is_p() or _tkind() == "worker":
+            S["cross"] += 1
+            if S["cross"] <= 5:
+                _log(f"SHARED CROSS: thread {_tkind()} P-flag {_t2.is_p()} reached the FlashInfer fusion workspace")
+        return _o(*a, **k)
+    mod._get_workspace_manager = w
+    _log("FlashInfer fusion workspace entry counted (prefill-thread use = CROSS)")
+
+
+def patch_multimem_probe(mod):
+    """Counts MultimemAllGatherer use by thread on top of tp2_route.patch_multimem (which must run first): a P-flag call that
+    reaches the symmetric-buffer path (i.e. past the router's bypass) is a SHARED CROSS."""
+    st = getattr(mod, "all_gather_inner", None)
+    if st is None:
+        return
+
+    def w(*a, _o=st, **k):
+        key = ("multimem_inner", _tkind(), _t2.is_p())
+        S["shared"][key] += 1
+        if _t2.is_p() or _tkind() == "worker":
+            S["cross"] += 1
+            if S["cross"] <= 5:
+                _log(f"SHARED CROSS: thread {_tkind()} P-flag {_t2.is_p()} reached the multimem symmetric buffer")
+        return _o(*a, **k)
+    mod.all_gather_inner = w
+    _log("MultimemAllGatherer symmetric-buffer path counted (prefill-thread use = CROSS)")
+
+
+def patch_sampler(mod):
+    """Sampler._sync_token_ids_across_tp uses tp_sync_group, bound to the decode group at init. Only active with
+    SYNC_TOKEN_IDS_ACROSS_TP or grammars (off here); counted, prefill-thread use = CROSS (also caught as D.dev above)."""
+    cls = getattr(mod, "Sampler", None)
+    o = getattr(cls, "_sync_token_ids_across_tp", None) if cls is not None else None
+    if o is None:
+        return
+
+    def w(self, ids, info, _o=o):
+        key = ("sampler_sync", _tkind(), _t2.is_p())
+        S["shared"][key] += 1
+        return _o(self, ids, info)
+    cls._sync_token_ids_across_tp = w
 
 
 def _dump_ring(nb, bad_m, bad_t):
@@ -424,6 +483,8 @@ def _start_watchdog():
                     tab = sorted(S["use"].items(), key=lambda kv: -kv[1])
                     _log(f"group use table ({len(tab)} combos, cross {S['cross']}): " +
                          "; ".join(f"{k[0]}/p{int(k[1])}/{k[2]}/{k[3]}/{k[4]}/{k[5]}/cap{int(k[6])}={v}" for k, v in tab[:32]))
+                    _log(f"shared resource use: multimem p_bypass={_t2.SHARED['multimem_p_bypass']} d={_t2.SHARED['multimem_d']}; " +
+                         "; ".join(f"{k[0]}/{k[1]}/p{int(k[2])}={v}" for k, v in sorted(S["shared"].items())))
                     _log(f"cpu group use table (cpu cross {S['cpu_cross']}): " +
                          "; ".join(f"{k[0]}/{k[1]}/{k[2]}={v}" for k, v in sorted(S["cpu_use"].items(), key=lambda kv: -kv[1])))
             except Exception as e:

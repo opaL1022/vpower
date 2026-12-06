@@ -594,3 +594,48 @@ smoke：`jobs/mg_p2s5.job.sh`（TAG mgs5，遠端 `pyhook46v3/`；其餘同 mg_p
 2. `mg_snap.py` S1：pdgo 兩個 rank 每個 agree 視窗的每圈共識次數都 = 1.000。
 3. `mg_snap.py` S2：solo 64（bs=1）pdgo 與 mixed 文字 64/64 相同（快照只改觀察時間，不得改變計算）。
 預期（只報、不判）：負載窗共識成本降到 ≤2.5% decode step 間隔（現行版本 6.3–8.2%）；pdgo 的 r3.5 TPOT／P99 ITL 不比現行版本差。
+
+## §19 單次共識版 smoke 結果（job 977535，13 分，約 11 SU）—— **過關條件 1–3 全部成立；共識成本未達預期（只報項）**
+
+| 過關條件 | 結果 |
+|---|---|
+| 1 `mg_gate2.py` v3b（warm=64、solo=64、r3.5=300） | **GATE2 PASS，0 failed**（0 不一致、0 CROSS、P 走 multimem bypass、不碰 fusion workspace） |
+| 2 `mg_snap.py` S1 每圈共識次數 | **r0／r1 全部 11 個視窗 = 1.000** |
+| 3 `mg_snap.py` S2 solo 64 bs=1 pdgo＝mixed | **64/64 相同** |
+
+只報（性能，(c) r3.5 × 300，n=1）：pdgo TPOT 7.49 ms、P99 ITL 20.68 ms（前一版 977128：7.53／21.53）→ **不比前一版差**（差距在 n=1 雜訊內，不寫「變好」）。
+mixed 對照 9.06／52.53（977128：9.05／52.47），兩趟 mixed 幾乎相同 → 節點狀態可比。
+
+**共識成本：預期 ≤2.5%，實測 checker 總計 6.81%（r0）／8.62%（r1），表面上和前一版 6.3–8.2% 一樣 → 預期落空。** 0 SU 拆帳（兩趟的 agree.jsonl）：
+- checker 的「負載窗」是「每 decode step ≤2 圈」的視窗，**兩趟挑到的視窗不同**（977128 2/8 個、step 7.1 ms；977535 4/11 個、含 3 個 step 4.1 ms 的視窗），百分比的分母不同，**不能直接比**。
+- 用**同一階段的對齊視窗**比（r3.5 負載段，step 6.5–7.4 ms、每 step 1 圈；977128 第 5–6 窗 vs 977535 第 8–9 窗）【已證】：
+
+  | | 977128（2 次/圈） | 977535（1 次/圈） | 變化 |
+  |---|---|---|---|
+  | r0 每 decode step 共識 µs | 455／441 | 316／293 | −32% |
+  | r1 每 decode step 共識 µs | 607／571 | 427／404 | −30% |
+  | r0 佔 step 間隔 | 6.1–6.4% | 4.4–4.5% | |
+  | r1 佔 step 間隔 | 8.2–8.3% | 6.0–6.3% | |
+
+- 閒置視窗（兩 rank 都在空轉）每圈共識：977128 138／189 µs（2 次）、977535 128／173 µs（1 次）→ **第二次呼叫本來就只要 10–20 µs，單次 gloo MIN 的地板約 110–130 µs**【已證】。
+  負載窗每次 290–430 µs，是地板的 2.5–3 倍：多出來的是**等待**（rank 間到達時間差，或 P 執行緒持有 GIL 時 gloo 返回後拿不回 GIL）【推論，未拆】。
+  r1 一致比 r0 高約 30%（每個視窗都是）【已證】，原因未拆。
+- 結論：單次共識交付的是「每圈 1 次共識＋正確性」與**對齊視窗 −30% 的共識時間**，**不是預期的 ≤2.5%**；剩下的主要是等待而非呼叫次數。
+  共識時間是 CPU 端時間，與 GPU 執行重疊多少未量；r3.5 TPOT 沒有變化（7.53→7.49，n=1），所以它對服務指標的增量未證實【推論】。
+  要再降需要換機制（例如把共識移出關鍵路徑、改用 GPU 端 flag 或共享記憶體取代 gloo），不在本關範圍。
+- 覆蓋缺口：這趟 smoke 沒有記錄 `mid`（pipeline 中段）與 `dfr_n > 0`（延後釋放）是否真的觸發過；第 4 關的高負載是它們第一次在 GPU 上被大量走到（S1／0 不一致仍要在第 4 關每臂檢查）。
+
+### 第 4 關計畫（草案，**未投遞**：green ctx 臂需要裁定）
+- 臂（全部 TP2、fusion 依臂設定）：
+  1. `mixed4096_p256`（fusion 關）
+  2. `pdpriogo_…`（PRIO、單次共識版 pyhook46v3、fusion 關）
+  3. `mixed4096_p256`＋fusion 開（參考臂；`SRV_XARGS` 在 jsrv46 是 job 全域，要改成逐臂設定，dry-run 後 grep 每臂 `args:` 行：此臂有 "FlashInfer AllReduce Fusion enabled"、其他三臂沒有）
+  4. 真切 green ctx 的 PD 臂（對上 P1 的 `pdspread40go`）—— 見下方可行性
+- 負載：(a) 8 12 16 20 24 28 32 × 1000、(c) 2 3 4 5 6 7 8 × 600；score_multi v1 @90／@99，k=3。
+- 量測：每 rank step 時間差（E7）、D all-reduce probe 增量（E5，P in-flight vs no-P）。
+- 有效條件（每臂）：0 rank 不一致、pdgo 類每圈共識 = 1.000、0 CROSS；任一不成立該臂作廢。
+- 槽位：4 GPU 兩個 TP2 槽並行前要確認 `taskset` 切出的 CPU 不重疊且核數 ≥ smoke 時的核數；否則四臂串行（CPU 競爭會污染要量的 E7）。
+- SU：每臂每 rep 約 25 分（(a) 約 430 s＋(c) 約 730 s＋啟動／排空），4 臂 × 3 rep ≈ 5 h × billing 10 ≈ **250 SU**；上限給 6.5 h ⇒ 最壞約 325 SU。今日已用約 750 ⇒ 最壞約 1,075 < 2,400。
+- **green ctx 臂可行性**：pyhook41 註解寫「OVERLAP requires PRIO」，但 P1 的 `pdspread40go`／`pddyn`（pyhook8）就是 `VP_PDMUX_LAYOUT`＋`OVERLAP=1`、**沒有 PRIO** 在跑，且 pyhook16 起 overlap 迴圈有 `set_dec`（forward_stream 跟著 stream group 切換，專為分區 layout 設計）→ 這句註解看起來只是指 PRIO 的串流建立分支，**不是硬限制**【推論，未在 TP2 跑過】。
+  缺口：`adjust_stream_groups` 的選擇沒有進共識快照（PRIO 下所有 group 都是 132／132，無影響；green ctx 下兩 rank 可能在同一圈選到不同分區 —— 只影響 SM 分配與時間，不改 collective 次序與數值【推論】），以及 custom all-reduce 在 decode 分區內跨 GPU 自旋等待的 hang 風險未驗。
+  建議：先跑一個 TP2 `pdspread40go`（pyhook46v3）的 gate2 型 smoke（約 15 SU，條件同 §18 的 1–3＋該臂 green ctx 分區確實生效），過了再把它和另外三臂放進同一個第 4 關 job（不要拆開投，免得 green ctx 臂落在不同節點／時段而要重跑對照）。

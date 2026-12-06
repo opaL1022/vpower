@@ -208,7 +208,7 @@ for arm in $ARMS; do
   BENCH_K=0
   envp="X=1"; extra=""; base=${arm%_r2}; ov=""; v3=""
   tpx=""; tpenv=""; case $base in *_t1) base=${base%_t1}; tpx="--tp-size 1"; tpenv="CUDA_VISIBLE_DEVICES=$G0";; esac   # jsrv46
-  xa="${SRV_XARGS:-}"; case $base in *_fuse) base=${base%_fuse}; xa="";; esac   # jsrv47: _fuse = this arm without SRV_XARGS (FlashInfer AR fusion left at SGLang's default)
+  fzx="${SRV_XARGS:-}"; case $base in *_fuse) base=${base%_fuse}; fzx="";; esac   # jsrv47: _fuse = this arm without SRV_XARGS (FlashInfer AR fusion left at SGLang's default)
   # prefill-share knobs (pyhook17): trailing _kBeq/_kBgt (boost), _kY<k> (yield every k decode steps), _kT<q> (trigger);
   # P6 (pyhook18): _kP (on), _kA<alpha>, _kS1 (shrink chunk to the TBT budget); thresholds from VP_P6_TTFT_MS / VP_P6_TBT_MS (pack line)
   kn=""; PGBS_ARM=""; spx=""
@@ -254,7 +254,7 @@ for arm in $ARMS; do
   [ "${PFLOG:-0}" = 1 ] && envp="$envp VP_PFLOG=$OUT/$arm.pf.csv"
   envp="$envp VP_PD_ADAPT_LOG=$OUT/$arm.adapt.csv VP_TP2_LOG=$OUT/$arm $tpenv"
   echo "== arm $arm $(date +%T) $(nvidia-smi -i ${CUDA_VISIBLE_DEVICES:-0} --query-gpu=temperature.gpu,clocks_event_reasons.active --format=csv,noheader)"
-  extra="$extra $ov $pg $fi $spx $tpx $xa"   # jsrv46: SRV_XARGS = extra server args for every arm (P2 design 10)
+  extra="$extra $ov $pg $fi $spx $tpx $fzx"   # jsrv46: SRV_XARGS = extra server args for every arm (P2 design 10)
   echo "   env: $envp  args: $BASE $extra  (taskset -c $SRV)" | sed "s#$HOME#~#g"
   NSL=""; [ "${NSYS:-0}" = 1 ] && { NSS="vp${SLURM_JOB_ID}${SUBID:-}${arm//[^a-z0-9]/}"; NSL="nsys launch --session-new=$NSS --trace=cuda --cuda-graph-trace=node --wait=all"; }
   npd=0; case $base in npd*) npd=1;; esac

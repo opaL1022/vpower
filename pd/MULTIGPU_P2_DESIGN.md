@@ -703,3 +703,7 @@ smoke：`jobs/mg_p2g1.job.sh`（TAG mgg1，臂 `mixed4096_p256`＋`pdspread40go_
   5. 兩個 pd 臂每個 workload 的 D 探針「有 P」「沒 P」各 ≥30 筆。
 - 只報：E5（D 探針增量，有 P − 沒 P 的 p50）、E6（每 step 分攤共識佔比）、E7（兩 rank 同一步 GPU 時間差 p50／p90）、等待拆帳（peer_late／post／誰晚到）、S2（跨槽 solo 文字，不同 GPU 對）、E8 方向。
 - 時間／SU：每槽約 65–75 分（2 臂 ×〔(a) 約 430 s＋(c) 約 730 s＋兩次啟動／warm／solo〕），上限 1 h 50 m；billing 20 ⇒ 預估約 110–125 SU，最壞約 183 SU。今日已用 761 SU（sacct）⇒ 最壞約 944 < 2,400。
+
+### 第 4 關第一次投遞 977632 —— 作廢（腳本缺陷），已修正重投
+- 槽 B 兩個 pd 臂 server 啟動即失敗（`unrecognized arguments: 4`）：jsrv47 新加的逐臂變數 `xa` 與既有 `_kX<n>` 旋鈕處理的 `xa=${t#X}` 同名，pd 臂的 server 參數尾巴變成 "4"（同時也漏掉 fusion 關閉旗標）。mixed 臂（無 `_kX`）不受影響。
+- 約 4 分鐘就 scancel（約 7 SU）；變數改名 `fzx`，並以離線 dry-run（抽出 jsrv47 的臂解析段落、印出四臂實際 server 參數）確認：mixed／pdgo／green ctx 三臂帶 `--enforce-disable-flashinfer-allreduce-fusion`、`_fuse` 臂不帶、沒有殘留數字參數。登記內容不變，重投。

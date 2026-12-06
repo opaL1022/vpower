@@ -5,7 +5,8 @@ Communicators: sglang PyNcclCommunicator (NCCL kernels on the *current* stream, 
 (ops.all_reduce on the current stream). torch.distributed NCCL is NOT used for timing (it runs on its own internal stream and
 would ignore the partition). Two of each (P and D), like pdmux's duplicated prefill TP group.
 Partitions: sgl_kernel.spatial.create_greenctx_stream_by_value(a, b) -> (stream with a SMs, stream with b SMs).
-Timing: one CUDA event pair per operation on the stream it runs on; p50 / p90 over N ops; each rank measures, the record keeps
+Timing: a ~30 ms spin kernel first on each stream (all ops queued before the GPU reaches them), then one CUDA event pair per
+operation on the stream it runs on; p50 / p90 over N ops; each rank measures, the record keeps
 the max over ranks of each statistic. A watchdog exits the process if one configuration hangs (pre-registered hang check).
 Parts:
   i   : latency vs partition SMs, message sizes D (bs x 2048 x 2 B) and P (chunk x 2048 x 2 B), pynccl and CA (<= CA max)
@@ -30,7 +31,14 @@ def main():
     gP = dist.new_group(backend="gloo"); gD = dist.new_group(backend="gloo")
     ncP = PyNcclCommunicator(gP, dev); ncD = PyNcclCommunicator(gD, dev)
     ncP.disabled = False; ncD.disabled = False   # sglang leaves pynccl disabled after init (GroupCoordinator / pdmux enable it)
-    caP = CustomAllreduce(gP, dev); caD = CustomAllreduce(gD, dev)
+    try:   # CustomAllreduce's p2p check needs sglang's world group
+        from sglang.srt.distributed.parallel_state import init_distributed_environment
+        init_distributed_environment(world_size=ws, rank=rank, local_rank=rank, backend="gloo")
+        caP = CustomAllreduce(gP, dev); caD = CustomAllreduce(gD, dev)
+    except Exception as e:
+        print(f"[rank {rank}] CustomAllreduce unavailable ({e!r}); pynccl only", flush=True)
+        class _Off: disabled = True; max_size = 0
+        caP = caD = _Off()
     tot = spatial.get_sm_available(rank)
     out = open(OUT, "a") if rank == 0 else None
     prog = {"t": time.time(), "cfg": "init"}
@@ -62,9 +70,14 @@ def main():
             return comm_ca.custom_all_reduce(x)
         comm_nc.all_reduce(x); return x
 
+    SLEEP = int(float(os.environ.get("MB_SLEEP_CYC", "6e7")))   # ~30 ms at 1.98 GHz: the GPU waits while Python enqueues all ops
+
     def timed(stream, fn, n):
+        # a spin kernel first, so every op is already queued when the GPU reaches it: the event pair then measures GPU execution,
+        # not the Python launch gap (976897: small messages floored at ~25 us = launch bound without this)
         ev = [(torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)) for _ in range(n)]
         with torch.cuda.stream(stream):
+            torch.cuda._sleep(SLEEP)
             for a, b in ev:
                 a.record(); fn(); b.record()
         return ev

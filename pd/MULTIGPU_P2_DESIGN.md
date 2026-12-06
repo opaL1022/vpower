@@ -501,3 +501,39 @@ job 977128（COMPLETED，10:48 → 約 9.0 SU）。結果 `results/mg/p2s4_97712
 **協調者裁定（12-06）**：第 2 關算過關。兩個缺陷是檢查器本身的 bug（安裝訊息含關鍵字、在空操作函式入口計數），不是放寬條件；
 實質證據成立（0 不一致、17,639 步超過前兩次失敗點約第 12,010 批、P 只走 fallback、共享資源 0 碰觸）。本節的 PASS 是**事後修正檢查器**後的結果。
 → 進第 3 關（§5 登記判準：pdgo 落在 TP2 mixed 自身重跑差異範圍內，TP1 只報），job `jobs/mg_p2n.job.sh`（fusion 兩臂關、pyhook46v2 v3b）。
+
+## §15 第 3 關（數值，job 977167）—— **依登記判準 FAIL，停下回報**
+
+job 977167（COMPLETED，18:02 → 約 15 SU）。結果 `results/mg/p2n_977167/`。四臂所有階段 rc=0；四臂 server log 0 行 RANK MISMATCH／CROSS:／Traceback／HANG。
+
+登記判準（§5，`mg_gate3.py`，(a) r4 × 300、greedy、同一組 prompt）：
+| 比較 | 逐 request 文字完全相同比例 f |
+|---|---|
+| TP2 mixed vs TP2 mixed 重跑（雜訊基準） | 0.623 → 95% 下緣 0.569 |
+| TP2 pdgo vs TP2 mixed | **0.367** |
+| TP2 pdgo vs TP2 mixed 重跑 | **0.363** |
+| 退化輸出數（zlib 比 <0.15）mixed／mixed_r2／pdgo | 122／119／124（pdgo ≤ max＋0 不成立：124 > 122） |
+| 只報：TP2 mixed vs TP1 mixed；TP2 pdgo vs TP1 mixed | 0.123；0.127 |
+第一個分歧位置中位數：mixed vs 重跑 160 字元；pdgo vs mixed 87 字元。→ **GATE3 FAIL**（兩條都不成立；退化數差 2 筆，在 n=300 的二項雜訊內，但登記寫的是 ≤，字面不成立）。
+
+補充判讀（同一 job 已有的 solo／warm 文字，0 SU，**不是登記判準**）【已證】：
+| 階段 | mixed vs 重跑 | pdgo vs mixed | TP1 vs mixed |
+|---|---|---|---|
+| solo（16 個 request 依序單獨送，bs=1） | 16/16 | **16/16 完全相同** | 2/16 |
+| warm（64 個同時送，批次組成由排程器決定、與到達時間無關） | 64/64 | 10/64 | 7/64 |
+| r4（Poisson 到達） | 0.623 | 0.367 | 0.123 |
+
+解讀【推論】：
+- **沒有批次組成差異時（solo），pdgo 和 mixed 逐字相同**：P 執行緒的計算路徑（P group 的通訊、prefill graph、router、multimem bypass）在數值上和 mixed 一致，沒有看到錯誤計算的跡象。
+- warm 階段 mixed 自己重跑 64/64 相同，但 pdgo 只有 10/64：64 個 request 同時到達時，兩種排程器**確定性地**組出不同的批次（mixed 把 prefill chunk 和 decode 混在同一批，pdgo 分開跑），
+  不同批次大小走不同的 GEMM／attention 分塊，捨入不同，greedy 文字就分岔。這是排程器改變批次組成的固有效果，不是雜訊、也不是錯誤。
+- 所以登記判準「pdgo 落在 mixed 自身重跑差異範圍內」把「排程器改變批次組成」和「數值錯誤」混在一起：mixed 重跑的差異只來自到達時間的抖動，
+  pdgo 另外多了一個確定性的批次組成差異，即使計算完全正確也預期會低於雜訊基準。這是我登記判準時的設計錯誤（§3.3 當時只想到加法順序）。
+
+建議（**未投遞，等裁定**）：
+1. 把第 3 關改成兩部分（重新登記，然後重跑或沿用本趟資料）：
+   - **計算正確性**：bs=1 的逐字一致（solo，n 擴大到例如 64 個 request，兩臂必須 100% 相同）——本趟 16/16 已成立；
+   - **批次組成效應的參照**：TP1 下 pdgo vs TP1 mixed 的 f（同 workload、同 prompt）。TP1 沒有任何 TP 通訊問題，它的 f 就是「排程器不同」本身造成的分岔程度；
+     判準改成 TP2 的 f(pdgo, mixed) ≥ TP1 的 f(pdgo, mixed) − 1.96·SE（兩者的批次組成效應應同量級）。需要補一臂 TP1 pdgo（約 5 分鐘、約 5 SU）。
+   - **輸出品質**：退化輸出數改成二項檢定（差異在 95% 區間內），或另加一個有標準答案的小型準確率測驗（例如 GSM8K 200 題）兩臂對照。
+2. 照規則先不上單次共識版。

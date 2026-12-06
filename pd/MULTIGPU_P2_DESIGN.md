@@ -395,3 +395,39 @@ fusion 的 workspace 是行程全域、依角色取用（§10），P 與 D 兩�
 
 **過關條件**＝§8 的 1–7 條，其中第 7 條改為：兩臂 log 都**沒有** `FlashInfer AllReduce Fusion enabled`（並應出現 `forcibly disabled`）。
 加上這個參數後，§8 第 4 條的「decode graph capture 的通訊器層級呼叫可見」應該成立；若仍不成立，代表還有別的旁路，停下回報。
+
+## §12 第 2 關重跑 2（fusion 關閉，job 977065）—— **FAIL：RANK MISMATCH 重現，ring dump 定位到 logits all-gather**
+
+job 977065（billing 10，11:02 → 約 9.2 SU）。結果 `results/mg/p2s3_977065/`（含兩個 rank 的 `mism.json`）。`mg_gate2.py`：FAIL 2 條（第 1、2 條）。
+- 已解決的部分：fusion 已確實關閉（log `forcibly disabled`）；**第 4 條覆蓋檢查這次通過**（decode graph capture 的 collective 在通訊器層級可見、擁有者 `tp:0`、P flag 0），第 7 條通過。
+- **pdgo r3.5 中途 `RANK MISMATCH at scheduler batch 12100: membership same, tokens DIFF`**。
+
+### ring dump 分析【已證】
+- 第一個不一致的主執行緒批次是 **12010**（decode，兩 rank 的 `iters`、`calls`、`dec_idx`、D cpu_group 呼叫數、可用 KV 全部相同 → 排程完全同步）。
+- 8 個 request 中只有 1 個不同：rid `49d7…`，輸出長度 1（剛 merge 進來的第一個 token），**rank0 的第一個 token＝12、rank1＝264**。
+  這個 token 是 prefill（worker 批次 11998，單一 request）產生的。
+- 之後的 token 兩 rank 相同（16、14、17、…）。這符合 TP 的行為：decode 時兩個 rank 的 logits 經 all-reduce／all-gather 後必然相同，
+  所以「第一個 token 不同」不會傳成後續 token 不同，但兩個 rank 餵進 embedding 的 token 不同，模型狀態已經錯了。
+- 所以不是合併時機、KV 釋放、adaptive chunk、aging 這類排程決定（成員流相同、排程計數相同），而是 **prefill 那一步產生的 token 在兩個 rank 不同**。
+
+### 機制（讀 SGLang 原始碼）【已證路徑，因果為強推論】
+- `layers/logits_processor.py`：TP 的 logits all-gather 走 `self._logits_gatherer`＝`triton_symm_mem_ag.MultimemAllGatherer`。
+  它在第一次 eager 呼叫時用**當時的** `get_tp_group().device_group` 建一份 symmetric-memory buffer，**之後整個行程共用**；
+  單節點時一律啟用，沒有開關。docstring 明寫 `skip_entry_sync=True` 只有在「兩次呼叫之間有跨 rank 同步」時才安全。
+- prefill 只 gather 每個 request 最後一個位置的 logits（列數＝request 數，遠小於 max_tokens），所以 P 執行緒的 prefill 也走這個 multimem 路徑，
+  和 D 執行緒的 decode **同時寫同一份 symmetric buffer**，而且 entry sync 被跳過 → gather 回來的 logits 錯 → 兩 rank argmax 不同。
+- 這和 §10 是同一類問題：**router 只管 `GroupCoordinator`，SGLang 裡還有在初始化時綁定、行程全域的通訊資源**。
+  已查過的其他候選：sampler 的 `tp_sync_group`（init 時綁 D，只有 `SYNC_TOKEN_IDS_ACROSS_TP` 或 grammar 時才用，本組態不用）；
+  fused MoE 層每次呼叫都取 `get_tp_group()`（經 router，沒問題）。
+
+### 修正提案（**未實作，等裁定**）
+- **A（建議）**：pyhook46 包 `MultimemAllGatherer.__call__`，P 執行緒（`is_p()`）直接走它自己的 NCCL fallback
+  `tensor_model_parallel_all_gather(x, dim=-1)`（經 router → P group）；D 執行緒照舊。mixed 沒有 P 執行緒，完全不受影響。
+  這是 SGLang 自帶的 fallback，不是新機制；成本是 prefill 的 logits gather 改走 NCCL（每次 prefill 一次、資料很小）。
+- B：兩臂都停用 multimem gatherer（和 fusion 的處理一樣對稱）。SGLang 沒有開關，要 monkeypatch，且會讓 mixed 的 decode 也變慢；不建議。
+- 同理，fusion 也可以用 A 的方式只讓 P 執行緒不走 fusion、D 照舊（拿回 D 的融合收益），可在之後評估取代 §11 的「兩臂都關」。
+- 探針補一條：`MultimemAllGatherer.__call__` 與 fusion 入口也依執行緒計數，P 執行緒走到就是 CROSS（防止日後再有同類旁路）。
+- 修完重跑第 2 關（同 mg_p2s3，最壞約 33 SU）。
+
+只報：r3.5 mixed 888.8 tok/s、TTFT 147.1、TPOT 9.04、P99 ITL 52.35 ms（fusion 關閉，與開啟時 888.8／147.9／9.05／52.82 幾乎相同）。
+共識成本負載窗 5.6–7.3%（只有 1 個負載視窗，樣本少）。

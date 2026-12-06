@@ -23,7 +23,7 @@ import time
 _tl = threading.local()
 ST = {"tp": 1, "cpu": None, "rank": 0, "now": None, "router": None, "D": None, "P": None,
       # per-iteration agreement cost: current iteration accumulators and totals since the last report
-      "it_us": 0.0, "it_n": 0, "iters": 0, "hist": [], "calls": 0, "t_tick": None, "it_wall": []}
+      "it_us": 0.0, "it_n": 0, "iters": 0, "hist": [], "calls": 0, "t_tick": None, "it_wall": [], "wd": []}
 
 
 def is_p():
@@ -159,11 +159,20 @@ def snap(job, mid0, dfr_fn):
         ST["now"] = None; SN["v"] = None
         return
     L = _local(job, mid0)
-    vals = [t if ST["rank"] == 0 else float("inf")] + [1.0 if L[k] else 0.0 for k in _K] + [float(dfr_fn())]
+    # v4 (gate 4, coordinator 12-06): wait decomposition inside the same single MIN -- two more entries carry this rank's
+    # arrival time (perf_counter = CLOCK_MONOTONIC, shared by processes on one node): MIN(-t_arr) -> the last arrival,
+    # MIN(t_arr) -> the first. peer_late = last - own arrival (0 when this rank is last: waiting for the other rank);
+    # post = return - last arrival (gloo round trip + GIL re-acquire + local wake-up, after both ranks are in).
+    dfr = float(dfr_fn())
+    t_arr = time.perf_counter()
+    vals = [t if ST["rank"] == 0 else float("inf")] + [1.0 if L[k] else 0.0 for k in _K] + [dfr, -t_arr, t_arr]
     r = _coll(vals)
+    t_ret = time.perf_counter()
+    last = -r[-2]
+    ST["wd"].append(((last - t_arr) * 1e6, (t_ret - last) * 1e6, 1 if last <= t_arr else 0, (t_arr - t) * 1e6))
     ST["now"] = r[0]
     SN["v"] = {k: r[1 + i] > 0.5 for i, k in enumerate(_K)}
-    SN["dfr"] = int(r[-1])
+    SN["dfr"] = int(r[-3])
 
 
 def sg(kind, obj):
@@ -250,6 +259,12 @@ def forbid_tp(cond, what):
 def take_hist():
     h = ST["hist"]; ST["hist"] = []
     return h
+
+
+def take_wd():
+    """v4: per-agreement (peer_late_us, post_us, this_rank_last, pre_us) since the last call"""
+    w = ST["wd"]; ST["wd"] = []
+    return w
 
 
 # ---------------------------------------------------------------- process-global comm resources (design 12-13)

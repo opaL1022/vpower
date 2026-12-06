@@ -289,6 +289,26 @@ def patch_scheduler(mod):
         return o(self, batch, *a, **k)
     cls.run_batch = run_batch
     _log(f"Scheduler.run_batch: rank check every {CHECK_EVERY} scheduler batches, heartbeat")
+    # v4: every stream-group choice (green-ctx layouts pick the SM partition here) -> <arm>.r<k>.sidx.csv, compared across
+    # ranks offline (its inputs -- running batch, split_prefill_batch -- are meant to be rank-consistent already).
+    oa = getattr(cls, "adjust_stream_groups", None)
+    if oa is not None:
+        def adjust_stream_groups(self, *a, **k):
+            r = oa(self, *a, **k)
+            try:
+                rb = k.get("running_batch", a[0] if a else None)
+                bs = 0 if rb is None or rb.is_empty() else rb.batch_size()
+                with S["lock"]:
+                    if S.get("sidx_f") is None and PFX:
+                        S["sidx_f"] = _open("sidx.csv", "n,thread,sidx,bs,split\n")
+                    S["sidx_n"] = S.get("sidx_n", 0) + 1
+                    if S.get("sidx_f") is not None:
+                        S["sidx_f"].write(f"{S['sidx_n']},{_tkind()},{r[0]},{bs},{1 if self.split_prefill_batch else 0}\n")
+            except Exception as e:
+                _log(f"sidx log failed {e!r}")
+            return r
+        cls.adjust_stream_groups = adjust_stream_groups
+        _log("Scheduler.adjust_stream_groups: logged per call (sidx.csv)")
 
 
 # ---------------------------------------------------------------- CPU (gloo) group usage (v2)
@@ -441,6 +461,13 @@ def _report():
         if nd > 1:
             rec["agree_us_per_dec_step"] = rec["agree_us_total"] / nd
             rec["agree_share_of_dec_step"] = rec["agree_us_per_dec_step"] / step
+    wd = _t2.take_wd()   # v4: agreement wait decomposition (gate 4)
+    if wd:
+        n = len(wd)
+        pl = sorted(x[0] for x in wd); po = sorted(x[1] for x in wd)
+        rec.update(wd_n=n, peer_late_us_total=sum(pl), post_us_total=sum(po), peer_late_us_p50=pl[n // 2], peer_late_us_p90=pl[int(0.9 * n)],
+                   post_us_p50=po[n // 2], post_us_p90=po[int(0.9 * n)], last_arrival_share=sum(x[2] for x in wd) / n,
+                   pre_us_mean=sum(x[3] for x in wd) / n)
     if S["agree_f"] is None and PFX:
         S["agree_f"] = _open("agree.jsonl", "")
     if S["agree_f"] is not None:

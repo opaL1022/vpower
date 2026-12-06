@@ -639,3 +639,26 @@ mixed 對照 9.06／52.53（977128：9.05／52.47），兩趟 mixed 幾乎相同
 - **green ctx 臂可行性**：pyhook41 註解寫「OVERLAP requires PRIO」，但 P1 的 `pdspread40go`／`pddyn`（pyhook8）就是 `VP_PDMUX_LAYOUT`＋`OVERLAP=1`、**沒有 PRIO** 在跑，且 pyhook16 起 overlap 迴圈有 `set_dec`（forward_stream 跟著 stream group 切換，專為分區 layout 設計）→ 這句註解看起來只是指 PRIO 的串流建立分支，**不是硬限制**【推論，未在 TP2 跑過】。
   缺口：`adjust_stream_groups` 的選擇沒有進共識快照（PRIO 下所有 group 都是 132／132，無影響；green ctx 下兩 rank 可能在同一圈選到不同分區 —— 只影響 SM 分配與時間，不改 collective 次序與數值【推論】），以及 custom all-reduce 在 decode 分區內跨 GPU 自旋等待的 hang 風險未驗。
   建議：先跑一個 TP2 `pdspread40go`（pyhook46v3）的 gate2 型 smoke（約 15 SU，條件同 §18 的 1–3＋該臂 green ctx 分區確實生效），過了再把它和另外三臂放進同一個第 4 關 job（不要拆開投，免得 green ctx 臂落在不同節點／時段而要重跑對照）。
+
+## §20 協調者裁定（12-06）＋ green ctx TP2 smoke 的過關條件（投遞前寫下）
+
+裁定：共識成本接受（−30%、每圈 1 次、正確）；剩下的「等待」是 G2（跨 rank 到達時間差）的量測對象，第 4 關要拆成「對方 rank 晚到」與「本 rank GIL／本地延遲」兩部分，不換機制。
+先跑 TP2 `pdspread40go` smoke；stream group 選擇若需一致，併進同一次共識向量（不加新呼叫）。
+
+hook v4（遠端 `pyhook46v4/`，ph41t.py／sitecustomize.py 與 v3 相同；只改 tp2_route.py、tp2_probe.py）：
+- **等待拆帳**（同一次 gloo MIN，向量多兩格：−到達時間、到達時間；perf_counter＝CLOCK_MONOTONIC，同節點跨行程可比）：
+  `peer_late`＝最後到達時間 − 本 rank 到達時間（本 rank 最後到時為 0）＝**等對方**；`post`＝返回 − 最後到達＝**gloo 來回＋GIL 取回＋本地喚醒**；另記本 rank 最後到的比例、圈頭到共識前的本地時間。寫進 agree.jsonl（`peer_late_us_*`、`post_us_*`、`last_arrival_share`、`pre_us_mean`）。
+  0 SU 驗證（nano4 登入節點，`src/pyhook46/sim_wd.py`：rank 1 每圈先睡 2 ms）：rank 0 peer_late p50 2059 µs、rank 1 0 µs，last-arrival 0.00／1.00，post 約 115 µs（＝閒置地板）→ PASS。
+  `sim_snap.py` 用 v4 重跑：PASS（每圈 1 次共識、決策相同）；負對照 3/3 FAIL（照預期）。
+- **stream group 紀錄**：包 `Scheduler.adjust_stream_groups`，每次呼叫寫 `<arm>.r<k>.sidx.csv`（n, thread, sidx, decode bs, split_prefill_batch 有無）。
+  讀碼【已證】：SGLang 的選擇只看 `running_batch` 是否空、其 batch size、`split_prefill_batch` 是否存在；pyhook41 只在「建立 prefill」與「merge」兩處呼叫，這兩個決策點已由快照決定 → 輸入本來就兩 rank 一致，**先不加進共識向量**，改用 sidx.csv 逐筆比對證實；若不一致（G2 FAIL）就停下，下一版把 sidx 併進同一次 MIN。
+
+smoke：`jobs/mg_p2g1.job.sh`（TAG mgg1，臂 `mixed4096_p256`＋`pdspread40go_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC`；與 mg_p2s5 同設定：fusion 兩臂關、(c) r3.5 × 300、solo 64、KEEPTEXT、VP_TP2_CHECK_EXIT／HANG_EXIT＝不一致或 60 s 停滯即殺），2 GPU、上限 45 分、最壞約 38 SU。
+過關條件（任一不成立就停；臂名代入 green ctx 臂）：
+1. `mg_gate2.py`（warm=64、solo=64、r3.5=300）全部通過。
+2. `mg_snap.py` S1：每圈共識 = 1.000（兩 rank 全部視窗）。
+3. `mg_snap.py` S2：solo 64（bs=1）green ctx 臂與 mixed 文字 64/64 相同。
+4. `mg_gc.py` G1 分區生效：兩 rank 都建出 spread40（decode 40 SM）、實測 decode stream 跑在 40 個與 prefill 不重疊的 SM、sm_counts 含 (92, 40)。
+5. `mg_gc.py` G2：sidx 序列兩 rank 逐筆相同（每個 thread），且 split group（sidx 1）有被用到。
+6. `mg_gc.py` G3（CA 不 hang 守門）：所有 bench 階段 rc=0、無 HANG 行（60 s watchdog＋SRV_TO／BTO timeout 已開）。
+只報：等待拆帳（peer_late／post，兩 rank、負載窗）；r3.5 TPOT／P99 ITL 對照 TP2 pdgo（977535：7.49／20.68）。

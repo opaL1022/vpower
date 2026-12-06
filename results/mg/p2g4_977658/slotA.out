@@ -1,0 +1,42 @@
+== slot A wl a start 12:21:01
+==== jsrvm2: wl a lrates  rates 8 12 16 20 24 28 32 12:21:01
+== node 25a-hgpn015 2026-12-06T12:21:01+08:00 port 23160 model /work/$USER/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=a in=2048 out=256 arms=mixed4096_p256 mixed4096_p256_fuse rates=8 12 16 20 24 28 32 nreq=1000 moecfg=/work/$USER/vp/moecfg_tuned
+NVIDIA H200, 40, 80.16 W, 345 MHz, 0x0000000000000001
+NVIDIA H200, 40, 81.38 W, 345 MHz, 0x0000000000000001
+== health2: 0,0x0000000000000001,40,80.11,1.396,1440,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+== health2: 1,0x0000000000000001,40,81.40,1.410,1455,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+   60 s load clock 1455 MHz (record only)
+== decode-attention gate 12:22:07
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.000668449210934341, "max_rel_graph": 0.000668449210934341, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0005924170836806297, "max_rel_graph": 0.0005924170836806297, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0006067961221560836, "max_rel_graph": 0.0005813953466713428, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 0,1,2,3,4,5,6,7 | client 8,9 ; triton 3.7.1
+== arm mixed4096_p256 12:22:13 43, 0x0000000000000000
+41, 0x0000000000000001
+   env: X=1 PYTHONPATH=/work/$USER/vp/pyhook46v4  VP_PD_ADAPT_LOG=/work/$USER/vp/mgg4a1_977658_A/mixed4096_p256.adapt.csv VP_TP2_LOG=/work/$USER/vp/mgg4a1_977658_A/mixed4096_p256   args: --model-path /work/$USER/models/Qwen3-30B-A3B-Instruct-2507-FP8 --tp-size 2 --host 127.0.0.1 --port 23160 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size 4096 --enable-mixed-chunk  --page-size 256    --enforce-disable-flashinfer-allreduce-fusion  (taskset -c 0,1,2,3,4,5,6,7)
+   healthy=1 after ~123 s
+   mixed4096_p256.warm uses prompt slice k0
+   mixed4096_p256.warm rc=0 12:24:37 Output token throughput (tok/s)=4590.90 Median TTFT (ms)=755.22 Median TPOT (ms)=10.55 P99 ITL (ms)=41.69 
+   mixed4096_p256.solo uses prompt slice k1
+   mixed4096_p256.solo rc=0 12:25:55 Output token throughput (tok/s)=277.29 Median TTFT (ms)=32.57 Median TPOT (ms)=3.49 P99 ITL (ms)=3.69 
+   mixed4096_p256.r8 uses prompt slice k2
+   mixed4096_p256.r8 rc=0 12:28:24 Output token throughput (tok/s)=2016.62 Median TTFT (ms)=40.62 Median TPOT (ms)=7.31 P99 ITL (ms)=24.14 
+   mixed4096_p256.r12 uses prompt slice k3
+   mixed4096_p256.r12 rc=0 12:30:08 Output token throughput (tok/s)=3154.24 Median TTFT (ms)=44.08 Median TPOT (ms)=9.70 P99 ITL (ms)=26.71 
+   mixed4096_p256.r16 uses prompt slice k4
+   mixed4096_p256.r16 rc=0 12:31:32 Output token throughput (tok/s)=4079.13 Median TTFT (ms)=49.50 Median TPOT (ms)=11.63 P99 ITL (ms)=39.57 
+   mixed4096_p256.r20 uses prompt slice k5
+   mixed4096_p256.r20 rc=0 12:32:48 Output token throughput (tok/s)=4883.46 Median TTFT (ms)=60.80 Median TPOT (ms)=14.53 P99 ITL (ms)=41.29 
+   mixed4096_p256.r24 uses prompt slice k6
+   mixed4096_p256.r24 rc=0 12:33:55 Output token throughput (tok/s)=5841.04 Median TTFT (ms)=71.10 Median TPOT (ms)=17.62 P99 ITL (ms)=43.65 
+   mixed4096_p256.r28 uses prompt slice k7
+   mixed4096_p256.r28 rc=0 12:34:55 Output token throughput (tok/s)=6830.23 Median TTFT (ms)=102.26 Median TPOT (ms)=25.35 P99 ITL (ms)=50.99 
+   mixed4096_p256.r32 uses prompt slice k8
+   mixed4096_p256.r32 rc=0 12:35:54 Output token throughput (tok/s)=7189.46 Median TTFT (ms)=356.67 Median TPOT (ms)=32.72 P99 ITL (ms)=55.64 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"51ff377eecbf459b
+   moecfg: Config file not found at /work/$USER/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+== arm mixed4096_p256_fuse 12:36:02 41, 0x0000000000000001
+41, 0x0000000000000001
+   env: X=1 PYTHONPATH=/work/$USER/vp/pyhook46v4  VP_PD_ADAPT_LOG=/work/$USER/vp/mgg4a1_977658_A/mixed4096_p256_fuse.adapt.csv VP_TP2_LOG=/work/$USER/vp/mgg4a1_977658_A/mixed4096_p256_fuse   args: --model-path /work/$USER/models/Qwen3-30B-A3B-Instruct-2507-FP8 --tp-size 2 --host 127.0.0.1 --port 23160 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size 4096 --enable-mixed-chunk  --page-size 256      (taskset -c 0,1,2,3,4,5,6,7)

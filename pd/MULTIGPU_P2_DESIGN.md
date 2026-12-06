@@ -707,3 +707,15 @@ smoke：`jobs/mg_p2g1.job.sh`（TAG mgg1，臂 `mixed4096_p256`＋`pdspread40go_
 ### 第 4 關第一次投遞 977632 —— 作廢（腳本缺陷），已修正重投
 - 槽 B 兩個 pd 臂 server 啟動即失敗（`unrecognized arguments: 4`）：jsrv47 新加的逐臂變數 `xa` 與既有 `_kX<n>` 旋鈕處理的 `xa=${t#X}` 同名，pd 臂的 server 參數尾巴變成 "4"（同時也漏掉 fusion 關閉旗標）。mixed 臂（無 `_kX`）不受影響。
 - 約 4 分鐘就 scancel（約 7 SU）；變數改名 `fzx`，並以離線 dry-run（抽出 jsrv47 的臂解析段落、印出四臂實際 server 參數）確認：mixed／pdgo／green ctx 三臂帶 `--enforce-disable-flashinfer-allreduce-fusion`、`_fuse` 臂不帶、沒有殘留數字參數。登記內容不變，重投。
+
+## §22 第 4 關重投 977658 —— **槽 B 的 TP2 pdgo 在 (a) r28 卡死（兩 rank 同時），我於 12:36 scancel（15 分 33 秒，約 26 SU）；第 4 關未完成，未重送**
+時間線（job 12:21:01 開始）：
+- 槽 A TP2 mixed (a)：warm／solo／r8–r32 全部 rc=0（12:35:54 完成 r32），接著才要開 mixed+fusion 臂。
+- 槽 B TP2 pdgo (a)：warm／solo／r8–r24 rc=0；**r28 於 12:35:52 rc=1**。server log：`[vp_tp2p r0] HANG` 與 `[vp_tp2p r1] HANG: pending work and no scheduler batch for 62 s`，watchdog（VP_TP2_HANG_EXIT）把 server 殺掉 → bench 連線失敗。
+- 卡死前 rank check 594 次比對、**0 不一致**；每圈共識 1.000 → 不是兩 rank 決策分岔【已證】。
+- 卡死當下的 stack（兩 rank 一樣）【已證】：P 執行緒停在 prefill CUDA graph 的 `graph.replay()`（`forward_batch_split_prefill`）；主執行緒（decode）停在 `torch.cuda.Event.record()`（探針的 decode 計時）。兩個執行緒都卡在 CUDA API 呼叫裡、沒有在 gloo 共識裡等。
+- 判讀【推論，未證】：GPU 端跨卡死結 —— P group 與 D group 的 all-reduce（兩者 ≤32 MB 都走 custom all-reduce，自旋等待對方 GPU）在兩張卡上以不同順序被排上 GPU；PRIO 模式沒有 SM 分區，高負載時（r28：prefill 大批、decode bs 大）一邊的自旋 kernel 佔住 SM，另一邊等的 kernel 排不上去 → 兩卡互等。r24 以下沒發生、smoke（r3.5）與第 3 關（r4）沒發生，符合「負載夠高才觸發」。
+  green ctx 臂的 P、D kernel 在不重疊的 SM 上，結構上不會互搶 SM【推論】；但它在 (a) 高負載還沒跑到。
+- 我取消 job 的理由：死結是正確性問題（§20「任何一條不過就停」），剩下的臂繼續跑要再花約 150 SU，而 pdgo 這個 workload 已作廢。
+- 保留的資料（`results/mg/p2g4_977658/`）：槽 A mixed (a) 完整；槽 B pdgo (a) r8–r24。
+- 待決：要不要（1）先做 0–少量 SU 的死結重現／確認（例如 P group 改走 NCCL 不走 CA、或 PRIO 下限制 P 的 CA blocks），（2）只用 green ctx 臂做第 4 關，（3）其他。未重送。

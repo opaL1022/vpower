@@ -318,3 +318,37 @@ job 976964（25a-hgpn013，2 GPU，billing 10，15:07 → 約 12.6 SU）。結�
 只報：共識成本（負載窗口徑：每圈 ≤2 iter／decode step 的視窗）、兩臂 decode step 時間、D 探針。
 **若再出現 mismatch**：讀兩個 rank 的 `mism.json`，找第一個成員或 token 不同的批次，對照該批前後的 merge（rid 首次出現在主執行緒批次）、
 KV 釋放（可用 KV）、adaptive chunk（extend 長度）、aging（waiting queue 順序），定位是哪一個排程決定先分歧；照規則停下回報。
+
+## §9 第 2 關重跑結果（探針 v2，job 977037，2026-12-06）—— **FAIL 1 條（覆蓋檢查），停下回報**
+
+job 977037（2 GPU，billing 10，11:08 → 約 9.3 SU）。結果 `results/mg/p2s2_977037/`；`mg_gate2.py` v2：`GATE2 FAIL 1 failed`。
+
+- **過**：第 1 條（兩臂所有階段 rc=0、完成數＝送出數，pdgo r3.5 300／300）；第 2 條（0 Traceback／HANG／RANK MISMATCH／FLAG／CROSS，
+  含通訊器層級與 CPU group）；第 3 條；第 4 條的執行緒／旗標／group 一致性（50 種組合，0 錯）、main 帶 P 旗標的項目從第 1 到第 9 張表都不變、
+  worker 在通訊器層級可見（P group 的 CA）、decode group ≤1 MB 走 CA；第 5 條（pdgo 每 rank 176 次、mixed 132 次比對，**成員流與 token 流都 0 不一致**；
+  decode step 17629 行、prefill worker 批次 319 行兩 rank 完全相同）；第 6 條（prefill graph 有用）；第 7 條。
+- **不過：第 4 條新增的覆蓋檢查——decode graph capture 的 collective 在通訊器層級仍然看不到**（mixed 也一樣）。
+  兩個臂裡 `tp:0` 上被看到的只有：piecewise prefill graph 的 capture／warm-up（mixed）、D 探針本身（pdgo 88 次＝72＋16 筆探針），
+  以及 1 次無主 pynccl 呼叫。也就是 decode graph capture（36 個 bs）期間，`GroupCoordinator` 的 6 個方法與 `CustomAllReduceV2.custom_all_reduce`、
+  `PyNcclCommunicator.all_reduce／outplace_all_reduce` **一次都沒被呼叫**。沒有 `rec failed`；`enable_torch_compile`＝false、flashinfer allreduce fusion＝false；
+  `_can_use_flashinfer_allreduce` 需要 `_ENABLE_FLASHINFER_ALLREDUCE_ONLY` 才會走（未確認是否開啟）。【未定】decode 的 all-reduce 走的是哪條路徑。
+- 這條不過的意義：服務中的 pdgo 沒有任何異常（無 mismatch、無 hang、無 cross），但我們**還不能證明** decode graph 裡的 all-reduce 用的是 D group 的通訊資源
+  （P 執行緒那邊已證實只用 P group 的 CA／pynccl）。這是第 4 關前必須補上的證據。
+- 976964 的 RANK MISMATCH **這趟沒有重現**（176 次比對都一致），所以 `mism.json` 沒產生；分歧點仍未定位。不能把「沒重現」當成「已解決」。
+
+只報：
+| 量 | TP2 mixed | TP2 pdgo |
+|---|---|---|
+| warm 64：output tok/s／TPOT p50／P99 ITL | 1707.7／22.72／57.05 ms | 1554.6／18.19／27.72 ms |
+| solo 16：TTFT／TPOT | 116.12／3.74 ms | 110.51／3.76 ms |
+| r3.5：output tok/s／TTFT／TPOT／P99 ITL | 888.8／147.9／9.05／52.82 ms | 888.9／161.8／7.48／21.02 ms |
+| decode step GPU p50 | 4.6 ms | 5.2 ms |
+| D 探針 p50（沒 P／有 P） | 6.8–7.5 µs／— | 7.1 µs／11.8–12.7 µs（n=16） |
+| 共識成本（負載窗） | 0 | 515–646 µs／decode step，7.5–9.4% |
+
+建議下一步（**未投遞，等裁定**）：
+1. 0 SU：讀 SGLang decode graph capture 路徑（DecodeCudaGraphRunner.capture → model forward → Qwen3MoE 的 attention／MoE 輸出歸約），找出不經被包方法的那條。
+2. 若讀碼找不到：一趟診斷 job（2 GPU，只啟動到 decode capture 結束就退出，約 5 分鐘、約 4 SU），在 capture 期間用 `sys.setprofile` 記錄所有名稱含
+   `reduce`／`all_gather` 的 Python 呼叫與其所屬模組，直接定位。
+3. 找到後把該路徑加入通訊器層級計數，重跑本關（同 mg_p2s2，最壞約 33 SU）。976964 的分歧在這一趟一併繼續監看（ring dump 已就位）。
+4. 共識合併版（§7）照裁定等分歧點定位後再決定是否同趟上。

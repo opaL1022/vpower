@@ -15,10 +15,11 @@ umask 077
 VP_DIR="${VP_DIR:-/work/$USER/vp}"
 cd "$VP_DIR" || exit 1
 echo "== mg_p2n $(hostname) $(date -Is) CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES"
-md5sum $VP_DIR/pyhook46/*.py $VP_DIR/jsrv46.job.sh | sed "s#$HOME#~#g; s/^/   /"
-export TAG=mgn TP=2 HOOK=pyhook46 JSRV=jsrv46.job.sh WLS="a" RATES_a="4" NREQ=300 NSOLO=16
+md5sum $VP_DIR/pyhook46v2/*.py $VP_DIR/jsrv46.job.sh | sed "s#$HOME#~#g; s/^/   /"
+export TAG=mgn TP=2 HOOK=pyhook46v2 JSRV=jsrv46.job.sh WLS="a" RATES_a="4" NREQ=300 NSOLO=16
 export TEXT=1 TEXTPOOL=1 VP_DG_SMS_TABLE=1 MAXRUN=256 MOECFG=/work/$USER/vp/moecfg_tuned VP_PD_ADAPT_T=5
 export HWAIT=1500 SRV_TO=2000 BTO=900 KEEPTEXT=1 LPCHECK=0
+export SRV_XARGS="--enforce-disable-flashinfer-allreduce-fusion"
 export VP_TP2_CHECK_EXIT=1 VP_TP2_HANG_EXIT=1 VP_TP2_REPORT_S=20
 export ARMS="mixed4096_p256 mixed4096_p256_r2 pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC mixed4096_p256_t1"
 bash $VP_DIR/jsrvm2.job.sh

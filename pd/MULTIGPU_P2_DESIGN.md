@@ -379,3 +379,19 @@ job 977037（2 GPU，billing 10，11:08 → 約 9.3 SU）。結果 `results/mg/p
 - 不採用「給 P group 另建一份 workspace」：要改 SGLang 的資源管理與 router，屬新機制。
 - 第 7 條改為「兩臂 log 都沒有 `FlashInfer AllReduce Fusion enabled`」，然後重跑第 2 關（同 mg_p2s2＋上述參數，最壞約 33 SU）；
   若 976964 型的 mismatch 從此不再出現且覆蓋檢查通過，才進第 3 關。
+
+## §11 協調者裁定（12-06）與第 2 關重跑 2 的登記
+
+裁定：兩臂都加 `--enforce-disable-flashinfer-allreduce-fusion`（共用 workspace 是正確性風險，兩臂同關保持公平）。
+過第 2 關 → 照計畫進第 3 關（數值對照）→ 再下一趟上 §7 單次共識版。任何一關不過就停下回報。
+
+**待辦（記錄，不在本階段做）：替 P group 另建 FlashInfer AR fusion workspace。** 這是 TP2 同卡 PD 要拿回融合收益的前提：
+fusion 的 workspace 是行程全域、依角色取用（§10），P 與 D 兩個執行緒要各有一份（或 P 一律不走 fusion、只有 D 走），且要讓 router 決定用哪份。
+正式量測（第 4 關）時順便跑一個「TP2 mixed＋fusion（預設自動開啟）」參考臂，量 fusion 開／關對 mixed 的影響，用來估這個待辦的價值。
+目前已有的參考：fusion 開（976964／977037）的 TP2 mixed r3.5 為 888.8 tok/s、TPOT 9.05–9.08 ms、P99 ITL 52.8–53.2 ms；關閉後的數字由本趟提供。
+
+實作：`jsrv46.job.sh` 新增 `SRV_XARGS`（附加到每個臂的 server 參數），`jobs/mg_p2s3.job.sh`（TAG mgs3）＝mg_p2s2＋`SRV_XARGS="--enforce-disable-flashinfer-allreduce-fusion"`；
+第 3 關的 `mg_p2n.job.sh` 同樣加上，並改用 `pyhook46v2`。
+
+**過關條件**＝§8 的 1–7 條，其中第 7 條改為：兩臂 log 都**沒有** `FlashInfer AllReduce Fusion enabled`（並應出現 `forcibly disabled`）。
+加上這個參數後，§8 第 4 條的「decode graph capture 的通訊器層級呼叫可見」應該成立；若仍不成立，代表還有別的旁路，停下回報。

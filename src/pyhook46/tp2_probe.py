@@ -360,7 +360,7 @@ def patch_fi_fusion(mod):
                 _log(f"SHARED CROSS: thread {_tkind()} P-flag {_t2.is_p()} reached the FlashInfer fusion workspace")
         return _o(*a, **k)
     mod._get_workspace_manager = w
-    _log("FlashInfer fusion workspace entry counted (prefill-thread use = CROSS)")
+    _log("FlashInfer fusion workspace entry counted (prefill-thread use is flagged)")
 
 
 def patch_multimem_probe(mod):
@@ -379,7 +379,7 @@ def patch_multimem_probe(mod):
                 _log(f"SHARED CROSS: thread {_tkind()} P-flag {_t2.is_p()} reached the multimem symmetric buffer")
         return _o(*a, **k)
     mod.all_gather_inner = w
-    _log("MultimemAllGatherer symmetric-buffer path counted (prefill-thread use = CROSS)")
+    _log("MultimemAllGatherer symmetric-buffer path counted (prefill-thread use is flagged)")
 
 
 def patch_sampler(mod):
@@ -391,8 +391,10 @@ def patch_sampler(mod):
         return
 
     def w(self, ids, info, _o=o):
-        key = ("sampler_sync", _tkind(), _t2.is_p())
-        S["shared"][key] += 1
+        # v3b: count only calls that actually issue the collective (977128 counted every entry, incl. the no-op ones)
+        if getattr(mod, "SYNC_TOKEN_IDS_ACROSS_TP", False) or getattr(info, "grammars", None):
+            key = ("sampler_sync", _tkind(), _t2.is_p())
+            S["shared"][key] += 1
         return _o(self, ids, info)
     cls._sync_token_ids_across_tp = w
 

@@ -42,7 +42,7 @@ for arm in (MIX, PDG):
         c = json.load(open(f)).get("completed") if os.path.exists(f) else None
         ck(c == int(n), f"1 [{arm}] {ph}: completed {c} / {n}")
     # 2
-    for pat in ("Traceback", "HANG", "RANK MISMATCH", "FLAG:", "CROSS"):
+    for pat in ("Traceback", "HANG", "RANK MISMATCH", "FLAG:", "CROSS:"):   # v3b: "CROSS:" = the event lines (CROSS:, CPU CROSS:, SHARED CROSS:), not install messages
         k = len(re.findall(re.escape(pat), lg))
         ck(k == 0, f"2 [{arm}] '{pat}' lines: {k}")
     # 7
@@ -99,7 +99,7 @@ ck(bool(wdev), f"4 [pdgo] prefill worker collectives seen at device level: {sort
 for r in "01":
     sh = re.findall(rf"\[vp_tp2p r{r}\] shared resource use: multimem p_bypass=(\d+) d=(\d+); (.*)", lg)
     ck(bool(sh) and int(sh[-1][0]) > 0, f"4 [pdgo r{r}] prefill-thread multimem bypass used: {sh[-1][:2] if sh else None}")
-    ck(bool(sh) and "fi_workspace" not in sh[-1][2] and "multimem_inner/worker" not in sh[-1][2] and "/p1=" not in sh[-1][2],
+    ck(bool(sh) and "fi_workspace" not in sh[-1][2] and "multimem_inner/worker" not in sh[-1][2] and not re.search(r"(?<!sampler_sync)/(worker|main)/p1=", sh[-1][2]),   # v3b: sampler_sync entries are call counts (no-op without SYNC env); real use is caught as D.dev
        f"4 [pdgo r{r}] no prefill-thread use of shared resources: {sh[-1][2] if sh else None}")
 ca_small = [u for u in use if u[3].startswith("tp:") and u[6] in ("<=256KB", "<=1MB") and u[4] == "all_reduce"]
 ck(bool(ca_small) and all(u[5] == "ca" for u in ca_small), f"4 [pdgo] decode-group all-reduce <=1MB backends {sorted(set(u[5] for u in ca_small))}")

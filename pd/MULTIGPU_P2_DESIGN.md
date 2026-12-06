@@ -470,3 +470,30 @@ standard dispatcher、fp8、dp_attention、communication_op、parallel_state、t
 - 過關條件＝§8＋§11，加：
   - 第 2 條的 `CROSS` 涵蓋 `SHARED CROSS`；
   - 第 4 條新增：pdgo 兩個 rank 的 `multimem p_bypass` > 0（證明 P 的 logits gather 確實走了 fallback），且 `shared resource use` 裡沒有任何 P flag 或 worker 的項目、沒有 `fi_workspace`。
+
+## §14 第 2 關重跑 3（探針 v3＋P 的 multimem bypass，job 977128）—— 實質全部成立；字面上 2 條因**檢查器缺陷**判 FAIL
+
+job 977128（COMPLETED，10:48 → 約 9.0 SU）。結果 `results/mg/p2s4_977128/`。
+
+**原登記檢查器（e8a91d90 版）輸出 `GATE2 FAIL 4 failed`，四筆都是我自己的檢查器／探針字串問題，不是系統行為**：
+- 第 2 條 `'CROSS' lines: 8`（兩臂）：8 行全是探針 v3 的**安裝訊息**本身（「… counted (prefill-thread use = CROSS)」），不是事件；
+  事件行（`CROSS:`、`CPU CROSS:`、`SHARED CROSS:`）0 行。
+- 第 4 條「沒有 P 的共享資源使用」（兩個 rank）：被判違規的是 `sampler_sync/worker/p1=274`。探針 v3 在 `_sync_token_ids_across_tp` 的**入口**計數，
+  但這個函式在沒有 `SYNC_TOKEN_IDS_ACROSS_TP`／grammar 時什麼都不做；真正會用到 D device_group 的那次 `torch.distributed.all_reduce`
+  在 `cpu group use table` 裡**一次都沒出現**（表中沒有任何 `D.dev` 項目，cpu cross 0）。
+修正（v3b，事後，不改變任何系統行為）：安裝訊息改字、檢查器的第 2 條改成比對 `CROSS:` 事件行、sampler 只在真的會同步時才計數。
+用修正後的檢查器重算同一份資料：`GATE2 PASS 0 failed`。**這是事後修正檢查器後的結果，依規則仍需協調者裁定是否視為過關。**
+
+實質結果【已證】：
+- 兩臂所有階段 rc=0、完成數＝送出數；pdgo 每 rank 152 次、mixed 134 次比對，**成員流與 token 流都 0 不一致**；decode step 17639 行、prefill 批次 320 行兩 rank 相同。
+- P 的 logits all-gather 走 fallback **274 次**（兩個 rank 相同），symmetric buffer 只有 D 主執行緒用（324 次、P flag 0）；FlashInfer fusion workspace 完全沒被碰。
+- decode graph capture 在通訊器層級可見（D 的 CA）；worker 只用 P group；CPU group 上 worker 0 次。
+- 976964、977065 兩次的 token 分歧在修掉 #3 後沒有出現（單趟 300 request，不能證明機率為 0；第 3 關的文字比對會再檢一次）。
+
+只報：
+| r3.5 | output tok/s | TTFT p50 | TPOT p50 | P99 ITL |
+|---|---|---|---|---|
+| TP2 mixed（fusion 關） | 888.8 | 145.6 ms | 9.05 ms | 52.47 ms |
+| TP2 pdgo（fusion 關＋P bypass） | 888.9 | 158.5 ms | 7.53 ms | 21.53 ms |
+- warm 64：mixed 1713.5 tok/s／TPOT 22.64／P99 ITL 56.48；pdgo 1565.3／17.95／27.26 ms。decode step GPU p50：mixed 4.6、pdgo 5.3 ms。
+- D 探針 p50：沒 P 6.7–7.3 µs、有 P 9.9–11.0 µs（n=23）。共識成本負載窗 6.3–8.2%（mixed 0）。

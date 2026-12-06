@@ -826,3 +826,40 @@ job `jobs/mg_p2dl.job.sh`（TAG mgdl，2 GPU 同一對、10 CPU，上限 50 分�
 - **G6 TP 下的 TBT 代價**：部分有數據。
   - TP2 green ctx 的 P99 ITL 比 TP2 mixed 低：(a) r24 29.7 vs 44.1 ms、(c) r4 25.6 vs 53.2 ms；TPOT 在 (a) 高 rate 較高（r24 19.1 vs 17.8 ms）【已證】。同卡 PD 在 TP2 守得住 ITL 尾巴，代價是 TTFT 與 (a) 的 TPOT。
   - all-reduce 對 TBT 的佔比：只有探針延遲（約 7–8.5 µs／次）；乘上每步呼叫次數換算成佔比**尚未做**（需要每步 all-reduce 次數的計數，不在本次資料）。
+
+### 有效條件裁定（協調者 12-06，事後裁定）
+- green ctx (a) 的 2 行 `Traceback` 是 server 收到 SIGTERM 後 uvicorn 關機的 `CancelledError`，發生在最後一個 bench 結束之後，不影響任何量測 ⇒ **檢查器誤報，事後裁定該臂有效**。
+- 檢查器**事後修正**：`mg_gate2.py` 的 `log()` 與 `mg_gate4.py` 的 fusion 臂檢查只看 `SIGTERM received` 之前的 log。重跑：`mg_gate4.txt`（原始，FAIL 1）→ `mg_gate4_v2.txt`（修正後，**GATE4 VALIDITY PASS 0 failed**）；PRIO 參考臂的 HANG 仍被抓到（HANG 發生在 SIGTERM 之前）；977535、977605 用修正版重跑仍 PASS。
+- ⇒ **第 4 關有效、結束**。
+
+### 多卡量測階段總結（P2：TP2 同卡 PD）
+**做成了什麼**【已證】
+- TP2 同卡 PD 可以做到正確：每執行緒 router（P／D 各用自己的 group）＋繞過 router 的程序全域資源逐項處理（FlashInfer fusion 兩臂關、multimem logits all-gather 讓 P 走 fallback）＋每圈一次 gloo 共識的快照協定。兩 rank 的決策、批次組成、stream group 選擇全程逐筆相同；bs=1 文字與 mixed 逐字相同；GSM8K 200 題答對答錯逐題一致。
+- 可用的組態是 **green ctx 分區（spread40：D 40 SM／P 92 SM）**。
+
+**G1 通訊干擾（有數據）**
+- P 同時在跑時，D 的小 all-reduce：green ctx +1.4–1.5 µs（約 +20%），PRIO +3.2–3.4 µs（約 +47%）；D 只有 40 SM 時小 all-reduce 本身不變慢。
+- FlashInfer AR fusion 開／關對 mixed 的 goodput 影響在雜訊內（+0.4%／−0.2%）。
+
+**死結（新發現，正確性問題）**
+- PRIO（無 SM 分區）在 TP2 高負載會死結：三次（977658 r28、977704 r28、978755 r32），兩 rank 同時；cuda-gdb 證據：GPU0 卡在 D 組的 custom all-reduce（佔滿 132 SM 自旋）、GPU1 卡在 P 組的 NCCL all-reduce，兩卡的跨組 collective 順序顛倒、各自等不到對方；P 組改 NCCL 也照卡。green ctx 在三個高負載 job 裡都沒卡（只是「此負載下安全」的證據）。
+- ⇒ 無分區的同卡 PD 在 TP 下不成立；PRIO 只能當參考。
+
+**G2 跨 rank 一致性與 straggler（有數據）**
+- 一致性：單次共識協定下 0 不一致（第 2–4 關全程）。
+- straggler：GPU 端兩 rank 步長差 p50 0.02%（幾乎沒有）；實際的等待在 CPU 端 —— rank 0 86–98% 的圈最後到，r1 每次共識等 106–174 µs（負載窗）；共識成本佔 decode step 2.4–4.8%（預期的 2% 未達）。
+
+**G6 TP 下的 TBT（部分有數據）**
+- TP2 green ctx 的 P99 ITL 遠低於 TP2 mixed（(a) r24 29.7 vs 44.1 ms、(c) r4 25.6 vs 53.2 ms），代價是 TTFT 與 (a) 高 rate 的 TPOT。
+- goodput：green ctx 對 mixed (a) v1@90 −12.9%、(c) −5.3%（k=3 打平）；TP1 時 (c) 的 PD 優勢（來自 PRIO）在 TP2＋固定分區下沒保住。
+
+**未量／未解**
+- all-reduce 佔 TBT 的比例（需要每步 all-reduce 次數計數）。
+- NVLink 頻寬爭用本身、P 的大 all-reduce 被限制在 92 SM 後慢多少。
+- 各卡 SM 佈局不同（floorsweeping）時的影響（G2 的另一半）。
+- rank 0 為什麼總是晚到（推論：request 接收／廣播），以及把共識移出關鍵路徑（例如 GPU 端 flag）能省多少。
+- green ctx 的分區比例只試了 40/92；動態分區（BWA）在 TP2 下還沒接。
+- 死結機制的最後一步（P 的 NCCL kernel 是已 launch 但排不上 SM，還是沒 launch）未證；PRIO 能否靠「P 組 collective 限 SM／改序」救回未試。
+- 只有 TP2、單節點、n=1；PP／EP 都沒做。
+
+**狀態**：多卡量測階段收尾；不投新 job，等使用者決定方向。

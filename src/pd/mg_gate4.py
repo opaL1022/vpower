@@ -72,6 +72,7 @@ for wl, (rates, n) in WL.items():
             print(f"   ({wl}) [green ctx] {l}")
     # fusion reference arm
     lg = open(os.path.join(T, f"{FUS}.server.log"), errors="replace").read().replace("\r", "\n") if os.path.exists(os.path.join(T, f"{FUS}.server.log")) else ""
+    lg = lg[:lg.find("SIGTERM received")] if "SIGTERM received" in lg else lg   # post-hoc fix (section 25): pre-shutdown log only
     for ph in nr.split(","):
         k, v = ph.split("=")
         f = os.path.join(T, f"{FUS}.{k}.json")

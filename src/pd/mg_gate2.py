@@ -22,7 +22,11 @@ def ck(c, msg):
 
 def log(arm):
     p = os.path.join(D, arm + ".server.log")
-    return open(p, errors="replace").read().replace("\r", "\n") if os.path.exists(p) else ""
+    s = open(p, errors="replace").read().replace("\r", "\n") if os.path.exists(p) else ""
+    # post-hoc fix (design section 25, coordinator ruling 12-06): only the log before the server's SIGTERM counts; the uvicorn
+    # CancelledError traceback printed while the server shuts down after the last bench is not a serving error
+    i = s.find("SIGTERM received")
+    return s if i < 0 else s[:i]
 
 
 def csv(p):

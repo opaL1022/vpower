@@ -769,3 +769,60 @@ job `jobs/mg_p2dl.job.sh`（TAG mgdl，2 GPU 同一對、10 CPU，上限 50 分�
 - 槽 B 改為：TP2 `pdspread40go_…`（**PD 臂**）→ TP2 `pdpriogo_…`（**PRIO 參考臂**；已知 (a) r28 以上會卡，watchdog＋診斷照開；它的檢查一律只報，不影響有效性）。槽 A 不變（mixed → mixed+fusion）。hook v5、`VP_TP2_HANG_DIAG` 開。
 - 有效條件（`mg_gate4.py` v2）：§21 的 1–5 條改成只對 green ctx 臂與 fusion 參考臂判；PRIO 臂的對應項印成 REF-FAIL／ok 只報。
 - SU 估計不變（約 110–125，最壞約 183）；今日約 810 SU。
+
+## §25 第 4 關結果（job 978755，1 h 21 m，billing 20 ⇒ 約 136 SU）
+全部階段跑完（槽 A 17:41–18:58、槽 B 17:41–19:03）。完整 checker 輸出：`results/mg/p2g4_978755/mg_gate4.txt`。
+
+### 有效條件 —— `mg_gate4.py` 字面上 **FAIL 1 條**，交由協調者裁定
+- 唯一的 FAIL：(a) green ctx 臂 server log 有 2 行 `Traceback`。內容是 **r32 結束後 server 收到 SIGTERM 關機時**，uvicorn lifespan 的 `asyncio.CancelledError`（17:57:38 SIGTERM → 17:57:39 Traceback；最後一筆 bench 17:57:38 已完成）。不是服務期間的錯誤；全 job 只有這一個 log 出現（其他 7 個 server log 0 行）。照規則字面是 FAIL，我不自行改判。
+- 其餘全部成立【已證】：
+  - green ctx (a)(c)：mg_gate2 其他條件全過（(c) 0 failed）；完成數全對；0 HANG、0 RANK MISMATCH、0 CROSS；S1 每圈共識 1.000（35／66 窗）；G1 分區生效；G2 stream group 兩 rank 7478／7478、6412／6412 相同；D 探針有 P／沒 P 各 83／198、195／506 筆。
+  - fusion 參考臂 (a)(c)：全部完成、無 Traceback／HANG／MISMATCH、log 確有 "FlashInfer AllReduce Fusion enabled"。
+- PRIO 參考臂（只報）：(a) r8–r28 rc=0，**r32 卡死（HANG 兩 rank）**；(c) 全部 rc=0、mg_gate2 0 failed。→ 第三次在 (a) 高負載卡（977658 r28、977704 r28、這次 r32），觸發點不固定。
+
+### goodput（rate，req/s；SLO＝各 workload 的 TP2 mixed 自己的 solo）
+| (a) | v1 @90 | v1 @99 | deadline k=3 @90 | k=3 @99 |
+|---|--:|--:|--:|--:|
+| TP2 mixed | 25.34 | 24.13 | 12.60 | 12.00 |
+| TP2 mixed＋fusion | 25.44 | 24.14 | 12.72 | 12.07 |
+| TP2 PRIO pdgo（參考，r32 卡） | 22.36 | 16.73 | 13.32 | 12.13 |
+| **TP2 green ctx（PD 臂）** | **22.06** | **15.33** | **9.22** | **8.12** |
+
+| (c) | v1 @90 | v1 @99 | deadline k=3 @90 | k=3 @99 |
+|---|--:|--:|--:|--:|
+| TP2 mixed | 5.67 | 5.07 | 3.28 | 3.03 |
+| TP2 mixed＋fusion | 5.66 | 5.07 | 3.28 | 3.03 |
+| TP2 PRIO pdgo（參考） | 6.04 | 5.09 | 4.14 | 3.11 |
+| **TP2 green ctx（PD 臂）** | **5.37** | **5.01** | **3.33** | **3.03** |
+
+- green ctx 對 mixed：(a) v1@90 −12.9%、@99 −36.5%、k=3@90 −26.8%；(c) v1@90 −5.3%、@99 −1.2%、k=3@90 +1.5%、@99 0%。
+- PRIO 對 mixed（參考）：(a) v1@90 −11.8%、k=3@90 +5.7%；(c) v1@90 +6.5%、k=3@90 +26.2%。
+- **E8（方向同 TP1）**：(a) mixed＞PD ✔（兩個 PD 臂都是）；(c) PD＞mixed：PRIO ✔，**green ctx ✘（v1@90 −5.3%，k=3 打平）**。TP1 的 (c) PD 優勢是 PRIO 帶來的；改成 40/92 SM 固定分區後，TP2 下沒保住【已證：本趟一次】。
+- fusion 開／關：(a) +0.4%、(c) −0.2% → **雜訊內，關掉 fusion 幾乎沒有代價**（P 另建 workspace 的待辦價值低）。
+- 單趟（n=1）、PD 臂與 mixed 在不同 GPU 對（已登記的混淆）；mixed 對 mixed＋fusion 同槽可比。
+
+### E5／E6／E7、等待拆帳
+| | E5 D 探針 p50 沒 P → 有 P | E6 負載窗共識佔 step（r0／r1） | E7 兩 rank GPU step 差 p50／p90 |
+|---|---|---|---|
+| green ctx (a) | 7.1 → 8.5 µs（+1.4） | 2.43% ／ 3.79% | 0.02% ／ 0.05% |
+| green ctx (c) | 7.0 → 8.5 µs（+1.5） | 2.55% ／ 4.09% | 0.02% ／ 0.06% |
+| PRIO (a) | 7.0 → 10.2 µs（+3.2） | 2.79% ／ 4.39% | 0.02% ／ 0.06% |
+| PRIO (c) | 7.0 → 10.4 µs（+3.4） | 3.05% ／ 4.82% | 0.02% ／ 0.07% |
+| mixed (a)(c) | 6.9–7.1 µs（無 P） | — | 0.01–0.02% ／ 0.03–0.04% |
+- E5 ≤ microbench 最差 +14.5 µs ✔；E6 ≤2% ✘（r0 2.4–3.1%、r1 3.8–4.8%）；E7 ≤5% ✔（遠低於）。
+- 等待拆帳（負載窗、每次共識）：green ctx r1 等對方 106 µs (a)／160 µs (c)、兩邊到齊後 175–180 µs；rank 0 最後到 86–91%。PRIO 同型（r1 118／174 µs）。
+- 解讀【已證＋推論】：兩 rank 的 **GPU** 步長幾乎一樣（E7 0.02%），等待來自 **CPU 端**：rank 0 幾乎每圈晚到（rank 0 多做 request 接收／廣播是推論），加上 gloo 約 115 µs 的地板與負載下約 60 µs 的本地延遲。
+
+### 對照 survey §10.4 的缺口（哪些現在有數據）
+- **G1 通訊干擾**：有數據了。
+  - P 同時在跑時 D 的小 all-reduce 變慢：green ctx +1.4–1.5 µs（約 +20%），PRIO +3.2–3.4 µs（約 +47%）【已證】；分區把干擾減半以上。
+  - D 只有 40 SM 時，小 all-reduce 本身沒變慢（沒 P 時 7.0–7.1 µs，與整卡相同）【已證，限探針大小】。
+  - **新發現（缺口外）**：無 SM 分區時，兩組 collective 在兩卡上順序顛倒會**死結**（§24 cuda-gdb 證據），高負載可重現；分區後未再出現。這是同卡 PD＋TP 的正確性問題，不只是效能干擾。
+  - 還沒量：NVLink 頻寬爭用本身、P 的大 all-reduce 被分區限制後慢多少。
+- **G2 跨 rank 一致性與 straggler**：有數據了。
+  - 一致性：單次共識協定下兩 rank 決策、批次組成、stream group 選擇全程逐筆相同（0 不一致；第 3 關文字／GSM8K 也一致）【已證】。
+  - straggler：GPU 端幾乎沒有（E7 p50 0.02%）；實際的 straggler 在 CPU 端，rank 0 晚到、r1 每次共識等 106–174 µs【已證】，協定成本佔 decode step 2.4–4.8%（E6 預期 2% 未達）。
+  - 還沒量：各卡 SM 佈局不同（floorsweeping）的影響。
+- **G6 TP 下的 TBT 代價**：部分有數據。
+  - TP2 green ctx 的 P99 ITL 比 TP2 mixed 低：(a) r24 29.7 vs 44.1 ms、(c) r4 25.6 vs 53.2 ms；TPOT 在 (a) 高 rate 較高（r24 19.1 vs 17.8 ms）【已證】。同卡 PD 在 TP2 守得住 ITL 尾巴，代價是 TTFT 與 (a) 的 TPOT。
+  - all-reduce 對 TBT 的佔比：只有探針延遲（約 7–8.5 µs／次）；乘上每步呼叫次數換算成佔比**尚未做**（需要每步 all-reduce 次數的計數，不在本次資料）。

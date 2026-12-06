@@ -662,3 +662,44 @@ smoke：`jobs/mg_p2g1.job.sh`（TAG mgg1，臂 `mixed4096_p256`＋`pdspread40go_
 5. `mg_gc.py` G2：sidx 序列兩 rank 逐筆相同（每個 thread），且 split group（sidx 1）有被用到。
 6. `mg_gc.py` G3（CA 不 hang 守門）：所有 bench 階段 rc=0、無 HANG 行（60 s watchdog＋SRV_TO／BTO timeout 已開）。
 只報：等待拆帳（peer_late／post，兩 rank、負載窗）；r3.5 TPOT／P99 ITL 對照 TP2 pdgo（977535：7.49／20.68）。
+
+## §21 green ctx TP2 smoke 結果（job 977605，13 分，約 11 SU）—— **過關條件 1–6 全部成立** ＋ 第 4 關登記（投遞前寫下）
+
+| 條件 | 結果 |
+|---|---|
+| 1 `mg_gate2.py` | **GATE2 PASS，0 failed**（0 不一致、0 CROSS、P 走 bypass、fusion 關） |
+| 2 S1 每圈共識 | r0／r1 全部 11 窗 = 1.000 |
+| 3 S2 solo 64 bs=1 green ctx 臂＝mixed | **64/64** |
+| 4 G1 分區生效 | 兩 rank 都是 spread40：prefill 92 SM／decode 40 SM，實測 SM id 不重疊；sm_counts [(132,0),(92,40),(0,132)] |
+| 5 G2 stream group 一致 | main 執行緒 728／728 筆逐筆相同；sidx 分布 {0: 72, 1: 292, 2: 364}（split group 有用到） |
+| 6 G3 CA 不 hang | 三階段 rc=0、無 HANG |
+
+→ stream group 選擇的輸入本來就兩 rank 一致（實證），**不需要**併進共識向量【已證，限本 smoke 的負載】。
+
+只報（r3.5 × 300，n=1）：green ctx TPOT 8.10 ms、P99 ITL 22.06 ms；同一 job 的 mixed 9.08／52.83；977535 的 PRIO pdgo 7.49／20.68（不同節點）。
+
+**等待拆帳（v4 第一次實測）**【已證】：
+| | peer_late（等對方） | post（兩邊到齊後：gloo＋GIL＋喚醒） | 本 rank 最後到的比例 |
+|---|---|---|---|
+| r0 全部窗 | 5 µs | 122 µs | 0.88 |
+| r0 負載窗 | 46 µs | 181 µs | 0.92 |
+| r1 全部窗 | 45 µs | 125 µs | 0.12 |
+| r1 負載窗 | 144 µs | 183 µs | 0.08 |
+- **r1 比 r0 高的原因找到了：r0 幾乎每圈都比 r1 晚到（約 90%），r1 在等 r0**（負載窗 r1 多出的約 100 µs 全在 peer_late）。r0 晚到的原因（rank 0 多做的工作，例如 request 接收／廣播）未拆【推論】。
+- post 在閒置時約 122 µs（＝gloo 地板，與 sim_wd 的 115 µs 相符），負載時約 182 µs → 負載下多出約 60 µs 是本地延遲（GIL／CPU 爭用）【推論：未區分 GIL 與排程】。
+
+### 第 4 關登記（四臂同一 job，投遞前寫下）
+- job `jobs/mg_p2g4.job.sh`：4 GPU、20 CPU；兩個 TP2 槽同時跑，各自 10 顆**不重疊**的 CPU（job 開頭不足 20 顆就退出）：
+  - 槽 A（GPU 0–1）：TP2 `mixed4096_p256`（fusion 關）→ TP2 `mixed4096_p256_fuse`（fusion 照 SGLang 預設＝開；`jsrv47` 的 `_fuse` 後綴＝該臂不加 SRV_XARGS）
+  - 槽 B（GPU 2–3）：TP2 `pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC`（PRIO）→ TP2 `pdspread40go_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC`（green ctx）
+  - 每槽依序 (a) 8 12 16 20 24 28 32 × 1000，再 (c) 2 3 4 5 6 7 8 × 600；每個 (workload, 臂) 一次 server：warm 64、solo 64、各 rate；TEXTPOOL 不重疊 prompt slice。hook v4 全部臂。
+  - 已知混淆：pdgo／green ctx 與 mixed 在不同 GPU 對上（§5 原計畫即如此）；mixed 對 mixed+fusion、pdgo 對 green ctx 是同槽可比。
+- 計分：`score_multi.py` v1 @90／@99、deadline k=3；SLO＝該 workload 的 TP2 mixed 自己的 solo。（更正 §19 草案：k=3 是 deadline 參數不是重複次數；每臂各一趟。）
+- **有效條件**（`src/pd/mg_gate4.py`，任一不成立該 workload 作廢、回報）：
+  1. pdgo、green ctx 各自對 mixed 跑 `mg_gate2.py` 全部通過（完成數、無 Traceback／HANG／MISMATCH／FLAG／CROSS、router、group 表、rank check 0 不一致、steps／pf 序列相同、prefill graph、fusion 關）。
+  2. 兩個 pd 臂 S1：每圈共識 = 1.000。
+  3. green ctx 臂 G1（分區生效）＋G2（stream group 兩 rank 一致）。
+  4. fusion 參考臂：全部完成、無 Traceback／HANG／MISMATCH，且 log 有 "FlashInfer AllReduce Fusion enabled"。
+  5. 兩個 pd 臂每個 workload 的 D 探針「有 P」「沒 P」各 ≥30 筆。
+- 只報：E5（D 探針增量，有 P − 沒 P 的 p50）、E6（每 step 分攤共識佔比）、E7（兩 rank 同一步 GPU 時間差 p50／p90）、等待拆帳（peer_late／post／誰晚到）、S2（跨槽 solo 文字，不同 GPU 對）、E8 方向。
+- 時間／SU：每槽約 65–75 分（2 臂 ×〔(a) 約 430 s＋(c) 約 730 s＋兩次啟動／warm／solo〕），上限 1 h 50 m；billing 20 ⇒ 預估約 110–125 SU，最壞約 183 SU。今日已用 761 SU（sacct）⇒ 最壞約 944 < 2,400。

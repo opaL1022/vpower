@@ -1,0 +1,67 @@
+== mg_p2g1 25a-hgpn063 2026-12-06T12:00:11+08:00 CUDA_VISIBLE_DEVICES=0,1
+   6005a62fea6d06f99135926758a50b39  /work/$USER/vp/pyhook46v4/ph41t.py
+   2ffc1b4944abfda88d946516381bee8f  /work/$USER/vp/pyhook46v4/sitecustomize.py
+   194c3d9e1da3902c414aefeca3c2facd  /work/$USER/vp/pyhook46v4/tp2_probe.py
+   c62656b125e3152e7a6ba00eb46d072f  /work/$USER/vp/pyhook46v4/tp2_route.py
+   7f76c28759882e50ce00ce76f6fbf730  /work/$USER/vp/jsrv46.job.sh
+==== jsrvm2: wl c lrates  rates 3.5 12:00:11
+== node 25a-hgpn063 2026-12-06T12:00:11+08:00 port 22100 model /work/$USER/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=c in=8192 out=256 arms=mixed4096_p256 pdspread40go_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC rates=3.5 nreq=300 moecfg=/work/$USER/vp/moecfg_tuned
+NVIDIA H200, 39, 79.58 W, 345 MHz, 0x0000000000000001
+NVIDIA H200, 40, 78.28 W, 345 MHz, 0x0000000000000001
+== health2: 0,0x0000000000000001,39,79.55,1.414,1470,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+== health2: 1,0x0000000000000001,40,78.35,1.401,1455,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+   60 s load clock 1455 MHz (record only)
+== decode-attention gate 12:01:16
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0006906077614985406, "max_rel_graph": 0.0006906077614985406, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0005506607703864574, "max_rel_graph": 0.0005506607703864574, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0006281406967900693, "max_rel_graph": 0.0005482456181198359, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 0,1,2,3,4,56,57,58 | client 59,60 ; triton 3.7.1
+== arm mixed4096_p256 12:01:23 43, 0x0000000000000000
+41, 0x0000000000000001
+   env: X=1 PYTHONPATH=/work/$USER/vp/pyhook46v4  VP_PD_ADAPT_LOG=/work/$USER/vp/mgg1c1_977605/mixed4096_p256.adapt.csv VP_TP2_LOG=/work/$USER/vp/mgg1c1_977605/mixed4096_p256   args: --model-path /work/$USER/models/Qwen3-30B-A3B-Instruct-2507-FP8 --tp-size 2 --host 127.0.0.1 --port 22100 --mem-fraction-static 0.80 --context-length 9216 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size 4096 --enable-mixed-chunk  --page-size 256    --enforce-disable-flashinfer-allreduce-fusion  (taskset -c 0,1,2,3,4,56,57,58)
+   healthy=1 after ~93 s
+   mixed4096_p256.warm uses prompt slice k0
+   mixed4096_p256.warm rc=0 12:03:24 Output token throughput (tok/s)=1707.84 Median TTFT (ms)=3290.73 Median TPOT (ms)=22.71 P99 ITL (ms)=56.84 
+   mixed4096_p256.solo uses prompt slice k1
+   mixed4096_p256.solo rc=0 12:04:51 Output token throughput (tok/s)=243.36 Median TTFT (ms)=112.41 Median TPOT (ms)=3.68 P99 ITL (ms)=3.82 
+   mixed4096_p256.r3.5 uses prompt slice k2
+   mixed4096_p256.r3.5 rc=0 12:06:41 Output token throughput (tok/s)=888.77 Median TTFT (ms)=148.51 Median TPOT (ms)=9.08 P99 ITL (ms)=52.83 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"70237a06f39f4cf6
+   moecfg: Config file not found at /work/$USER/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+== arm pdspread40go_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC 12:06:49 41, 0x0000000000000001
+41, 0x0000000000000001
+   env: PYTHONPATH=/work/$USER/vp/pyhook46v4 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=/work/$USER/vp/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_LAYOUT=spread40 VP_PDMUX_SMIDS=1 VP_PDMUX_PGRAPH=1 VP_PDMUX_OVERLAP=1 VP_PGRAPH_GROUP=1 VP_PDMUX_LOG=/work/$USER/vp/mgg1c1_977605/pdspread40go_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.ctl.csv VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 VP_PD_REUSECHK=1 VP_PD_ADAPT=4 VP_PD_PIPE=1 VP_PD_SJF=1 VP_PD_CHUNK=4096 VP_PD_FENCE=4 VP_PD_DEFER=1 VP_PD_ADAPT_LOG=/work/$USER/vp/mgg1c1_977605/pdspread40go_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.adapt.csv VP_TP2_LOG=/work/$USER/vp/mgg1c1_977605/pdspread40go_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC   args: --model-path /work/$USER/models/Qwen3-30B-A3B-Instruct-2507-FP8 --tp-size 2 --host 127.0.0.1 --port 22100 --mem-fraction-static 0.80 --context-length 9216 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size -1 --enable-pdmux --pdmux-config-path /work/$USER/vp/mgg1c1_977605/pdmux40.yaml --cuda-graph-bs-prefill 128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3328 3584 3840 4096 4608 5120 5632 6144 6656 7168 7680 8192 8704 9216 9728 10240 10752 11264 11776 12288 12800 13312 13824 14336 14848 15360 15872 16384  --page-size 256    --enforce-disable-flashinfer-allreduce-fusion  (taskset -c 0,1,2,3,4,56,57,58)
+   healthy=1 after ~153 s
+   pdspread40go_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.warm uses prompt slice k0
+   pdspread40go_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.warm rc=0 12:09:50 Output token throughput (tok/s)=1483.55 Median TTFT (ms)=4293.18 Median TPOT (ms)=18.22 P99 ITL (ms)=26.69 
+   kernel:       2 [vp_dec_attn] calls v3 1000 v6 0 fa3 fallbacks 0
+   kernel:       2 [vp_dec_attn] calls v3 1 v6 0 fa3 fallbacks 0
+   kernel:       2 [vp_dec_attn] installed mode v3
+   pdspread40go_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.solo uses prompt slice k1
+   pdspread40go_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.solo rc=0 12:11:18 Output token throughput (tok/s)=239.42 Median TTFT (ms)=126.33 Median TPOT (ms)=3.69 P99 ITL (ms)=4.02 
+   pdspread40go_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.r3.5 uses prompt slice k2
+   pdspread40go_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC.r3.5 rc=0 12:13:08 Output token throughput (tok/s)=888.80 Median TTFT (ms)=171.44 Median TPOT (ms)=8.10 P99 ITL (ms)=22.06 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"c5a1f68af8bc4bcd
+   moecfg: Config file not found at /work/$USER/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   yields: [vp_pdmux] prefill-share knobs: boost=off yield_k=0 trig=0
+   yields: [vp_pdmux] prefill launches 200 boosted 0 decode yields 0 chunk batches 0 parks 0 pipelined mid chunks 0 adaptive on/off 0/0 batches formed chunk-mode/whole-mode 0/200 fences 220933 req-pool reuse hits 0 (step still running; reuse after the step finished: 69)
+   yields: [vp_pdmux] prefill launches 200 boosted 0 decode yields 0 chunk batches 0 parks 0 pipelined mid chunks 0 adaptive on/off 0/0 batches formed chunk-mode/whole-mode 0/200 fences 220933 req-pool reuse hits 0 (step still running; reuse after the step finished: 69)
+   log: [vp_pdmux] pdmux 'not compatible with overlap schedule' assertion removed
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled loop WITH decode-side overlap
+   log: [vp_pdmux] Scheduler.enable_overlap is thread-aware (prefill worker threads see False)
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled loop WITH decode-side overlap
+== compare 12:13:16
+   solo  mixed4096_p256           done=64 tpot_p50=3.68ms ttft_p50=112.4ms out_tok/s=243
+   solo  pdspread40go_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC done=64 tpot_p50=3.69ms ttft_p50=126.3ms out_tok/s=239
+   solo  identical mixed4096_p256 vs pdspread40go_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC: 64/64
+   warm  mixed4096_p256           done=64 tpot_p50=22.71ms ttft_p50=3290.7ms out_tok/s=1708
+   warm  pdspread40go_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC done=64 tpot_p50=18.22ms ttft_p50=4293.2ms out_tok/s=1484
+   warm  identical mixed4096_p256 vs pdspread40go_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC: 12/64
+11M	/work/$USER/vp/mgg1c1_977605
+== done 2026-12-06T12:13:16+08:00
+==== jsrvm2 done 12:13:16
+== mg_p2g1 done 2026-12-06T12:13:16+08:00

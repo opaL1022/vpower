@@ -129,6 +129,69 @@ def _coll(vals, op_min=True):
     return x.tolist()
 
 
+# ---------------------------------------------------------------- design 7: at most one agreement per iteration
+SN = {"job": None, "mid0": None, "v": None, "dfr": 0}
+_K = ("jd", "jdn", "jgpu", "jm", "mid")
+
+
+def _local(job, mid0):
+    jd = bool(job is not None and job["done"].is_set())
+    err = jd and "err" in job
+    jdn = jd and not err
+    jgpu = bool(jdn and job["ev"].query())
+    jm = bool(jd and (err or job["ev"].query()))
+    mid = bool(mid0 is not None and mid0["ev"].query())
+    return {"jd": jd, "jdn": jdn, "jgpu": jgpu, "jm": jm, "mid": mid}
+
+
+def snap(job, mid0, dfr_fn):
+    """Loop top (replaces tick): close the cost record and, with tp > 1, agree in ONE gloo MIN on
+    [rank0 clock, the in-flight job's done / done-no-error / GPU-done / mergeable flags, mid_q head ready, deferred-free ready
+    prefix]. Every decision of this iteration reads this snapshot (sg / take_dfr); an event completing after the loop top is
+    seen next iteration. With tp 1 nothing is agreed and sg / take_dfr read live (pyhook41 semantics)."""
+    t = time.perf_counter()
+    if ST["t_tick"] is not None:
+        ST["hist"].append((ST["it_us"], ST["it_n"], (t - ST["t_tick"]) * 1e6))
+    ST["t_tick"] = t
+    ST["it_us"] = 0.0; ST["it_n"] = 0; ST["iters"] += 1
+    SN["job"], SN["mid0"] = job, mid0
+    if ST["tp"] <= 1 or ST["cpu"] is None:
+        ST["now"] = None; SN["v"] = None
+        return
+    L = _local(job, mid0)
+    vals = [t if ST["rank"] == 0 else float("inf")] + [1.0 if L[k] else 0.0 for k in _K] + [float(dfr_fn())]
+    r = _coll(vals)
+    ST["now"] = r[0]
+    SN["v"] = {k: r[1 + i] > 0.5 for i, k in enumerate(_K)}
+    SN["dfr"] = int(r[-1])
+
+
+def sg(kind, obj):
+    """snapshot read: kind in jd / jdn / jgpu / jm for a job object, mid for the mid_q head. A different object than the one
+    snapshotted (created / moved this iteration) reads False on every rank."""
+    if SN["v"] is None:   # tp 1: live
+        if obj is None:
+            return False
+        if kind == "mid":
+            return bool(obj["ev"].query())
+        return _local(obj, None)[kind]
+    if kind == "mid":
+        return SN["v"]["mid"] if obj is SN["mid0"] and obj is not None else False
+    if obj is not None and obj is SN["job"]:
+        return SN["v"][kind]
+    if obj is not None and obj is SN["mid0"]:   # a mid chunk taken for merging: done without error, mergeable once its GPU work is done
+        return SN["v"]["mid"] if kind in ("jm", "jgpu") else True
+    return False
+
+
+def take_dfr(dfr_fn):
+    """deferred-free count for this iteration: the agreed snapshot value, once (tp 1: live)"""
+    if SN["v"] is None:
+        return dfr_fn()
+    n = SN["dfr"]; SN["dfr"] = 0
+    return n
+
+
 def tick():
     """start of a scheduler loop iteration: close the previous iteration's cost record, agree on the shared clock"""
     t = time.perf_counter()

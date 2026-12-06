@@ -655,9 +655,12 @@ def _install_async(cls, mod):
                     return False
                 return kind != "kv" or "__vp_ev_s" not in x[1] or x[1]["__vp_ev_s"].query()
 
+            def _vp_dfr_n():   # pyhook46 v2
+                return next((i for i, it in enumerate(dfr["q"]) if not _ready(it)), len(dfr["q"]))
+
             def flush_deferred(force=False):
                 q = dfr["q"]; kv_done = False
-                _n = len(q) if force else _t2.agree_min(next((i for i, it in enumerate(q) if not _ready(it)), len(q)))   # pyhook46
+                _n = len(q) if force else _t2.take_dfr(_vp_dfr_n)   # pyhook46 v2: agreed ready prefix from the loop-top snapshot
                 while _n > 0:
                     _n -= 1
                     ev, kind, x = q.popleft()
@@ -695,12 +698,15 @@ def _install_async(cls, mod):
             print(f"[vp_defer] deferred free on: req-pool rows (free_rows) and KV pages ({type(_kva).__name__}.{_kv_sink}, page size {_ps}) "
                   "return to the allocators after the decode step in flight at free time completes", file=sys.stderr, flush=True)
         else:
+            def _vp_dfr_n():   # pyhook46 v2
+                return 0
+
             def flush_deferred(force=False):
                 return
 
         while True:
             set_status(False)
-            _t2.tick()   # pyhook46: shared clock + per-iteration agreement cost
+            _t2.snap(job, mid_q[0] if mid_q else None, _vp_dfr_n)   # pyhook46 v2: ONE agreement per iteration (design 7)
             flush_deferred()
             self.process_input_requests(self.request_receiver.recv_requests())
             _t2.stamp(self.waiting_queue)   # pyhook46: decision time stamp of new requests
@@ -889,10 +895,10 @@ def _install_async(cls, mod):
             # pyhook38 VP_PD_PIPE=1: a pure middle chunk (its batch holds only the unfinished chunked request) does not wait
             # for its merge: once its worker has launched everything, it moves to mid_q (processed in order once its GPU work
             # is done, incl. the EAGLE drafter prefill) and the next chunk of the same request is formed at once.
-            if pd_pipe and job is not None and _t2.agree(job["done"].is_set() and "err" not in job and not job.get("mid")   # pyhook46
+            if pd_pipe and job is not None and (_t2.sg("jdn", job) and not job.get("mid")   # pyhook46 v2
                     and self.chunked_req is not None and len(job["batch"].reqs) == 1
                     and job["batch"].reqs[0] is self.chunked_req
-                    and (not pd_adapt4 or (job["ev"].query()
+                    and (not pd_adapt4 or (_t2.sg("jgpu", job)
                          and not any(len(q.origin_input_ids) <= adapt_short for q in self.waiting_queue)))):
                 # pyhook41 (i): hand off early only once this chunk's GPU work is done (short prompts that arrived during
                 # it are visible) and none is waiting; otherwise take the normal merge path so a waiting short prompt
@@ -913,10 +919,10 @@ def _install_async(cls, mod):
                 # pyhook39: a mid chunk's EAGLE drafter prefill runs eagerly on this thread and uses the global forward
                 # context; it must not overlap the prefill worker of the next chunk (866805: radix attention saw a None
                 # forward batch inside the worker's breakable prefill graph). Process it only while no worker is running.
-                _free = job is None or job["done"].is_set()
-                job = mid_q.popleft() if _t2.agree(mid_q[0]["ev"].query() and _free) else None   # pyhook46
+                _free = job is None or _t2.sg("jd", job)   # pyhook46 v2
+                job = mid_q.popleft() if (_t2.sg("mid", mid_q[0]) and _free) else None   # pyhook46 v2
             # merge a finished prefill before forming the next decode batch
-            if job is not None and _t2.agree(job["done"].is_set() and ("err" in job or job["ev"].query())):   # pyhook46
+            if job is not None and _t2.sg("jm", job):   # pyhook46 v2
                 if "err" in job:
                     raise job["err"]
                 if True:   # pyhook46: completion agreed above

@@ -576,3 +576,21 @@ job 977414（COMPLETED，23:58 → 約 20 SU）。結果 `results/mg/p2n2_977414
 
 只報（性能，r4 × 300，fusion 兩臂關）：TP2 mixed 1015.5 tok/s、TTFT 39.6、TPOT 5.56、P99 ITL 21.68 ms；TP2 pdgo 1015.6、50.5、5.42、10.24 ms；
 TP1 mixed 1015.7、47.8、7.15、29.53 ms；TP1 pdgo 1015.5、60.0、6.93、13.06 ms。
+
+## §18 單次共識版（§7 實作）與 smoke 的過關條件（投遞前寫下）
+
+實作（0 SU）：
+- `tp2_route.snap(job, mid_head, dfr_fn)` 取代 `tick()`：圈頭一次 gloo MIN，向量＝[rank0 時鐘, in-flight job 的 done／done 且無錯／GPU 完成／可 merge, mid_q 頭就緒, 延後釋放的就緒前綴長度]；
+  `sg(kind, obj)` 讀快照（物件不是快照當時那個就一律 False，兩 rank 一致）、`take_dfr()` 每圈只取一次。tp=1 時全部即時讀取（＝pyhook41 語意，TP1 不變）。
+- `make_ph41t.py` 改成 20 條代換（S2／S3／S8／S9／S10 改用快照，新增 S13：兩個分支都有 `_vp_dfr_n`），並斷言產物裡不再有 `_t2.agree(`／`agree_min(`／`tick()`。
+  ph41t.py md5 6005a62f。
+- 0 SU 模擬 `src/pyhook46/sim_snap.py`（真正的 `snap／sg／take_dfr`，2 行程 gloo、各 rank 自己的隨機完成時間、3 seed × 3000 圈）：
+  **3/3 seed 決策序列完全相同（約 300 次 merge、約 100 次 pipe 交接）、每圈恰好 1 次共識（3000/3000）、無 hang**；
+  **負對照**（`VP_SIM_LIVE=1`，改讀未共識的即時值）3/3 seed 決策序列不同 → 模擬確實能抓到分歧。登入節點上單次共識 p50 177–241 µs（僅供參考）。
+
+smoke：`jobs/mg_p2s5.job.sh`（TAG mgs5，遠端 `pyhook46v3/`；其餘同 mg_p2s4：fusion 兩臂關、(c) r3.5 × 300；改成 solo 64＋KEEPTEXT），2 GPU、上限 40 分、最壞約 33 SU。
+過關條件（任一不成立就停）：
+1. `mg_gate2.py`（v3b，warm=64、solo=64、r3.5=300）全部通過（＝第 2 關所有條件，含 0 不一致、0 CROSS、P 走 bypass、不碰 fusion workspace）。
+2. `mg_snap.py` S1：pdgo 兩個 rank 每個 agree 視窗的每圈共識次數都 = 1.000。
+3. `mg_snap.py` S2：solo 64（bs=1）pdgo 與 mixed 文字 64/64 相同（快照只改觀察時間，不得改變計算）。
+預期（只報、不判）：負載窗共識成本降到 ≤2.5% decode step 間隔（現行版本 6.3–8.2%）；pdgo 的 r3.5 TPOT／P99 ITL 不比現行版本差。

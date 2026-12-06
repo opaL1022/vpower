@@ -740,3 +740,32 @@ job `jobs/mg_p2dl.job.sh`（TAG mgdl，2 GPU 同一對、10 CPU，上限 50 分�
 - **C 卡** ⇒ green ctx 也不安全，先回報。
 - B 的結果只記錄（NCCL 跨 communicator 並行本身也有官方警告的死結風險，過了不等於修好）。
 - 有效性：B 臂 group 使用表裡 prefill group（`pdmux_prefill_tp`）沒有任何 `ca` 後端；C 臂 G1 分區生效。
+
+## §24 死結診斷結果（job 977704，22 分，約 18 SU）—— **A 卡＋C 不卡**
+| 臂 | warm | r24 | r28 | r32 | HANG | rank 不一致 |
+|---|---|---|---|---|---|---|
+| A PRIO 原樣 | rc=0 | rc=0 | **rc=1（HANG，兩 rank）** | rc=1（server 已被 watchdog 殺） | 2 | 0 |
+| B PRIO＋P 組走 NCCL | rc=0 | rc=0 | **rc=1（HANG，兩 rank）** | rc=1（同上） | 2 | 0 |
+| C green ctx spread40 | rc=0 | rc=0 | **rc=0** | **rc=0** | 0 | 0 |
+- 有效性：B 的 prefill group 使用表**沒有任何 `ca` 後端**（全部 pynccl `_all_reduce_in_place`）；C 的 G1 分區生效、G2 stream group 兩 rank 1530／1530 相同。
+- **A 在 r28 重現**（977658 之後第二次，prompt slice 不同）→ 可重現【已證】。
+
+**GPU 端證據（cuda-gdb `info cuda kernels`，卡死當下）**【已證】，A 與 B 完全同型：
+- GPU0（rank 0）：只有一個 kernel 在跑：`sglang::all_reduce_1shot_push_kernel`（custom AR，grid 132 blocks，佔滿約全部 132 SM，每 SM 8 warps）。B 臂 P 組沒有 CA ⇒ 這是 **D（decode）組**的 all-reduce。
+- GPU1（rank 1）：只有一個 kernel 在跑：`ncclDevKernel_AllReduce_Sum_bf16_RING_LL`（pc 在 `…RING_SIMPLE`，24 blocks／24 SM）＝ **P（prefill）組**的 pynccl all-reduce。
+- 兩卡使用率 100%；GPU0 335 W、GPU1 127 W（兩邊都在自旋等對方）。
+- CPU 端（`py-spy --native`）：P 執行緒卡在 `cuGraphLaunch`（driver 內 `pthread_cond_timedwait`）；D 主執行緒卡在 `cuEventCreate` 的 driver `pthread_rwlock_wrlock`（被 P 執行緒持有的 driver 鎖擋住），所以兩 rank 都發不出對方在等的那個 collective。
+
+判讀（依 §23 規則）：
+- 規則「A 卡＋C 不卡」成立 ⇒ **PRIO 在 TP2 下不成立；第 4 關 PD 臂改用 green ctx，PRIO 降為參考並記錄限制**。
+- 但機制要照證據改寫：**不是「P、D 兩組 custom AR 互搶」**（B 的 P 組沒有 CA 也照卡），而是**兩張卡在跑不同組的 collective**：GPU0 卡在 D 組的 all-reduce（等 GPU1），GPU1 卡在 P 組的 all-reduce（等 GPU0），各自配對的那個 kernel 沒在跑 —— 跨組 collective 順序在兩卡上顛倒。
+  沒在跑的原因【推論】：GPU0 上 D 的 CA kernel 以 132 blocks 佔滿所有 SM 自旋，P 的 NCCL kernel 排不上（無 SM 分區）；加上 driver 鎖讓 D 執行緒連下一個 launch 都發不出去。green ctx 把 D 限在 40 SM、P 在另外 92 SM，P 的 collective 一定有 SM 能跑 ⇒ 循環被打斷，與 C 不卡一致。
+  未證的部分：NCCL kernel 是否「已 launch 但排不上 SM」還是「還沒 launch」（cuda-gdb 只列出 active kernel）。
+- B 只記錄：P 組改 NCCL 不能解（也符合 NCCL 跨 communicator 並行的官方警告）。
+- 限制：C 只跑了一趟、三個 rate 不卡，是「此負載下安全」的證據，不是保證；第 4 關 green ctx 臂照舊帶 watchdog＋HANG 診斷。
+- 等待拆帳（C，負載窗）：r1 peer_late 561 µs、post 350 µs；r0 最後到 87%（rank 0 晚到的模式在高負載更明顯）。
+
+### 第 4 關重排（依裁定，§21 登記沿用，改動如下）
+- 槽 B 改為：TP2 `pdspread40go_…`（**PD 臂**）→ TP2 `pdpriogo_…`（**PRIO 參考臂**；已知 (a) r28 以上會卡，watchdog＋診斷照開；它的檢查一律只報，不影響有效性）。槽 A 不變（mixed → mixed+fusion）。hook v5、`VP_TP2_HANG_DIAG` 開。
+- 有效條件（`mg_gate4.py` v2）：§21 的 1–5 條改成只對 green ctx 臂與 fusion 參考臂判；PRIO 臂的對應項印成 REF-FAIL／ok 只報。
+- SU 估計不變（約 110–125，最壞約 183）；今日約 810 SU。

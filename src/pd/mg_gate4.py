@@ -51,13 +51,14 @@ for wl, (rates, n) in WL.items():
             if not os.path.exists(os.path.join(T, f)):
                 os.symlink(os.path.join(os.path.abspath(d), f), os.path.join(T, f))
     nr = "warm=64,solo=64," + ",".join(f"r{r}={n}" for r in rates.split())
-    for arm in (PDG, GC):
+    for arm in (GC, PDG):   # v2 (section 24): PRIO pdgo is a reference arm (known TP2 hang at high load) -> its checks are report only
+        ckk = ck if arm == GC else (lambda c, m: print(("ok   " if c else "REF-FAIL ") + m))
         rc, out = run([os.path.join(HERE, "mg_gate2.py"), T, MIX, arm, nr])
         bad = [l for l in out.splitlines() if l.startswith("FAIL")]
-        ck(rc == 0, f"({wl}) mg_gate2 mixed vs {arm[:12]}: {len(bad)} failed {bad[:4]}")
+        ckk(rc == 0, f"({wl}) mg_gate2 mixed vs {arm[:12]}: {len(bad)} failed {bad[:4]}")
         rc, out = run([os.path.join(HERE, "mg_snap.py"), T, MIX, arm])
         s1 = [l for l in out.splitlines() if " S1 " in l]
-        ck(len(s1) == 2 and all(l.startswith("PASS") for l in s1), f"({wl}) S1 one agreement per iteration [{arm[:12]}]: {s1}")
+        ckk(len(s1) == 2 and all(l.startswith("PASS") for l in s1), f"({wl}) S1 one agreement per iteration [{arm[:12]}]: {s1}")
         s2 = [l for l in out.splitlines() if " S2 " in l]
         print(f"   report ({wl}) S2 solo text vs mixed (other slot / GPU pair): {s2}")
         for l in out.splitlines():
@@ -93,7 +94,7 @@ for wl, (rates, n) in WL.items():
               f"E7 |r0-r1| GPU step p50 {st.median(rel) * 100 if rel else float('nan'):.2f}% p90 "
               f"{sorted(rel)[int(0.9 * len(rel))] * 100 if rel else float('nan'):.2f}% ({len(rel)} steps)")
         if arm in (PDG, GC):
-            ck(len(pr0) >= 30 and len(pr1) >= 30, f"({wl}) [{arm[:12]}] D probe >=30 with and without P ({len(pr0)} / {len(pr1)})")
+            (ck if arm == GC else (lambda c, m: print(("ok   " if c else "REF-FAIL ") + m)))(len(pr0) >= 30 and len(pr1) >= 30, f"({wl}) [{arm[:12]}] D probe >=30 with and without P ({len(pr0)} / {len(pr1)})")
             for r in "01":
                 f = os.path.join(T, f"{arm}.r{r}.agree.jsonl")
                 R = [json.loads(l) for l in open(f) if l.strip()] if os.path.exists(f) else []

@@ -497,3 +497,7 @@ job 977128（COMPLETED，10:48 → 約 9.0 SU）。結果 `results/mg/p2s4_97712
 | TP2 pdgo（fusion 關＋P bypass） | 888.9 | 158.5 ms | 7.53 ms | 21.53 ms |
 - warm 64：mixed 1713.5 tok/s／TPOT 22.64／P99 ITL 56.48；pdgo 1565.3／17.95／27.26 ms。decode step GPU p50：mixed 4.6、pdgo 5.3 ms。
 - D 探針 p50：沒 P 6.7–7.3 µs、有 P 9.9–11.0 µs（n=23）。共識成本負載窗 6.3–8.2%（mixed 0）。
+
+**協調者裁定（12-06）**：第 2 關算過關。兩個缺陷是檢查器本身的 bug（安裝訊息含關鍵字、在空操作函式入口計數），不是放寬條件；
+實質證據成立（0 不一致、17,639 步超過前兩次失敗點約第 12,010 批、P 只走 fallback、共享資源 0 碰觸）。本節的 PASS 是**事後修正檢查器**後的結果。
+→ 進第 3 關（§5 登記判準：pdgo 落在 TP2 mixed 自身重跑差異範圍內，TP1 只報），job `jobs/mg_p2n.job.sh`（fusion 兩臂關、pyhook46v2 v3b）。

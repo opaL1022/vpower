@@ -321,6 +321,7 @@ for arm in $ARMS; do
       w0=$(date +%s.%N); bench $arm.c$c $((3000 + c)) $c inf $c; w1=$(date +%s.%N); echo "   cwin $arm.c$c $w0 $w1"
     done
     for r in ${TXTRATES:-}; do bench_txt $arm.t$r 2000 ${NTXT:-300} $r; done
+    [ -n "${GSM8K:-}" ] && timeout 900 $PY $VP_DIR/pd/gsm8k_eval.py $PORT $GSM8K $OUT/$arm.gsm8k.json ${GSM8K_N:-200} ${GSM8K_CONC:-32} 2>&1 | tail -2 | sed "s/^/   $arm./"   # jsrv46: P2 gate 3 v2 quality probe
     [ "${LPCHECK:-0}" = 1 ] && timeout 300 $PY $VP_DIR/pd/lp_probe.py $PORT $VP_DIR/x3/x3_text_${WL:-a}.json $OUT/$arm.lp.json 8 16 2>&1 | tail -1 | sed 's/^/   /'
     curl -s -m 30 http://127.0.0.1:$PORT/generate -H "Content-Type: application/json" \
       -d '{"text":"List the first five prime numbers:","sampling_params":{"temperature":0,"max_new_tokens":24}}' | head -c 200 | sed 's/^/   gen: /'; echo

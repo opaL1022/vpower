@@ -537,3 +537,24 @@ job 977167（COMPLETED，18:02 → 約 15 SU）。結果 `results/mg/p2n_977167/
      判準改成 TP2 的 f(pdgo, mixed) ≥ TP1 的 f(pdgo, mixed) − 1.96·SE（兩者的批次組成效應應同量級）。需要補一臂 TP1 pdgo（約 5 分鐘、約 5 SU）。
    - **輸出品質**：退化輸出數改成二項檢定（差異在 95% 區間內），或另加一個有標準答案的小型準確率測驗（例如 GSM8K 200 題）兩臂對照。
 2. 照規則先不上單次共識版。
+
+## §16 第 3 關重新登記（**看過資料後重新登記**，協調者 12-06 裁定）—— 投遞前寫下
+
+理由（照實）：§5 的判準「pdgo 落在 TP2 mixed 自身重跑差異範圍內」漏了排程器造成的**確定性批次組成差異**。
+mixed 重跑的差異只來自到達時間抖動；pdgo 的排程器確定性地組出不同批次（977167 warm：mixed 重跑 64/64 相同、pdgo 10/64），
+不同批次走不同 kernel 分塊與捨入，即使計算完全正確 greedy 文字也會分岔。本判準是在看過 977167 的資料後重新訂的。
+
+job `jobs/mg_p2n2.job.sh`（TAG mgn2，2 GPU，上限 60 分，最壞約 50 SU）：四臂 TP2 mixed、TP2 pdgo、TP1 mixed（`_t1`）、TP1 pdgo（`_t1`，新增）；
+fusion 兩臂關、pyhook46v2（v3b）；每臂 warm 64 → solo 64（一次送一個，bs=1，seed 7）→ (a) r4 × 300（KEEPTEXT）→ GSM8K 200。
+GSM8K：官方 test split（openai/grade-school-math `test.jsonl`，1319 題，md5 6493e22f…，放在 nano4 `/work/$USER/vp/data/`）前 200 題，
+兩臂同 prompt、zero-shot chat、greedy、最多 1024 token、同時 32 個在跑（新 request 在舊的結束時補上，讓 prefill 與 decode 重疊）；
+答案取最後一個 `####` 後的數字，否則取最後一個數字（`src/pd/gsm8k_eval.py`）。檢查器 `src/pd/mg_gate3b.py`。
+
+過關條件（三條都要成立；任一不成立就停下回報）：
+- **C1（計算正確性，主判準）**：solo 64 個 request 的輸出文字，TP2 pdgo 與 TP2 mixed **100% 相同**（64/64）。
+- **C2（批次組成效應的參照）**：r4 × 300 的 f2＝f(TP2 pdgo, TP2 mixed)、f1＝f(TP1 pdgo, TP1 mixed)；
+  f2 ≥ f1 − 1.96·√(f1(1−f1)/n＋f2(1−f2)/n)，n＝300。
+- **C3（輸出品質）**：GSM8K 200 題正確率 |acc(TP2 pdgo) − acc(TP2 mixed)| ≤ 1.96·√(2p(1−p)/n)，p＝兩臂平均正確率、n＝200；
+  r4 退化輸出數（zlib 壓縮比 <0.15）用同樣的兩比例界限比較 TP2 pdgo 與 TP2 mixed。
+- 有效條件：四臂所有階段完成數＝送出數（solo 64、r4 300）、GSM8K 0 個請求錯誤；四臂 server log 沒有 `RANK MISMATCH`／`CROSS:`／`Traceback`／`HANG:`。
+- 只報：TP1 的 solo 一致率、TP2 vs TP1 的 f、TP1 兩臂的 GSM8K 正確率、兩臂答對答錯不一致的題數。

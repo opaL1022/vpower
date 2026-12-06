@@ -150,3 +150,104 @@ pdgo 組態（`_kE_kL_kI_kV4096_kO_kX4_kC`）裡會改變「batch 組成或 coll
 - 共識讓 merge 晚到「兩個 rank 都完成」那一圈：等於把較慢 rank 的 prefill 完成時間加到兩邊。這本身就是 G2 的代價，會被 1.5 的共識等待量到。
 - `VP_PDMUX_LAYOUT` 走 `vp_gc_streams`（不吃 device_id，用當下 context 的裝置）。每個 rank 的行程只綁一張卡，應該沒事；smoke 開 `VP_PDMUX_SMIDS=1` 確認兩個 rank 都切成 68／64。
 - 記憶體：多一份 P group 的 CA buffer（約 8 MB×2）與 P 的 pynccl buffer，可忽略。
+
+---
+
+## 5. 核准後的實作補充與四關過關條件（12-06 協調者核准；預先登記，送 job 前寫下）
+
+協調者核准設計，並要求：(1) 每圈共識與 rank 0 時間廣播的成本要量（每圈 µs、佔 decode step 比例），和 mixed 對照；
+(2) 四關各自先寫過關條件，任一關不過就停並回報。數值對照照 §3.3：以「TP2 mixed 自身重跑的差異範圍」為判準，TP1 只報。
+
+**實作與設計的差異（照實寫）**
+- 不另做 pyhook46m：pyhook46 對 mixed 臂是惰性的（沒有 `--enable-pdmux` ⇒ 不裝 router、loop 不會被呼叫、不做任何共識呼叫），只跑量測。兩臂同一個 hook，量測完全對稱。
+- 共識原語實作為 `tp2_route.tick / agree / agree_min / now / stamp / t0`；產生器 `make_ph41t.py` 共 17 個替換點（S1–S12），全部斷言命中一次。
+  - S3（deferred free）：兩個 rank 先各自算「已完成的前綴長度」，取 MIN，兩邊都釋放同樣的數量。
+  - S11：decode yield 旋鈕（`VP_PF_YIELD_K／PWR_W／PAUSE`）和非 overlap 的 decoupled loop 在 tp>1 時直接拒絕啟動（決策依賴本機計數或功率，這版不涵蓋；pdgo 組態都沒用到）。
+- rank check 每個 scheduler 執行緒 batch 都算一次 crc（rids、輸出長度、最後一個 token），兩臂都算，CPU 成本對稱；其 gloo 比對每 100 batch 一次，時間另計，不算進共識成本。
+- D 探針每 200 步一次，兩臂都做（mixed 的探針就是「沒有 P 同時跑」的基準）。
+- 成本報告（每 30 s 一筆，`<arm>.r<rank>.agree.jsonl`）：每圈共識 µs 的 p50／p90／平均、每圈呼叫數、每個 decode step 分攤的共識 µs、佔平均 decode step 間隔的比例。mixed 沒有共識呼叫，對照的是兩臂的 decode step 間隔與 TPOT。
+
+### 第 1 關（0 SU，CPU）：離線檢查 —— 過關條件
+1. `make_ph41t.py` 17 個替換點全部斷言通過；`ph41t.py`、`tp2_route.py`、`tp2_probe.py`、`sitecustomize.py` 都能編譯。
+2. `sim_gate1.py`（真 sglang `parallel_state`、gloo 2 行程）全部 PASS：
+   - A：patch 之前就按名字取得的 `set_pdmux_status`／`get_tp_group`，在 P 執行緒回 P group、在 D 執行緒回 D group；全域 `_ENABLE_PDMUX_P_TP` 一直是 False。
+   - B：`_TP`、`_ATTN_TP`、`_MOE_TP`、`_MOE_EP` 都換成 router；`isinstance(router, GroupCoordinator)`；兩個執行緒同時透過 `get_moe_tp_group()` 拿到各自的 group。
+   - C：3 個 seed、各 3000 圈，兩個 rank 的「完成」在不同圈翻轉：決策序列完全相同、共識呼叫次數相同、沒有卡住。
+- 每圈共識成本在登入節點 CPU 上的數字只當資訊。
+
+### 第 2 關（smoke，2 GPU，(c) 一個 rate）—— 過關條件（全部要成立）
+臂：TP2 `mixed4096_p256`、TP2 pdgo（`pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC`）；階段 warm 64、solo 16、r3.5 × 300 request。
+1. 兩臂都 healthy；所有 bench rc＝0，完成數＝送出數。
+2. server log 沒有 `Traceback`、`HANG`、`RANK MISMATCH`、`FLAG:`、`CROSS`。
+3. pdgo 兩個 rank 都印出「router installed: ['_TP', '_ATTN_TP', '_MOE_TP', '_MOE_EP']」；mixed 印「router not installed」。
+4. group 使用表（pdgo）：
+   - `worker` 執行緒的每一筆都是 P flag 1 ＋ `pdmux_prefill_tp`；
+   - `main` 執行緒是 P flag 0 ＋ `tp`，唯一例外是 prefill graph capture（P flag 1 ＋ `pdmux_prefill_tp`、capturing）；
+   - `tp` 上 ≤1 MB 的 all-reduce 走 CA（`ca`）；`pdmux_prefill_tp` 上 >8 MB 的走 pynccl。
+5. rank check：每個 rank ≥10 次比對、0 次不一致；離線：兩個 rank 的 `steps.csv`（`dec` 列的 idx、bs）和 `pf.csv`（bs、crc）序列完全相同。
+6. prefill graph 有被用到（`[vp_pgraph] prefill calls: graph N`，N>0）；兩個 rank 的 green ctx 都是 68／64。
+7. flashinfer allreduce fusion 沒開（`server_info` 的 `enable_flashinfer_allreduce_fusion` 為 false 或不存在），否則 group 使用表看不到那條路徑。
+- 只報不判：每圈共識成本與佔比、兩臂 decode step 時間、探針。
+
+### 第 3 關（數值，2 GPU）—— 過關條件
+臂：TP2 mixed、TP2 mixed 重跑（`_r2`）、TP2 pdgo、TP1 mixed（`_t1`，只報）；(a) r4 × 300 request，`KEEPTEXT=1`；每臂同一組 prompt（同 slice、同 seed、greedy）。
+- 指標：逐 request 輸出文字完全相同的比例 f。
+- 過關：f(pdgo, mixed) 與 f(pdgo, mixed_r2) 都 ≥ f(mixed, mixed_r2) − 1.96·√(f(1−f)/n)（雜訊基準的 95% 二項區間下緣，n＝300）；
+  而且 pdgo 的退化輸出數（文字的 zlib 壓縮比 <0.15，代表大段重複）≤ 兩個 mixed 臂中較多的那個。
+- 只報：TP2 對 TP1 的 f、第一個分歧位置的分布。
+
+### 第 4 關（正式，(a)(c)）—— 有效條件與預期
+臂與 GPU：一個 4 GPU job，兩個 TP2 槽位同時跑：GPU 0–1 跑 TP2 mixed、GPU 2–3 跑 TP2 pdgo，各自依序做 (a) 再做 (c)。
+- rate：(a) 8 12 16 20 24 28 32，(c) 2 3 4 5 6 7 8；每個 rate 用自己不重疊的 prompt slice（TEXTPOOL），(a) 1000、(c) 600 request。
+- 計分：`score_multi.py` v1 @90／@99、deadline k=3；SLO 取 TP2 mixed 自己的 solo（規則同 TP1）。
+- **有效條件**（不成立就整趟作廢、回報）：所有階段完成；第 2 關的第 2、4、5 條在整趟都成立；每個場景 pdgo 每個 rank 的探針「有 P 在跑」與「沒有 P 在跑」各 ≥30 筆。
+- **預期**（判讀用，不是過關條件）：
+  - E5：serving 中 D all-reduce 的探針增量（有 P − 沒 P 的 p50）≤ microbench 最差值 +14.5 µs。
+  - E6：每個 decode step 分攤的共識成本 ≤ 平均 decode step 間隔的 2%。
+  - E7：兩個 rank 同一步的 GPU 時間差 p50 ≤ 該步時間的 5%。
+  - E8：方向和 TP1 一樣，(a) mixed 的 goodput 高於 pdgo、(c) pdgo 高於 mixed（TP1 v1 @90：(a) 15.72 對 12.97，(c) 3.15 對 3.58）。
+
+## §6 第 2 關結果（smoke 976964，2026-12-06）—— **FAIL，停在這裡**
+
+job 976964（25a-hgpn013，2 GPU，billing 10，15:07 → 約 12.6 SU）。結果：`results/mg/p2s_976964/`；檢查器 `src/pd/mg_gate2.py` 輸出 `GATE2 FAIL 6 failed`。
+
+### 實質失敗（不是登記問題）
+- **第 2 條：pdgo 在 r3.5 中途 `RANK MISMATCH at scheduler batch 12200`**（兩個 rank 同時印，crc min 347387635／max 2584070580）。
+  在這之前有 121 次比對全部一致（≤ batch 12100），所以分歧發生在 batch 12100–12200 之間。`VP_TP2_CHECK_EXIT=1` 讓 server 自己退出，
+  r3.5 的 bench 因此 connection refused、rc=1（第 1 條的失敗是這條的後果）。mixed 的 133 次比對全部一致。
+- 【未定】這是真的 rank 分歧（兩個 rank 的 token 或批次成員不同），還是探針本身的競態，**目前的資料分不出來**：
+  - 離線 `steps.csv`（12143 行）與 `pf.csv`（221 行）兩 rank 一致，但 `os._exit(9)` 不會 flush CSV 緩衝，最後那段（正好是分歧所在）很可能沒寫進去，所以這個一致**不能**當作沒分歧的證據。
+  - crc 混了「批次成員（rid）」與「token（len、最後一個 token）」兩種資訊，看不出是哪一種先分歧。
+
+### 登記錯誤與探針覆蓋缺口（照實記，不改已登記條件）
+- **第 3 條**：router 別名是 `['_TP', '_ATTN_TP', '_MOE_TP']`。ep=1 時 `_MOE_EP` 不是 `_TP`，本來就不該被別名；登記寫 4 個名字是我的錯。實質意圖（所有 `_TP` 別名都轉向）成立。
+- **第 6 條**：pdgo 臂帶 `VP_PDMUX_PRIO`，這個模式**沒有 SM 分區**（全 GPU stream＋priority；pyhook41 第 1180 行註解；TP1 的 976632 也是 132/132）。
+  登記的「green ctx 68／64」是錯的前提；P1b→P2 推論裡引用「P68/D64」的地方要一併修正（P1b 的機制結論本身是在 microbench 裡用 green ctx 量的，與此無關，但「D 分區 ≥32 SM」這條 P2 建議在 PRIO 模式下沒有對應物）。
+- **第 4 條（a）**：main 執行緒出現 P flag 1＋`pdmux_prefill_tp`、capturing False 的呼叫。cap0 計數剛好是 cap1 的 2 倍（6256 對 3128），符合「prefill graph capture 前的 warm-up 也在 capture wrapper 裡」，最後一張表與第一張表相同（沒有在服務中增加）。屬於登記時沒把 warm-up 算進例外。
+- **第 4 條（b）**：`pdmux_prefill_tp` 上 >8 MB 的 all-reduce 有兩種路徑：in-place（pynccl）2328 次 capture 與 `ca` 776 次 capture。
+  比例推得出 2304–4096 token 這 8 個尺寸走 CA，也就是**服務用的 4096 chunk 落在 CA 上**；設計文件「P 大訊息走 pynccl」在這個工作點不成立（【推論】，待確認 CA max size 設定）。
+- **探針覆蓋缺口**：group 使用表只看得到 Python 層的呼叫。服務中的 decode 與 prefill 都是 CUDA graph replay，wrapper 看不到；
+  而且 **decode graph capture 的 all-reduce 一筆都沒有出現**（mixed 也一樣：tp ≤1 MB 只有 60–62 次，正好是探針自己的呼叫）。
+  所以第 4 條「D 側全部走 tp/ca、cross 0」實際上只驗到探針自己，**不能**當作 D 側路由正確的證據。
+
+### 只報不判
+| 量 | TP2 mixed | TP2 pdgo |
+|---|---|---|
+| warm 64：output tok/s／TPOT p50／P99 ITL | 1701.0／22.77 ms／56.98 ms | 1544.9／18.31 ms／28.73 ms |
+| solo 16：TTFT p50／TPOT p50 | 114.49／3.74 ms | 114.46／3.76 ms |
+| r3.5：output tok/s／TTFT／TPOT／P99 ITL | 888.8／148.9／9.08／53.15 ms | 中斷（mismatch） |
+| decode step GPU 時間 p50（steps.csv） | 4.6 ms | 5.2 ms |
+| D 探針 all-reduce p50（沒 P／有 P） | 6.8–7.1 µs／（n=0） | 6.9–7.0 µs／10.3–10.6 µs（n=5，太少） |
+
+- **每圈共識成本（協調者要求 1）**：兩種口徑差很多，先都列出。
+  - server 自己在負載窗內的統計（cost 行，r3.5 中段）：每圈 2.6–2.7 次 gloo 呼叫，每 decode step 分攤 **534–738 µs**，約為平均 iter 牆鐘（6.97–7.47 ms）的 **7.7–9.9%**（r0 較低、r1 較高）；agree p50 285–386 µs、p90 0.78–1.06 ms。
+  - 檢查器的全程統計：117,576 圈對 12,143 個 decode step（大部分是等 P 時的空轉圈），每 decode step 2.7–3.6 ms、43–60%；這個口徑把空轉圈算進來，偏高，**以負載窗口徑為準**。
+  - mixed 不需要這些呼叫（0）。不論哪個口徑都**已經超過預期 E6（≤2%）**。【已證】gloo 單次呼叫 p50 約 0.3 ms 是主要來源。
+  - rank check 本身（每 100 批一次）：每次約 0.2 ms，總共 18–27 ms，可忽略。
+
+### 建議的下一步（**未投遞，等裁定**）
+1. 修探針後重跑 gate 2 smoke（同組態，≤40 分，最壞約 33 SU）：
+   - crc 拆成「成員流（forward mode＋rid 序列）」與「token 流（len＋最後 token）」兩條，分別比對；
+   - 每個 rank 保留最近 100 批的明細環形緩衝，mismatch 時先 dump 再退出；CSV 改成每行 flush；
+   - 補 decode graph capture 的 all-reduce 覆蓋（查它走哪條路徑沒經過被包的方法），並在 capture 時記錄 CA 通訊物件的 id，確認 D／P 用的是不同的 CA buffer。
+2. 共識成本 7.7–9.9% 本身就是 TP2 同卡 PD 的大額固有開銷；若要降，方向是減少每圈呼叫次數（把一圈內的多個 agree 合成一次 all-reduce）或改用 GPU 端／共享記憶體旗標——屬於設計變更，需另外核准。

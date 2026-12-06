@@ -29,6 +29,7 @@ import tp2_probe   # noqa: E402
 def _ps(mod):
     tp2_route.patch_parallel_state(mod)
     tp2_probe.patch_group_coordinator(mod)
+    tp2_probe.patch_torch_dist()
 
 
 _TARGETS = {

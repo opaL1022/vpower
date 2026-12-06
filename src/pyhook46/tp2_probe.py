@@ -1,4 +1,4 @@
-"""pyhook46 tp2_probe -- measurement and safety checks for TP2 (pd/MULTIGPU_P2_DESIGN.md 1.5 and 3.2). Changes no scheduling
+"""pyhook46 tp2_probe (v2) -- measurement and safety checks for TP2 (pd/MULTIGPU_P2_DESIGN.md 1.5 and 3.2). Changes no scheduling
 decision. Active in every arm that loads pyhook46 (mixed and pdgo); with tp_size == 1 only the step log and the cost report run.
 
   group usage   every GroupCoordinator collective called from Python (eager calls and CUDA-graph captures) is counted by
@@ -22,6 +22,7 @@ decision. Active in every arm that loads pyhook46 (mixed and pdgo); with tp_size
 """
 import collections
 import faulthandler
+import itertools
 import json
 import os
 import sys
@@ -40,7 +41,16 @@ G41 = {}            # pyhook46/sitecustomize.py puts the generated pyhook41 glob
 S = {"use": collections.Counter(), "cross": 0, "flag_bad": 0, "sched": None, "last_batch_t": time.time(),
      "dec_idx": 0, "q": collections.deque(), "steps_f": None, "pf_f": None, "lock": threading.Lock(),
      "crc": 0, "nb": 0, "checks": 0, "mism": 0, "check_us": 0.0, "probe_buf": None, "dec_t": [], "started": False,
-     "agree_f": None}
+     "agree_f": None, "crc_t": 0, "ring": collections.deque(maxlen=2 * CHECK_EVERY),
+     "pf_ring": collections.deque(maxlen=2 * CHECK_EVERY), "comm_owner": {}, "comm_patched": set(),
+     "cpu_use": collections.Counter(), "cpu_cross": 0, "dcpu_n": 0}
+
+
+def _bucket(nb):
+    for lim, lab in ((256 << 10, "<=256KB"), (1 << 20, "<=1MB"), (8 << 20, "<=8MB"), (32 << 20, "<=32MB")):
+        if nb <= lim:
+            return lab
+    return ">32MB"
 
 
 def _log(msg):
@@ -62,7 +72,7 @@ def _inflight():
 def _open(sfx, header):
     if not PFX:
         return None
-    f = open(f"{PFX}.r{_t2.ST['rank']}.{sfx}", "w", buffering=1 << 16)
+    f = open(f"{PFX}.r{_t2.ST['rank']}.{sfx}", "w", buffering=1)   # line-buffered: rows survive os._exit (v2)
     f.write(header)
     return f
 
@@ -76,7 +86,7 @@ def patch_group_coordinator(ps):
         try:
             P = _t2.ST.get("P"); p = _t2.is_p()
             cap = torch.cuda.is_current_stream_capturing()
-            b = "<=1MB" if nbytes <= 1 << 20 else ("<=8MB" if nbytes <= 8 << 20 else ">8MB")
+            b = _bucket(nbytes)
             key = (_tkind(), p, self.unique_name, op, method, b, cap)
             S["use"][key] += 1
             if S["use"][key] == 1:
@@ -109,7 +119,55 @@ def patch_group_coordinator(ps):
     wrap("all_gather_into_tensor", "all_gather", 1)
     wrap("reduce_scatter_tensor", "reduce_scatter", 1)
     wrap("broadcast", "broadcast", 0)
-    _log("GroupCoordinator collectives counted by (thread, P flag, group)")
+
+    # v2: communicator-level coverage. The GroupCoordinator wrappers above saw no decode-graph capture at all in 976964
+    # (mixed too), so the collectives are also counted where they hit the device: the CA / pynccl communicator objects,
+    # whatever Python path led there. Each communicator object is mapped to its owning group; a call from a thread whose
+    # P flag disagrees with the owner (owner is the prefill group <=> P flag) is a CROSS.
+    gi = GC.__init__
+
+    def init(self, *a, **k):
+        gi(self, *a, **k)
+        try:
+            for attr, meths in (("ca_comm", ("custom_all_reduce",)), ("pynccl_comm", ("all_reduce", "outplace_all_reduce"))):
+                c = getattr(self, attr, None)
+                if c is None:
+                    continue
+                S["comm_owner"][id(c)] = self.unique_name
+                _log(f"comm owner: {attr} {type(c).__name__} id {id(c):#x} -> group {self.unique_name}")
+                cls = type(c)
+                for m in meths:
+                    o = getattr(cls, m, None)
+                    if o is None or (cls, m) in S["comm_patched"]:
+                        continue
+                    S["comm_patched"].add((cls, m))
+
+                    def w(cobj, *aa, _o=o, _attr=attr, _m=m, **kk):
+                        try:
+                            x = aa[0] if aa else None
+                            nb = int(x.numel() * x.element_size()) if hasattr(x, "numel") else 0
+                            rec_comm(cobj, f"{_attr}.{_m}", nb)
+                        except Exception as e:
+                            _log(f"rec_comm failed {e!r}")
+                        return _o(cobj, *aa, **kk)
+                    setattr(cls, m, w)
+        except Exception as e:
+            _log(f"comm patch failed {e!r}")
+    GC.__init__ = init
+
+    def rec_comm(cobj, what, nbytes):
+        owner = S["comm_owner"].get(id(cobj), "?")
+        P = _t2.ST.get("P"); p = _t2.is_p()
+        cap = torch.cuda.is_current_stream_capturing()
+        key = (_tkind(), p, owner, "dev", what, _bucket(nbytes), cap)
+        S["use"][key] += 1
+        if S["use"][key] == 1:
+            _log(f"group use: thread {key[0]} P-flag {p} group {owner} op dev backend {what} size {key[5]} capturing {cap}")
+        if P is not None and owner != "?" and (p != (owner == P.unique_name)):
+            S["cross"] += 1
+            if S["cross"] <= 5:
+                _log(f"CROSS: thread {key[0]} P-flag {p} used communicator of group {owner} ({what})")
+    _log("GroupCoordinator collectives counted by (thread, P flag, group); CA / pynccl communicators counted at device level")
 
 
 # ---------------------------------------------------------------- decode step log + D probe
@@ -174,24 +232,50 @@ def patch_scheduler(mod):
         if S["sched"] is None:
             S["sched"] = self
             _start_watchdog()
+        # v2: two streams -- membership (forward mode + rid order) and tokens (output length + last token) -- so a mismatch
+        # says which diverged first; plus a ring of the last 2*CHECK_EVERY batches (rids, lengths, last tokens, extend
+        # lengths, waiting-queue head, free KV, prefill in flight, agreement counters) dumped on mismatch.
         try:
             reqs = getattr(batch, "reqs", None) or []
             fm = str(getattr(batch, "forward_mode", ""))
-            body = "|".join(f"{r.rid}:{len(r.output_ids)}:{r.output_ids[-1] if r.output_ids else -1}" for r in reqs)
-            c = zlib.crc32(f"{fm}#{body}".encode())
+            rids = [str(r.rid) for r in reqs]
+            lens = [len(r.output_ids) for r in reqs]
+            last = [int(r.output_ids[-1]) if r.output_ids else -1 for r in reqs]
+            cm = zlib.crc32(f"{fm}#{'|'.join(rids)}".encode())
+            ct = zlib.crc32(f"{lens}#{last}".encode())
+            c = zlib.crc32(f"{cm}:{ct}".encode())
         except Exception as e:
-            c = 0; _log(f"crc failed {e!r}")
-        if _tkind() == "main":
+            reqs, fm, rids, lens, last, cm, ct, c = [], "", [], [], [], 0, 0, 0; _log(f"crc failed {e!r}")
+        kind = _tkind()
+        try:
+            ext = [int(getattr(r, "extend_input_len", 0) or 0) for r in reqs]
+            wq = [str(r.rid) for r in itertools.islice(getattr(self, "waiting_queue", None) or [], 16)]
+            alloc = getattr(self, "token_to_kv_pool_allocator", None)
+            kv = int(alloc.available_size()) if alloc is not None else -1
+        except Exception:
+            ext, wq, kv = [], [], -1
+        row = {"nb": S["nb"] + (1 if kind == "main" else 0), "t": time.perf_counter(), "thread": kind, "fm": fm,
+               "rids": rids, "lens": lens, "last": last, "ext": ext, "cm": cm, "ct": ct, "wq": wq, "kv": kv,
+               "inflight": _inflight(), "iters": _t2.ST.get("iters"), "calls": _t2.ST.get("calls"), "dec_idx": S["dec_idx"],
+               "dcpu_n": S["dcpu_n"]}
+        if kind == "main":
+            S["ring"].append(row)
             S["last_batch_t"] = time.time()
-            S["crc"] = zlib.crc32(f"{S['crc']}:{c}".encode()); S["nb"] += 1
+            S["crc"] = zlib.crc32(f"{S['crc']}:{cm}".encode())
+            S["crc_t"] = zlib.crc32(f"{S['crc_t']}:{ct}".encode()); S["nb"] += 1
             if _t2.ST["tp"] > 1 and _t2.ST["cpu"] is not None and S["nb"] % CHECK_EVERY == 0:
                 t0 = time.perf_counter()
-                x = torch.tensor([float(S["crc"]), -float(S["crc"])], dtype=torch.float64)
+                a_, b_ = float(S["crc"]), float(S["crc_t"])
+                x = torch.tensor([a_, -a_, b_, -b_], dtype=torch.float64)
                 dist.all_reduce(x, op=dist.ReduceOp.MIN, group=_t2.ST["cpu"])
                 S["checks"] += 1
-                if x[0].item() != -x[1].item():
+                bad_m = x[0].item() != -x[1].item(); bad_t = x[2].item() != -x[3].item()
+                if bad_m or bad_t:
                     S["mism"] += 1
-                    _log(f"RANK MISMATCH at scheduler batch {S['nb']}: crc min {x[0].item():.0f} max {-x[1].item():.0f}")
+                    _log(f"RANK MISMATCH at scheduler batch {S['nb']}: membership {'DIFF' if bad_m else 'same'} "
+                         f"(min {x[0].item():.0f} max {-x[1].item():.0f}), tokens {'DIFF' if bad_t else 'same'} "
+                         f"(min {x[2].item():.0f} max {-x[3].item():.0f})")
+                    _dump_ring(S["nb"], bad_m, bad_t)
                     if os.environ.get("VP_TP2_CHECK_EXIT") == "1":
                         faulthandler.dump_traceback(all_threads=True); os._exit(9)
                 S["check_us"] += (time.perf_counter() - t0) * 1e6
@@ -199,11 +283,77 @@ def patch_scheduler(mod):
             with S["lock"]:
                 if S["pf_f"] is None and PFX:
                     S["pf_f"] = _open("pf.csv", "kind,thread,bs,crc,t\n")
+                S["pf_ring"].append(row)
                 if S["pf_f"] is not None:
                     S["pf_f"].write(f"pf,{_tkind()},{len(getattr(batch, 'reqs', []) or [])},{c},{time.perf_counter():.6f}\n")
         return o(self, batch, *a, **k)
     cls.run_batch = run_batch
     _log(f"Scheduler.run_batch: rank check every {CHECK_EVERY} scheduler batches, heartbeat")
+
+
+# ---------------------------------------------------------------- CPU (gloo) group usage (v2)
+# The agreement, the rank check and SGLang's own request broadcast all use the decode group's cpu_group from the main thread;
+# gloo pairs operations by order, so a call from another thread on that group (or unequal call counts) would silently pair
+# the wrong payloads. Every torch.distributed collective on a known cpu_group is counted by (thread, group); a non-main
+# thread on the decode cpu_group is a CPU CROSS. The per-thread call count goes into the rank-check ring.
+def patch_torch_dist():
+    import torch.distributed as dist
+    names = ("all_reduce", "broadcast", "all_gather", "all_gather_object", "broadcast_object_list", "barrier",
+             "gather_object", "scatter_object_list", "reduce", "all_to_all")
+
+    def gname(g):
+        D, P = _t2.ST.get("D"), _t2.ST.get("P")
+        if g is None:
+            return None
+        if D is not None and g is D.cpu_group:
+            return "D.cpu"
+        if P is not None and g is P.cpu_group:
+            return "P.cpu"
+        return None
+    for n in names:
+        o = getattr(dist, n, None)
+        if o is None or getattr(o, "_vp_tp2", False):
+            continue
+
+        def w(*a, _o=o, _n=n, **k):
+            try:
+                g = gname(k.get("group"))
+                if g is not None:
+                    t = _tkind()
+                    key = (t, g, _n)
+                    S["cpu_use"][key] += 1
+                    if S["cpu_use"][key] == 1:
+                        _log(f"cpu group use: thread {t} group {g} op {_n}")
+                    if g == "D.cpu" and t != "main":
+                        S["cpu_cross"] += 1
+                        if S["cpu_cross"] <= 5:
+                            _log(f"CPU CROSS: thread {t} called {_n} on the decode cpu_group")
+                    if t == "main" and g == "D.cpu":
+                        S["dcpu_n"] += 1
+            except Exception:
+                pass
+            return _o(*a, **k)
+        w._vp_tp2 = True
+        setattr(dist, n, w)
+    _log("torch.distributed collectives on the decode / prefill cpu_group counted by thread")
+
+
+def _dump_ring(nb, bad_m, bad_t):
+    """Both ranks reach this at the same check (the all-reduce result is identical), so both write their ring."""
+    try:
+        _drain()
+        for f in (S["steps_f"], S["pf_f"], S["agree_f"]):
+            if f is not None:
+                f.flush()
+        with S["lock"]:
+            pf = list(S["pf_ring"])
+        if PFX:
+            with open(f"{PFX}.r{_t2.ST['rank']}.mism.json", "w") as f:
+                json.dump({"nb": nb, "membership_diff": bad_m, "tokens_diff": bad_t, "check_every": CHECK_EVERY,
+                           "main": list(S["ring"]), "pf": pf}, f)
+        _log(f"ring dumped ({len(S['ring'])} main, {len(S['pf_ring'])} prefill-worker batches)")
+    except Exception as e:
+        _log(f"ring dump failed {e!r}")
 
 
 def _pending(sc):
@@ -221,7 +371,7 @@ def _report():
     step = (dt[-1] - dt[0]) / (nd - 1) * 1e6 if nd > 1 else float("nan")
     rec = {"t": time.time(), "iters": len(h), "dec_steps": nd, "dec_step_us_mean": step,
            "checks": S["checks"], "mismatch": S["mism"], "check_us_total": S["check_us"], "cross": S["cross"],
-           "flag_bad": S["flag_bad"], "tp": _t2.ST["tp"]}
+           "flag_bad": S["flag_bad"], "tp": _t2.ST["tp"], "cpu_cross": S["cpu_cross"]}
     if h:
         us = sorted(x[0] for x in h)
         rec.update(calls_per_iter=sum(x[1] for x in h) / len(h), agree_us_p50=us[len(us) // 2], agree_us_p90=us[int(0.9 * len(us))],
@@ -273,7 +423,9 @@ def _start_watchdog():
                     _report()
                     tab = sorted(S["use"].items(), key=lambda kv: -kv[1])
                     _log(f"group use table ({len(tab)} combos, cross {S['cross']}): " +
-                         "; ".join(f"{k[0]}/p{int(k[1])}/{k[2]}/{k[3]}/{k[4]}/{k[5]}/cap{int(k[6])}={v}" for k, v in tab[:16]))
+                         "; ".join(f"{k[0]}/p{int(k[1])}/{k[2]}/{k[3]}/{k[4]}/{k[5]}/cap{int(k[6])}={v}" for k, v in tab[:32]))
+                    _log(f"cpu group use table (cpu cross {S['cpu_cross']}): " +
+                         "; ".join(f"{k[0]}/{k[1]}/{k[2]}={v}" for k, v in sorted(S["cpu_use"].items(), key=lambda kv: -kv[1])))
             except Exception as e:
                 _log(f"watchdog error {e!r}")
     threading.Thread(target=loop, daemon=True, name="vp_tp2_watchdog").start()

@@ -251,3 +251,70 @@ job 976964（25a-hgpn013，2 GPU，billing 10，15:07 → 約 12.6 SU）。結�
    - 每個 rank 保留最近 100 批的明細環形緩衝，mismatch 時先 dump 再退出；CSV 改成每行 flush；
    - 補 decode graph capture 的 all-reduce 覆蓋（查它走哪條路徑沒經過被包的方法），並在 capture 時記錄 CA 通訊物件的 id，確認 D／P 用的是不同的 CA buffer。
 2. 共識成本 7.7–9.9% 本身就是 TP2 同卡 PD 的大額固有開銷；若要降，方向是減少每圈呼叫次數（把一圈內的多個 agree 合成一次 all-reduce）或改用 GPU 端／共享記憶體旗標——屬於設計變更，需另外核准。
+
+## §7 設計：每圈最多一次共識（0 SU，協調者 12-06 裁定 2）
+
+**現況**（ph41t，第 2 關 976964）：一圈裡有 1 次 `tick()`（rank0 時間）＋視情況 0–3 次 `agree()`／`agree_min()`
+（`flush_deferred` 的可釋放數、pipe 交接、mid_q、merge），每次都是一次獨立的 gloo all-reduce；負載窗每圈 2.6–2.7 次、
+每 decode step 分攤 537–699 µs（7.4–9.7%）。單次 gloo 呼叫約 110 µs，次數是主因。
+
+**改法（簡化，不加規則）**：把「這一圈要用到的非同步就緒資訊」在圈頭一次收齊，打包成一個 float64 向量做**一次** gloo MIN，
+之後這一圈的所有決策都讀這份共識快照，不再各自呼叫。
+
+1. 向量內容（固定長度，兩個 rank 版面相同）：
+   - `t`：rank0 放 `perf_counter()`，其他 rank 放 +inf → MIN 後就是 rank0 時間（取代 `tick()`）。
+   - `job_done`：in-flight prefill 的 `done.is_set() and ("err" in job or ev.query())`，沒有 job 時放 0。
+   - `job_gpu`：in-flight 那個 job 的 `ev.query()`（pipe 條件用）。
+   - `mid_ready`：`mid_q[0]["ev"].query()`，沒有時放 0。
+   - `dfr_n`：`flush_deferred` 的本地可釋放前綴長度（MIN 就是兩邊都可釋放的數量）。
+   布林以 1.0／0.0 表示，MIN＝AND。
+2. 決策點改讀快照：`agree(X)` 換成「把 X 裡的非同步讀取換成快照欄位、其餘的確定性條件照本地算」。
+   確定性條件（`job is not None`、`chunked_req`、`waiting_queue` 內容、`pd_pipe` 等）本來就由已同步的歷史決定，
+   兩個 rank 本地算出來一定相同，不需要再共識。
+3. 語意差別：一個事件如果在圈頭之後才完成，要到下一圈才會被看到（最多晚一圈，約一個 decode step）。
+   這和現在「每個決策點各自查詢」相比只是把觀察時間統一提前到圈頭，**不改決策規則本身**。
+   同一圈內被本圈動作改變的狀態（例如本圈剛 merge 完、本圈剛啟動新 job），快照裡對應欄位在這一圈內不再使用
+   （新 job 的就緒等下一圈再看）。
+4. `force`（關機、flush 全部）路徑照舊不共識（兩邊都是同一個確定性觸發）。
+5. 成本預期【推論】：每圈 1 次呼叫，負載窗每 decode step 約 0.11–0.15 ms，約 1.5–2.5%（現在 7.4–9.7%）。
+   如果還是超過 E6（≤2%），下一步是把傳輸從 gloo（TCP）換成同節點共享記憶體交換（SGLang 自帶 `shm_broadcast`），
+   這屬於傳輸層替換，到時另外提。
+6. 驗證：沿用第 1 關的 2 行程 gloo 模擬（sim_gate1 C：3 個 seed、兩 rank 決策序列與呼叫次數完全相同），
+   外加檢查每圈呼叫次數恆為 1。
+
+**排程**：照裁定，先用第 8 節的探針 v2 單獨找分歧點。若分歧點正好落在共識缺漏上（例如某個未共識的非同步讀取），
+合併版和修正一起上同一趟 smoke；否則先單獨修分歧，下一趟再上合併版，分開歸因。
+
+【已查，0 SU】ph41t 中還沒共識的非同步讀取：`_pre_done = _ev0.query()`（第 748 行）只影響 `reuse_done` 計數，
+不進決策；第 361、1018–1028 行在 tp>1 已被 `forbid_tp` 擋掉。所以目前**沒有已知**未共識、會影響決策的讀取。
+
+## §8 第 2 關重跑（探針 v2）—— 重新登記的過關條件（投遞前寫下）
+
+改動只有探針（`src/pyhook46/tp2_probe.py` v2、`sitecustomize.py` 多掛一個 hook），排程碼 ph41t、tp2_route 不變。
+遠端放在 `pyhook46v2/`（976964 用的 `pyhook46/` 保留不動），job `jobs/mg_p2s2.job.sh`（TAG mgs2，其餘同 mg_p2s）。
+
+探針 v2 新增：
+- rank check 拆兩條流：成員（forward mode＋rid 順序）與 token（每個 request 的輸出長度＋最後 token），各自比對；
+- 每個 rank 保留最近 200 批主執行緒批次與 200 批 prefill worker 批次的明細（rid、輸出長度、最後 token、extend 長度、
+  waiting queue 前 16 個 rid、可用 KV、prefill in-flight、共識圈數與呼叫數、decode 步序、D cpu_group 呼叫累計數），
+  不一致時兩個 rank 都寫出 `<arm>.r<k>.mism.json` 再退出；
+- CSV 改成逐行寫出；
+- 通訊器層級（CA `custom_all_reduce`、pynccl `all_reduce`／`outplace_all_reduce`）也計數，每個通訊器對應到擁有它的 group；
+- `torch.distributed` 在 D／P 的 cpu_group 上的呼叫依執行緒計數；非主執行緒碰 D 的 cpu_group 是 `CPU CROSS`。
+
+過關條件（第 5 節的 1–7 條，依 §6 的登記錯誤修正；**修正只放寬已證明是登記錯誤的部分，新增的覆蓋檢查是收緊**）：
+1. 同第 5 節。
+2. 同第 5 節（`CROSS` 也涵蓋 `CPU CROSS` 與通訊器層級的 CROSS）。
+3. pdgo 兩個 rank 都是 `['_TP', '_ATTN_TP', '_MOE_TP']`（ep=1 時 `_MOE_EP` 不是 `_TP`）；mixed 印「router not installed」。
+4. - worker 執行緒每一筆（含通訊器層級）都是 P flag 1＋prefill group；
+   - main 執行緒帶 P flag 的呼叫只能在 prefill group 上，且從第一張到最後一張使用表都不變（只出現在 capture 與其 warm-up，服務中不增加）；
+   - **新增**：兩個 rank 都看得到 decode graph capture 的通訊器層級呼叫（main、P flag 0、擁有者 `tp:0`、capturing True）；
+   - **新增**：通訊器層級看得到 prefill worker 的呼叫；
+   - decode group ≤1 MB all-reduce 走 `ca`；prefill group 大訊息的路徑只報不判。
+5. 同第 5 節（成員流與 token 流都 0 次不一致）。
+6. prefill graph 有用到；green ctx 只報不判（PRIO 模式沒有 SM 分區）。
+7. 同第 5 節。
+
+只報：共識成本（負載窗口徑：每圈 ≤2 iter／decode step 的視窗）、兩臂 decode step 時間、D 探針。
+**若再出現 mismatch**：讀兩個 rank 的 `mism.json`，找第一個成員或 token 不同的批次，對照該批前後的 merge（rid 首次出現在主執行緒批次）、
+KV 釋放（可用 KV）、adaptive chunk（extend 長度）、aging（waiting queue 順序），定位是哪一個排程決定先分歧；照規則停下回報。

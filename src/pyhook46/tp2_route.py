@@ -101,6 +101,9 @@ def install_router():
         if getattr(ps, nm, None) is D:
             setattr(ps, nm, R); aliased.append(nm)
     log(f"router installed: {aliased} -> R (decode {D.unique_name}, prefill {P.unique_name}); tp {ST['tp']} rank {ST['rank']}")
+    if os.environ.get("VP_TP2_P_NCCL") == "1":   # v5 (deadlock diagnosis arm B): the prefill group never uses custom all-reduce
+        P.ca_comm = None
+        log("prefill group custom all-reduce disabled (VP_TP2_P_NCCL=1): P all-reduce goes to pynccl / torch.distributed")
 
 
 def patch_bootstrap(bs):

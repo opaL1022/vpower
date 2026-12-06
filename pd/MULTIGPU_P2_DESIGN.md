@@ -719,3 +719,24 @@ smoke：`jobs/mg_p2g1.job.sh`（TAG mgg1，臂 `mixed4096_p256`＋`pdspread40go_
 - 我取消 job 的理由：死結是正確性問題（§20「任何一條不過就停」），剩下的臂繼續跑要再花約 150 SU，而 pdgo 這個 workload 已作廢。
 - 保留的資料（`results/mg/p2g4_977658/`）：槽 A mixed (a) 完整；槽 B pdgo (a) r8–r24。
 - 待決：要不要（1）先做 0–少量 SU 的死結重現／確認（例如 P group 改走 NCCL 不走 CA、或 PRIO 下限制 P 的 CA blocks），（2）只用 green ctx 臂做第 4 關，（3）其他。未重送。
+
+## §23 死結機制診斷（協調者 12-06 裁定）—— 投遞前寫下
+裁定：下次 rc≠0 先回報再取消（除非在燒 SU 且確定無救；977658 的取消本身合理）。先查清機制再排第 4 關。
+
+hook v5（遠端 `pyhook46v5/`；ph41t.py／sitecustomize.py 同 v3／v4）：
+- `VP_TP2_P_NCCL=1`：router 裝好後把 prefill group 的 `ca_comm` 設成 None ⇒ P 的 all-reduce 全走 pynccl；D 保留 custom AR。jsrv47 臂後綴 `_pn`。
+- `VP_TP2_HANG_DIAG=<script>`：watchdog 偵測到 HANG 時，在 `os._exit` 前跑 `g3/hang_diag.sh <pid>`（`src/pd/hang_diag.sh`）：nvidia-smi（GPU 使用率、時脈、功耗）→ `py-spy dump --native`（含 C 堆疊）→ `cuda-gdb -p <pid> -batch`：`info cuda devices／kernels／sms`（**GPU 上正在跑的 kernel 名稱與佔用的 SM**），各段有 timeout，總長 <230 s。登入節點以假行程測過（ptrace_scope 0、cuda-gdb 能 attach／detach）。
+
+job `jobs/mg_p2dl.job.sh`（TAG mgdl，2 GPU 同一對、10 CPU，上限 50 分，最壞約 42 SU）：三臂依序，各自 warm 64 後跑 (a) r24、r28、r32 × 1000（NSOLO=0、KEEPTEXT=0），watchdog 照舊（60 s 停滯即診斷後殺 server）：
+- A：`pdpriogo_…`（PRIO 原樣）
+- B：`pdpriogo_…_pn`（PRIO＋P 組走 NCCL）
+- C：`pdspread40go_…`（green ctx spread40）
+注意：TEXTPOOL 的 prompt slice 依階段序號分配，這裡 r28 用的 prompt 和 977658 的 r28 不同（負載水準相同）。
+
+判讀（預先寫好）：
+- 「卡」＝該臂任一 rate 出現 HANG（兩 rank）；「不卡」＝三個 rate 全部 rc=0、無 HANG。
+- **A 卡＋C 不卡** ⇒ 機制＝無 SM 分區時跨組自旋搶 SM；PRIO 在 TP 下不成立，第 4 關 PD 臂改用 green ctx，PRIO 降為參考並記錄限制。cuda-gdb 若顯示兩卡上 P／D 兩組 custom AR kernel 各自佔著 SM ⇒ 直接證據；沒抓到就標【推論】。
+- **A 不重現** ⇒ 先回報，不推論。
+- **C 卡** ⇒ green ctx 也不安全，先回報。
+- B 的結果只記錄（NCCL 跨 communicator 並行本身也有官方警告的死結風險，過了不等於修好）。
+- 有效性：B 臂 group 使用表裡 prefill group（`pdmux_prefill_tp`）沒有任何 `ca` 後端；C 臂 G1 分區生效。

@@ -1,5 +1,5 @@
 #!/bin/bash
-# jsrv47 = jsrv46 + arm suffix _fuse (per-arm SRV_XARGS off; P2 gate 4 mixed+fusion reference arm).
+# jsrv47 = jsrv46 + arm suffixes _pn (VP_TP2_P_NCCL=1) and _fuse (per-arm SRV_XARGS off; P2 gate 4 mixed+fusion reference arm).
 # jsrv46 = jsrv45 for tensor parallelism (12-06 multi-GPU P2, pd/MULTIGPU_P2_DESIGN.md): CUDA_VISIBLE_DEVICES may list several GPUs;
 #   TP=<n> (default 2) -> --tp-size n for every arm; arm suffix _t1 = this arm at TP 1 on the first listed GPU (report-only reference);
 #   every arm gets VP_TP2_LOG=$OUT/<arm> (pyhook46 step log / probe / agreement-cost / rank-check files); health checks every listed GPU.
@@ -208,7 +208,8 @@ for arm in $ARMS; do
   BENCH_K=0
   envp="X=1"; extra=""; base=${arm%_r2}; ov=""; v3=""
   tpx=""; tpenv=""; case $base in *_t1) base=${base%_t1}; tpx="--tp-size 1"; tpenv="CUDA_VISIBLE_DEVICES=$G0";; esac   # jsrv46
-  fzx="${SRV_XARGS:-}"; case $base in *_fuse) base=${base%_fuse}; fzx="";; esac   # jsrv47: _fuse = this arm without SRV_XARGS (FlashInfer AR fusion left at SGLang's default)
+  fzx="${SRV_XARGS:-}"; case $base in *_fuse) base=${base%_fuse}; fzx="";; esac
+  pnx=""; case $base in *_pn) base=${base%_pn}; pnx="VP_TP2_P_NCCL=1";; esac   # jsrv47: _pn = prefill group without custom all-reduce (P2 section 23)   # jsrv47: _fuse = this arm without SRV_XARGS (FlashInfer AR fusion left at SGLang's default)
   # prefill-share knobs (pyhook17): trailing _kBeq/_kBgt (boost), _kY<k> (yield every k decode steps), _kT<q> (trigger);
   # P6 (pyhook18): _kP (on), _kA<alpha>, _kS1 (shrink chunk to the TBT budget); thresholds from VP_P6_TTFT_MS / VP_P6_TBT_MS (pack line)
   kn=""; PGBS_ARM=""; spx=""
@@ -250,6 +251,7 @@ for arm in $ARMS; do
              envp="PYTHONPATH=$VP_DIR/pyhook9 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=$VP_DIR/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_PGRAPH=1 VP_PDMUX_INFLIGHT=${INFLIGHT:-2} VP_PDMUX_LOG=$OUT/$arm.ctl.csv" ;;
   esac
   envp=$(echo "$envp" | sed "s#PYTHONPATH=$VP_DIR/pyhook[0-9]*#PYTHONPATH=$VP_DIR/${HOOK:-pyhook11}#"); case "$envp" in *PYTHONPATH=*) ;; *) envp="$envp PYTHONPATH=$VP_DIR/${HOOK:-pyhook11}";; esac
+  [ -n "$pnx" ] && envp="$envp $pnx"
   envp="$envp $v3$kn"
   [ "${PFLOG:-0}" = 1 ] && envp="$envp VP_PFLOG=$OUT/$arm.pf.csv"
   envp="$envp VP_PD_ADAPT_LOG=$OUT/$arm.adapt.csv VP_TP2_LOG=$OUT/$arm $tpenv"

@@ -502,6 +502,15 @@ def _start_watchdog():
                     if not dumped:
                         _log(f"HANG: pending work and no scheduler batch for {time.time() - S['last_batch_t']:.0f} s; stacks follow")
                         faulthandler.dump_traceback(all_threads=True); dumped = True
+                        dg = os.environ.get("VP_TP2_HANG_DIAG", "")   # v5: GPU-side evidence (nvidia-smi, py-spy --native, cuda-gdb kernels)
+                        if dg and PFX:
+                            import subprocess
+                            try:
+                                _log(f"HANG diag: {dg} pid {os.getpid()}")
+                                subprocess.run(["bash", dg, str(os.getpid()), f"{PFX}.r{_t2.ST['rank']}.hang"], timeout=230)
+                                _log("HANG diag done")
+                            except Exception as e:
+                                _log(f"HANG diag failed {e!r}")
                         if os.environ.get("VP_TP2_HANG_EXIT") == "1":
                             os._exit(7)
                 else:

@@ -910,3 +910,70 @@ GPU0: D-CA 自旋（等 GPU1 的 D-CA）
 - 量：自旋期間 P 的 kernel 有沒有在跑（計數器有沒有前進）、P 的 graph launch 在第幾次開始阻塞、`cuEventCreate` 會不會跟著卡住；最後放旗標收尾。
 - 變因：CUDA_DEVICE_MAX_CONNECTIONS 預設／32；P 用 graph launch／直接 launch；有／無 stream 優先權；P、D 放在兩個不切 SM 的 green context。
 - 判讀（預先寫）：預設組態下 P 計數器不前進且 launch 阻塞、而提高 connection 數或分 green context 後前進 ⇒ H1 成立，選 (d)；P 計數器照常前進 ⇒ H1 不成立，改查 H2／(c)。
+
+## §27 H1／H2 microbench：事前登記（2026-12-07，協調者裁定：先投 microbench；加 connection=1 最壞情況正對照）
+
+### 27.1 server 實際的 CUDA_DEVICE_MAX_CONNECTIONS（協調者第 1 點）
+- SGLang 0.5.19 `sglang/srt/entrypoints/engine.py:1673`，在 `_set_envs_and_config()` 裡**無條件**寫 `os.environ["CUDA_DEVICE_MAX_CONNECTIONS"] = "8"`（不是 setdefault）；此函式在 `_launch_subprocesses()` 第 1066 行、spawn scheduler 子行程之前執行 ⇒ 每個 rank 行程繼承 8。【已證，讀碼】
+  - torch、sgl_kernel 其他 site-packages 沒有設這個變數；job 腳本、`~/.bashrc` 也沒有。【已證，grep】
+  - 推論：**從 job env 設別的值會被 SGLang 蓋掉**；要改只能在 rank 行程裡、CUDA context 建立之前（hook 的 sitecustomize）。
+  - 「rank 行程裡實際生效的是 8」尚未直接觀測：`/proc/<pid>/environ` 只反映 exec 當下的環境，不能當證據。第 3 步 smoke 會在 hook 安裝時印出 `os.environ` 的值並斷言 CUDA 尚未初始化。
+- 值是 8 不是 1 ⇒ H1 不能直接確立，靠 microbench 判。
+
+### 27.2 §24 證據補讀：D 執行緒的 cuEventCreate 是誰呼叫的
+- 兩個 rank 的 D 執行緒 py-spy 堆疊：`cuEventCreate ← cudaEventCreateWithFlags ← c10::cuda::CUDAEvent::createEvent ← THCPEvent_record ← tp2_probe.py execute`。【已證】
+  - 這是**我們自己的 probe** 每步新建的計時 event：`torch.cuda.Event(enable_timing=True); e.record()` 會在第一次 record 時才 cuEventCreate。
+  - rank1 停在 tp2_probe.py:193（decode graph **之前**的 e0）⇒ GPU1 的 D graph（含 D-CA）根本沒 launch。【已證】
+  - rank0 停在 :195（decode graph **之後**的 e1）⇒ GPU0 的 D-CA 已 launch、正在自旋。【已證】
+- 所以環上的 CPU 端那一邊，是量測工具（probe）引入的；(c) 的成本因此很低（probe 的 event 預先建立、重用）。但光修 (c) 仍不夠：GPU0 上 P 送不上 GPU 的原因沒有解釋（見 27.3）。
+
+### 27.3 讀碼推論：server 的 P、D stream 在 8 條 connection 下會不會共用
+- PRIO（pdpriogo，`VP_PDMUX_OVERLAP=1`）：prefill = `torch.cuda.Stream(priority=lo)`，decode = `torch.cuda.Stream(priority=hi)`。server log 印 prefill 0、decode −3 ⇒ torch 有 4 個優先權層級。之後還有 fence 4 的 `alloc_side = torch.cuda.Stream()`。
+- 據我記得的 torch stream pool：第一次使用時一次建好每個層級 32 條，建立順序是 slot 外圈、優先權內圈 ⇒ 第 i 條 lo 的建立序號 4i，第 j 條 hi 是 4j+3。〔記憶，未查原始碼〕
+  - 若 driver 用「建立序號 mod connection 數」輪流分配，lo 與 hi 的序號差永遠是奇數 ⇒ 在 8 條（任何 2 的冪）下**永遠不會共用**。〔推論〕
+  - 這個推論若成立，會**否定**「server 的 P、D stream 共用硬體佇列」這個版本的 H1；剩下可能是 graph launch 的內部 stream。
+- 分配規則沒有公開文件，所以不靠推論，由 microbench 的建立間隔掃描與 server 佈局重播直接量。
+
+### 27.4 microbench 設計（單卡、無 SGLang；`src/pd/vp_pq.cu`、`src/pd/pq_bench.py`、`jobs/mg_pq.job.sh`）
+- **D**：自旋 kernel 132×256（跟 CA 同形狀，無 shared memory），依 globaltimer 在 3 s 後自行結束（不會真的卡死）；從 CUDA graph replay 發出（跟 decode graph 一樣）。
+- **P 執行緒**：每約 0.3 ms replay 一個含 8 個 tick kernel 的 CUDA graph（或直接 launch 8 個），每個 tick 對 host-pinned 計數器 +1。
+- **E 執行緒**：每約 1 ms `torch.cuda.Event(enable_timing=True).record()`（每次新建 event，跟 probe 一樣）。
+- **stall 量測**：
+  - base = 自旋前 0.5 s 的 tick 速率；win = 自旋窗中段 60%（0.2–0.8×3 s）的 tick 速率；
+  - 自旋窗內開始的最長 P launch 呼叫時間、最長 E 建 event 時間；D stream 何時排空。
+  - 分類：`stall` = 窗內 tick 數 0；`progress` = win/base ≥ 0.5；其餘 `partial`。
+  - `full_signature` = stall，且最長 P launch ≥ 自旋時間的一半，且最長 E ≥ 自旋時間的一半（跟 hang 完整同型：P 卡在 launch、event 建立跟著卡）。門檻相對於自旋長度，不是手挑的絕對值。
+- **prio 量測**（priority 有沒有保住）：
+  - D probe = 132×256、每 block 自旋 20 µs，量「launch → stream 閒置」的延遲（C 迴圈，不吃 GIL）；
+  - 單獨 50 次 vs P 負載（每個 kernel 4 波、每 block 100 µs）下 50 次；`prio_ratio` = 負載下 p50 ／單獨 p50。
+- **stream 佈局**：
+  - `raw:G:PR`：先建 D、再建 G 條填充、最後建 P。PR=1 是 server 的組合（D 最高、P 為 0）；PR=0 全部 0。
+  - `torch:K`：server 佈局重播：K 次 `Stream()`、prefill `Stream(lo)`、decode `Stream(hi)`、side `Stream()`。K 掃 0–7，涵蓋 SGLang 之前建過幾條的不確定性。
+  - `gctx:PR`：兩個 green context，各自涵蓋**全部 SM**（不切），P、D 各一個。
+- connection 數由 job 在 python 啟動前設定；腳本記錄讀到的值，並記錄讀之前 CUDA 是否已初始化。
+
+| 臂 | connection | 內容 | 用途 |
+|---|---|---|---|
+| c1_pos ×3 | 1 | raw:0:1（server 的優先權組合），graph | **協調者指定的正對照**（最壞情況） |
+| c1_torch | 1 | torch:0 | server 佈局在 1 條下（第二個正對照） |
+| c1_direct | 1 | raw:0:1，P 直接 launch | graph 與否 |
+| c8_sweep_prio | 8 | raw:G:1，G = 0–16 | 分配規則（有優先權） |
+| c8_sweep_noprio | 8 | raw:G:0，G = 0–16 | 分配規則（無優先權）；優先權會不會影響分配 |
+| c8_torch ×8 | 8 | torch:K，K = 0–7 | **server 佈局在實際的 8 條下**（判 H1 的主臂） |
+| c32_raw／c32_torch | 32 | raw:{0,7,15,31}:1、torch:0–3 | (d) 候選「調高 connection」 |
+| c1_gctx ×3、c8_gctx | 1／8 | gctx:1 | (d) 候選「兩個不切 SM 的 green ctx」 |
+| q_* | 8／1／32 | prio 模式：torch:0（有優先權參考）、raw:1:0（無優先權參考）、raw:1:1、gctx:1（1 與 8 條）、torch:0 在 32 條 | (d) 候選有沒有保住 priority |
+
+### 27.5 判讀規則（事前寫定）
+- **R0 正對照**：c1_pos 3/3 為 stall。否則正對照失敗 ⇒ **停下回報**（連 1 條都不共用佇列就談不上 H1）。
+- **H1（server 版）**：
+  - R0 過，且 c8_torch 任一 K 為 stall ⇒ H1 對 server 佈局成立 ⇒ 做 (d)，進第 3 步。
+  - R0 過，但 c8_torch 全部 progress ⇒ **H1 對 server 佈局不成立** ⇒ **停下回報**，不進 (d)（c8 掃描的結果仍記錄分配規則）。
+  - 混合（partial）⇒ 回報。
+- **(d) 選哪個**（只在 H1 成立時）：
+  - green ctx 版需要兩點都過：c1_gctx 3/3 progress（不切 SM 的兩個 green ctx 連 1 條下都不共用佇列 ⇒ 結構性保證，不依賴分配規則）；q_c1_gctx 的 prio_ratio 比較接近有優先權參考（q_c8_torch），不接近無優先權參考（q_c8_noprio），以兩者中點為界 ⇒ priority 保住。兩點都過就選 green ctx 版。
+  - 否則，c32_torch 全 progress 且 q_c32_torch 保住 priority ⇒ 選 connection = 32（硬體上限，不是手挑），並記錄「不是結構性保證」。
+  - 都不過 ⇒ 回報。
+- **priority 量測有效條件**：q_c8_noprio 的 prio_ratio > q_c8_torch 的 prio_ratio（兩個參考分得開）；否則 priority 比較視為無資訊、回報。
+- **純記錄**（不影響判讀）：c8 掃描（分配規則）、c1_direct（graph 與否）、full_signature（CPU 端那一邊能否在單卡重現）、每次 gctx 是否被 driver 接受（gc_rc）、graph capture 是否退回直接 launch。
+- **成本**：1 GPU、4 CPU，預估約 10 分鐘，上限 30 分；約 3–8 SU。

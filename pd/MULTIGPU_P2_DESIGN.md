@@ -558,3 +558,21 @@ GSM8K：官方 test split（openai/grade-school-math `test.jsonl`，1319 題，m
   r4 退化輸出數（zlib 壓縮比 <0.15）用同樣的兩比例界限比較 TP2 pdgo 與 TP2 mixed。
 - 有效條件：四臂所有階段完成數＝送出數（solo 64、r4 300）、GSM8K 0 個請求錯誤；四臂 server log 沒有 `RANK MISMATCH`／`CROSS:`／`Traceback`／`HANG:`。
 - 只報：TP1 的 solo 一致率、TP2 vs TP1 的 f、TP1 兩臂的 GSM8K 正確率、兩臂答對答錯不一致的題數。
+
+## §17 第 3 關 v2 結果（job 977414）—— **PASS（三條判準＋有效條件全部成立）**
+
+job 977414（COMPLETED，23:58 → 約 20 SU）。結果 `results/mg/p2n2_977414/`；`mg_gate3b.py`：`GATE3b PASS 0 failed`。四臂所有階段完成、GSM8K 0 錯誤、四臂 server log 無 RANK MISMATCH／CROSS:／Traceback／HANG:。
+
+| 判準 | 結果 |
+|---|---|
+| C1 solo 64（bs=1）TP2 pdgo＝TP2 mixed | **64/64 完全相同**（TP1 pdgo＝TP1 mixed 也 64/64；TP2 vs TP1 只有 8/64） |
+| C2 r4 × 300：f(pdgo, mixed) TP2 ≥ TP1 − 1.96·SE | TP2 **0.397** ≥ TP1 0.347 − 1.96×0.039＝0.269 |
+| C3 GSM8K 200 正確率 | TP2 pdgo **0.965**＝TP2 mixed **0.965**（界限 ±0.036）；**逐題答對答錯完全一致（不一致 0 題）** |
+| C3 r4 退化輸出（二項） | pdgo 127 vs mixed 119／300，差 0.027 ≤ 0.079 |
+只報：TP1 mixed GSM8K 0.975、TP1 pdgo 0.970；r4 f(mixed TP2, mixed TP1)＝0.14、f(pdgo TP2, pdgo TP1)＝0.123；退化 TP1 mixed 123、TP1 pdgo 121。
+
+解讀【已證】：bs=1 時 TP2 pdgo 與 mixed 逐字相同（計算路徑正確）；有批次時的文字分岔程度和 TP1 下「換排程器」本身造成的一樣（TP2 0.397 vs TP1 0.347），
+不是 TP2 特有的；有標準答案的品質完全一樣。→ 依計畫下一步：§7 單次共識版。
+
+只報（性能，r4 × 300，fusion 兩臂關）：TP2 mixed 1015.5 tok/s、TTFT 39.6、TPOT 5.56、P99 ITL 21.68 ms；TP2 pdgo 1015.6、50.5、5.42、10.24 ms；
+TP1 mixed 1015.7、47.8、7.15、29.53 ms；TP1 pdgo 1015.5、60.0、6.93、13.06 ms。

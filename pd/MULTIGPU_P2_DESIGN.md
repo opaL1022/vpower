@@ -1555,3 +1555,42 @@ prio 模式（D probe 延遲 p50，單獨約 29–30 µs）：
   - §39 在 probe 開時看到的 r32 P99 ITL +10%～+17% 只有 A 1 個樣本，不再採信。
   - NCCL AR 延遲在 4,096／8,192 token 的大 payload 上 +7.7%／+11.2%（§39），但沒有反映在 serving 指標上。
 - **結論**：修法 `NCCL_CGA_CLUSTER_SIZE=1` 在出貨組態確認通過（§40 規則）。照協調者裁定，直接進 §41 的正式 TP2 量測。
+
+## §43 BWA M2b v2 上 TP2：設計草案（2026-12-08；0 SU 讀碼，未實作、未登記）
+讀碼結果（由 Explore agent 讀，主線抽查 `tp2_route.snap` 與 ph41t 的 yield 條件）：
+- ph41t（TP2 hook）只有 pyhook41 加上共識點，**沒有任何 BWA 機制**（沒有 `_VP_YK`、pacer、`VP_BWA`、控制器）。S11 在 TP>1 時明確拒絕 decode-yield 類開關。
+- M2b 的階梯（pyhook45 `_apply`）：
+
+| 階 | 做什麼 |
+|---|---|
+| Y1／Y2／Y4 | P 在跑時，每 k = 1／2／4 個 decode step 讓出一步（ph41y 的 yield 條件） |
+| pmoe（原點） | 什麼都不做 |
+| pm85／70／55／40 | 在 prefill 的 attention break 插入 GPU sleep kernel，做 duty pacing |
+| pm@40 | SM 軸：40 SM 的 green ctx 加上另外 capture 的 prefill graph |
+
+  - 所有階都有 host lead limit（≤ LEAD_K−1 個已 launch 未完成的層）。
+- 控制器輸入只有完成請求的 TTFT／TPOT 區塊檢定（`pop`），加上限 prefill 側的 prefill 佇列頭等待（`head`）。
+  - TTFT 來自 API server 的 datagram socket；TPOT 是本地計時。
+  - 兩個 rank 的批次內容相同，但計時、socket 綁定與 log 路徑會互撞。
+
+**設計（候選，最小改動）**
+1. **控制器只在 rank 0 跑**：`_scan`、TTFT socket、SLO 檔、log 都只在 rank 0。rank 1 不建控制器執行緒。
+2. **階的廣播**：在 `tp2_route.snap()` 的那一次 gloo MIN 裡多放一格。
+   - rank 0 放「要求的階」（hook 的階梯 index），其他 rank 放 inf。
+   - 兩個 rank 在同一迭代的迴圈頂端套用同一個階。
+   - 不新增 collective，控制器執行緒不碰 gloo（否則會觸發 CROSS 檢查）。
+3. **yield 必須共識**：讓出會跳過一個含 decode-group collective 的 step。兩 rank 不一致會配錯批次，可能卡死或算錯。
+   - 新 generator（ph41t 加上 ph41y 的替換）把 yield 條件改成只讀共識值：
+     - 「P 的 GPU 工作未完成」用 `SN` 的 `jgpu`；
+     - 等待佇列長度在 snap 多放一格取 MIN；
+     - `since` 計數由共識過的 decode step 推進。
+   - 只在這條路徑解除 S11。
+4. **pacing／lead limit** 是各 rank 本地的 GPU sleep 與 host 等待，不是 collective。兩 rank 用同一個 duty（來自共識的階）；短暫錯開一迭代只損吞吐，不影響正確性。
+5. **原點 = PRIO＋`NCCL_CGA_CLUSTER_SIZE=1`**（§42）。
+6. **SM 軸（pm@40）先不做**：8 階（Y1, Y2, Y4, pmoe, pm85, pm70, pm55, pm40）。
+   - 理由：每 rank 要各自做 side check、green ctx、多 capture 一份 graph；prefill group 的 NCCL 在 40 SM green ctx 裡沒測過；而且 cluster 1 修法對「SM 被切」的情況沒有驗證。
+   - 這是與單卡 M2b 的差異，**待裁定**。
+- **驗證順序（每步過了才下一步，實作後再逐步登記）**：
+  1. 0 SU 離線模擬兩 rank 的 snap 與 yield 決策序列一致（仿 sim_gate1）；
+  2. 每一階固定（`VP_BWA_FIXED`）在 TP2 各跑一次短 smoke：rank check 0 不一致、0 CROSS、兩 rank 的階序列逐筆相同、無 HANG；
+  3. serving：M2b-TP2 對 PRIO＋cg1 對 mixed，(a)(c)，用 gate-4 計分器。

@@ -1254,3 +1254,41 @@ prio 模式（D probe 延遲 p50，單獨約 29–30 µs）：
   - D-CA 那一側「SM 有空、沒有 P kernel、P 卡在 cuGraphLaunch」的原因仍然**未解釋**；單卡 bench 兩次都沒重現。
   - 剩下的差別：真實的 P graph 裡有 collective、有兩張卡、有 NCCL、有 breakable graph 的 eager break。
 - **對 (h) 的影響**：(h) 的理由只剩真實系統的經驗證據（分開 context 的 green ctx 在高負載沒卡過），沒有機制支持。§32 的登記不變；卡死時 v7 的 stream／event 狀態 query 會直接看 P stream 是否閒置。
+
+## §34 983918 結果：**H（修法 (h)）5 次卡 1 次 ⇒ (h) 不成立 ⇒ 停**（2026-12-07）
+- job 983918，2 GPU，46 分 03 秒，billing 10 ⇒ **約 38 SU**。job 沒有提早停：7 臂照順序全部跑完，卡死的那一臂由 watchdog 結束。
+- 結果在 `results/mg/p2h_983918/`（已去個人路徑）。
+
+| 臂 | warm | r24 | r28 | r32 |
+|---|---|---|---|---|
+| A1（原版，probe 開） | ok | ok | **HANG** | （server 已停） |
+| H1、H2、H4、H5（(h)，probe 開） | ok | ok | ok | ok |
+| **H3** | ok | ok | ok | **HANG** |
+| A2 | ok | ok | **HANG** | （server 已停） |
+
+- **卡死次數**：A 2/2（probe 開的歷史累計 8/8）；**H 1/5**。
+- **有效條件**【已證】：
+  - 每臂的 rank check 都是 0 不一致；
+  - 5 個 H 臂兩個 rank 都印出 green ctx 那一行（device 0／1 各自對應、132 SM）；
+  - 三次卡死都有 gdb、cuda-gdb 與 v7 狀態 query。
+- **優先權保住**【已證，照 §32.3】：H 在 r24 的 median TPOT 為 13.41–13.48 ms（門檻 ≤ 13.82），P99 ITL 22.56–23.51 ms（門檻 ≤ 25.59）。H 在 r28／r32 的 throughput 也與 A 相同（r28 6,826–6,841 tok/s）。
+- **判讀**：H 有 1 次卡 ⇒ **停下回報**。(h)（分開 context、不切 SM）沒有打斷死結，只可能降低頻率（A 8/8 對 H 1/5，差別在統計上成立，但不是修好）。
+  - 照 §32.3，這也代表 spread40 不卡的原因不只是「分開 context」，而是**切了 SM**。
+
+### 34.1 v7 狀態 query（協調者線索 1 的直接觀測，三次卡死都一樣）【已證】
+| 卡死 | 只有 D-CA 在跑的那一側 | 只有 P-NCCL 在跑的那一側 |
+|---|---|---|
+| A1 r28 | rank0：P stream **未閒置**、D stream 未閒置、alloc_ev 完成、last_dec_ev 完成 | rank1：P 未閒置、D 閒置 |
+| H3 r32 | rank1：同上（P 未閒置、D 未閒置、兩個 event 都完成） | rank0：P 未閒置、D 閒置 |
+| A2 r28 | rank0：同上 | rank1：同上 |
+
+- side、schedule、copy stream 在兩側都是閒置的；query 本身沒有被卡住（20 s 內全部回來）。
+- **⇒ D-CA 那一側，P stream 上有待執行的工作，SM 上卻沒有任何 P kernel，而已知的 event 依賴（fence 4 的 alloc_ev、last_dec_ev）都已完成。** P 不是在等我們程式碼裡任何已知的 event。
+- **新的最可能解釋（推論，未證）**：P stream 頭的下一個 kernel 是「排不上去」的形狀，例如佔滿整個 SM 暫存器（每 SM 1 個 CTA）的 FP8 GEMM／MoE kernel，或要求同一 GPC 內多個 SM 同時空出的 thread-block cluster。
+  - D-CA 每個 SM 放 1 個 block，佔了 128/132 個 SM；剩下 4 個空 SM 分散在不同 GPC，也不夠放一個 cluster。
+  - 所以 P 的 kernel 永遠排不進去：SM「有空」是指數量，不是指形狀。§26 只檢查了 NCCL kernel 能不能共駐，沒有檢查 P stream 上其他 kernel。
+  - 這也解釋：(h) 不切 SM 所以照卡；spread40 切了 SM（P 有自己的 92 個 SM）所以不卡；單卡 microbench 的 P kernel 太小所以重現不了。
+- **下一步提案（未做，等裁定）**：
+  1. 0 SU：查 prefill graph 中 all-reduce 之後的第一個 kernel 的資源需求（cuobjdump／ncu 的 regs、smem、cluster dim）。
+  2. 單卡 microbench v3（約 1 SU）：D 自旋佔每個 SM 1 個 block，P 換成「全 SM 暫存器」或 cluster kernel，預期 connection 與 context 不論怎麼設都會卡，作為這個機制的正對照。
+  3. 修法方向回到「保證 P 有可用的 SM」：要嘛限制 D-CA 的 CTA 數，讓出整個 GPC（協調者原本的 (a)，但約束是形狀而不是數量）；要嘛就是 green ctx 切 SM（spread40）。

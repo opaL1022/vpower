@@ -1895,3 +1895,21 @@ prio 模式（D probe 延遲 p50，單獨約 29–30 µs）：
   - cad108 必須數值正確，並記下實際 grid＝108。這是加上限的 kernel 第一次在真卡上執行；不過就不送 `_dcap` serving。
 
 - 989992（hgpn003，3.5 分）：NCCL 各項完成；**ca、cad、cad108 三項 rc=1**，原因是 bench 沒有初始化 SGLang world group（CA v2 的 NVLink 檢查會讀它），屬 bench 本身的錯，不是 CA 的結果。已補 `init_distributed_environment`，同一登記內容重送。
+
+### §50.3 microbench 結果：989998（hgpn003，約 4 分，<1 SU）
+- 【已證】全部 9 項 rc=0，數值全部正確（ok True）。
+- 【已證】`NCCL_MAX_CTAS=24` 與預設一致：kernel grid 都是 24（512 token 時是 22），ABBA 兩次延遲差 ≤1.5%。所以 B=24 就是 NCCL 原本的上限，加上它不改變 P 的延遲。
+  - 資訊項：上限 16 時，≥2048 token 慢 +8～12%；上限 8 時慢 +50～58%。
+- 【已證】**`_pn` 的代價**（graph 模式，每次 all-reduce 的中位數 µs，CA → NCCL）：
+  - 256 token：5.3 → 17.3（+12 µs）
+  - 512：8.3 → 28.7（+20 µs）
+  - 1024：15.0 → 33.9（+19 µs）
+  - 2048：29.0 → 46.0（+17 µs）
+  - 4096：58.7 → 81.5（+23 µs）
+  - ≥8192：CA 本來就退回 NCCL，相同。
+  - 【推論】一次 prefill 有 97 次 all-reduce。2048 token 時多約 1.6 ms，約占 prefill 的 +8%；4096 token 時約 +5%。這個代價不小，要在 serving 裡看 TTFT 與 goodput。
+- 【已證】**D 上限 108**：grid 確實是 108，數值正確。
+  - decode 尺寸 1–32 token：與 132 相差 ≤0.04 µs。
+  - 64–256 token：每次 all-reduce 慢 +0.3 µs（+6～11%）。
+  - 【推論】每個 decode step 97 次，合計約 +30 µs，約占 step 的 0.3%。
+- 判定：cad108 正確且 grid＝108，可以送 `_dcap` serving。

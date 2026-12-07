@@ -1641,3 +1641,19 @@ prio 模式（D probe 延遲 p50，單獨約 29–30 µs）：
   - (b)(d) 同型。
 - **結論**：單卡 M2b 的 goodput 全部來自讓出側（Y1／Y2／Y4）與原點，pm@40 從未被選過，貢獻為 0。TP2 v1 去掉 pm@40 不損失任何已觀察到的行為，**不列為優先的後續項目**。
   - 限 prefill 側的 pacing 階也幾乎沒被用到，但仍保留在 8 階裡，與單卡一致。
+
+## §45 BWA-TP2 v1 實作與第 1 步預先登記：離線兩 rank 決策序列一致性模擬（2026-12-08，0 SU）
+- **實作**：新目錄 `src/pyhook47/`（不改 pyhook41–46）。
+  - `make_ph41tb.py` 由 ph41t 產生 `ph41tb.py`。替換方式比照 make_ph41y：
+    - 執行期 yield k 放在 `_VP_YK`；
+    - yield 條件裡「P 還在跑」改讀共識快照 `_t2.sg("jm", job)`；
+    - 只對 BWA 來源的 yield k 解除 S11；VP_PF_TRIG 在 TP>1 必須是 0。
+  - `tp2_route.py`：snap 的那一次 gloo MIN 多一格「rank 0 要求的階」，共識後兩 rank 在同一迭代套用。
+  - `bwa_tp2.py`：由 pyhook45 的 BWA 區塊改寫：8 階、無 SM 軸，控制器、完成請求掃描、TTFT socket、SLO、log 都只在 rank 0。
+- **第 1 步：`src/pyhook47/sim_rung.py`**，2 行程、gloo、只用 CPU，每 rank 20,000 迭代：
+  - rank 0 的假控制器在任意時刻改要求的階，包括 snap 進行中、同一迭代改多次；
+  - 假的 in-flight prefill 在兩 rank 不同時刻完成。
+- **預期與判讀**：
+  - 正向：兩 rank 每迭代的（共識階、yield k、yield 決策）序列逐筆相同，rank 1 沒有控制器。
+  - 負對照：yield 條件改讀本地即時旗標時，至少出現 1 次不一致，證明模擬抓得到分歧。
+  - 兩者都成立才進第 2 步（固定階短跑）；否則停下回報。

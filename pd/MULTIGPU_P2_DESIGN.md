@@ -1240,3 +1240,17 @@ prio 模式（D probe 延遲 p50，單獨約 29–30 µs）：
   - 投遞後在第一個 H 臂的 server log 確認。若不符，取消並回報。
 - **成本**：7 次 server 啟動，約 50 分鐘，上限 1.5 小時；2 GPU、billing 10 ⇒ 約 45 SU，最壞 75 SU。
 - **投遞前先 squeue**：PP 評估 agent 的 serving job 在跑時不投，serving 一次一個。
+
+## §33 microbench v2（982526）結果：**加了依賴後繼也不擋 ⇒ H1' 在佇列層級不成立**（2026-12-07）
+- job 982526，1 GPU，3 分 58 秒，billing 4 ⇒ **約 1.3 SU**。40 個子項全部 rc=0。結果在 `results/mg/pq2_982526/`。
+- **結果**【已證】：D graph = 自旋＋64 個依序等它的小 kernel，所有組態下 P 都照常前進（win/base 0.997–1.005）：
+  - connection 1 的正對照 c1_pos2 3/3、c1_torch2；
+  - connection 8 掃描 G = 0–16、server 佈局 torch:0–7；
+  - connection 32；
+  - 兩個全 SM green ctx（connection 1 與 8 各 3 次）。
+  - 最長 P launch ≤ 0.14 ms，最長建 event ≤ 0.12 ms；D 在 3000 ms 準時排空。
+- **判讀**：
+  - 「同一條硬體佇列裡，等 CA 完成的後繼 kernel 擋住 P」在 H200 上不成立。連 connection 1 都不擋，代表 stream 之間的依賴不是靠硬體佇列的隊頭阻塞實現的【推論】。
+  - D-CA 那一側「SM 有空、沒有 P kernel、P 卡在 cuGraphLaunch」的原因仍然**未解釋**；單卡 bench 兩次都沒重現。
+  - 剩下的差別：真實的 P graph 裡有 collective、有兩張卡、有 NCCL、有 breakable graph 的 eager break。
+- **對 (h) 的影響**：(h) 的理由只剩真實系統的經驗證據（分開 context 的 green ctx 在高負載沒卡過），沒有機制支持。§32 的登記不變；卡死時 v7 的 stream／event 狀態 query 會直接看 P stream 是否閒置。

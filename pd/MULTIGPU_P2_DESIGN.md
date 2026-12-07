@@ -977,3 +977,70 @@ GPU0: D-CA 自旋（等 GPU1 的 D-CA）
 - **priority 量測有效條件**：q_c8_noprio 的 prio_ratio > q_c8_torch 的 prio_ratio（兩個參考分得開）；否則 priority 比較視為無資訊、回報。
 - **純記錄**（不影響判讀）：c8 掃描（分配規則）、c1_direct（graph 與否）、full_signature（CPU 端那一邊能否在單卡重現）、每次 gctx 是否被 driver 接受（gc_rc）、graph capture 是否退回直接 launch。
 - **成本**：1 GPU、4 CPU，預估約 10 分鐘，上限 30 分；約 3–8 SU。
+
+## §28 981924 結果：R0 正對照沒重現 ⇒ 停（2026-12-07）
+
+- job 981924，1 GPU（25a-hgpn005），5 分 44 秒，billing 4 ⇒ **1.9 SU**。30 個 arm 全部 rc=0；pq.err 是空的；沒有任何一次 graph capture 退回直接 launch。
+- 開頭的 nvidia-smi 是閒置降頻（345 MHz，原因 0x1 = GPU idle），結尾 1980 MHz、原因 0 ⇒ 沒有 HW power brake。
+- R0 在前 5 個 arm 就失敗了，我仍讓 job 跑完：剩下的 arm 只是描述性，約 2 SU。結果在 `results/mg/pq_981924/`。
+
+### 28.1 結果【已證】
+| 臂 | 結果 |
+|---|---|
+| c1_pos ×3（connection 1，server 的優先權組合） | 3/3 **progress**：win/base = 0.9997、1.0001、1.0016 |
+| c1_torch、c1_direct | progress |
+| c8 掃描（G = 0–16，有優先權與無優先權各一遍） | 34/34 progress |
+| c8_torch（K = 0–7） | 8/8 progress |
+| c32_raw、c32_torch | 8/8 progress |
+| c1_gctx ×3、c8_gctx | 4/4 progress；driver 接受「兩個 green context 都涵蓋全部 132 SM」 |
+
+- 每個 stall 模式的 arm：最長 P launch ≤ 0.18 ms，最長建 event ≤ 0.18 ms，D stream 在 3000 ms 準時排空。
+- ⇒ 沒有任何一次 P 被卡、launch 被卡或 event 建立被卡。
+
+prio 模式（D probe 延遲 p50，單獨約 29–30 µs）：
+
+| 臂 | 負載下 p50 (µs) | prio_ratio |
+|---|---|---|
+| q_c8_torch（server 佈局，有優先權參考） | 82.2 | 2.81 |
+| q_c8_noprio（無優先權參考） | 385.6 | 13.0 |
+| q_c8_rawprio | 81.8 | 2.79 |
+| q_c8_gctx | 80.0 | 2.70 |
+| q_c32_torch | 82.3 | 2.73 |
+| q_c1_gctx | 1195.8 | **40.8** |
+
+- 兩個參考分得開（13.0 對 2.81），priority 量測有效。
+- 觀察，n=1，不影響判讀：兩個全 SM 的 green context 在 connection 8 下保住優先權，在 connection 1 下延遲變成 40 倍，比無優先權還差。
+
+### 28.2 判讀（照 §27.5）
+- **R0 失敗 ⇒ 停**：不做 (d)、不進第 3 步。
+- **被否定的**【已證】：「已經在 SM 上自旋的 D kernel，會讓同一條硬體佇列裡 P 的 kernel 跑不到」。在 connection 1／8／32 都不成立，有無優先權、graph 或直接 launch 都一樣。
+  - 推論：硬體佇列只擋到前一個 grid 的 block 全部派發上 SM 為止，不是擋到它跑完。自旋的 CA 132 個 block 全部已在 SM 上，所以後面的工作照派。
+- **沒辦法從這次觀察到的**：P、D 到底有沒有共用佇列。因為沒有任何一次卡住，掃描與 c8_torch 對分配規則沒有資訊；§27.3 的 pool 順序推論仍未驗證。
+- **跟真實情況差在哪**（協調者的四個候選）：
+  1. **跨卡夥伴**：bench 沒有。夥伴只讓自旋變成無限期，不改變「自旋 grid 已全部派發」這件事。單靠它不足以讓佇列擋住。〔推論〕
+  2. **NCCL proxy 執行緒**：bench 沒有。py-spy 看不到，hang_diag 也沒抓非 Python 執行緒 ⇒ 未知。
+  3. **graph 裡含 collective**：bench 的 graph 沒有 collective。真實 P 卡在 breakable cuda graph 的逐層 replay（`prefill_cuda_graph_runner.replay_layer_forward` → `CUDAGraph.replay` → `cuGraphLaunch`，兩個 rank、兩個 arm 都一樣）【已證】。graph 裡的 P all-reduce 在 GPU1 上以 NCCL RING_LL 在跑。
+  4. **pinned host 同步**：bench 有用 pinned 計數器，但沒有任何會讓 GPU 等 host 的機制（沒有 host node、沒有 stream 等 host 寫的旗標）⇒ 等於沒涵蓋。
+  5. **最關鍵的差別：P 自己 stream 的頭有沒有卡住的東西**。
+     - bench：P stream 頭從來沒有卡住，所以 P launch 從來沒被擋，「launch 被擋 → 建 event 被擋」這段 CPU 環根本沒被測到。
+     - 真實 rank1：P stream 頭就是自己那顆在自旋的 P-NCCL，P 執行緒還在後面一直 launch。這是普通的同 stream 順序，不需要 H1。
+- **GPU0 那一邊仍未解釋**：GPU0 SM 有空、沒有任何 P kernel，rank0 P 卻卡在 cuGraphLaunch。
+  - ⇒ GPU0 上 P stream 的頭若有東西，必然是「等待」，不是 kernel；或者 P stream 是空的，而 launch 因為別的原因（H2）被擋。
+  - 重讀 fence 4：P 只在 prefill 開始前等 `alloc_ev`；`alloc_ev` 記錄在 side stream 上的 release 之後，那些 release 只在 CPU 端確認輸入事件都完成後才送出。卡死時 P 在 prefill 的中間層，不在開頭 ⇒ fence 4 不是 GPU0 P 的頭。
+  - ph41t 其他跨 stream 等待（`set_dec` 的 `ds.wait_stream`、merge 時 `_dsx.wait_stream(job["stream"])`）都是 **D 等 P**，不是 P 等 D【已證，讀碼】。
+- **server 的 CUDA_DEVICE_MAX_CONNECTIONS**：8。由 SGLang `engine.py:1673` 在 `_set_envs_and_config()` 無條件寫入，在 spawn rank 行程之前【已證，讀碼】。rank 行程內的直接觀測仍待做。
+
+### 28.3 下一個最小區分實驗（提案，未投）
+**E-bp（單卡、同一套 bench、約 2 SU）：先證 CPU 那一段能不能在沒有 H1 的情況下成立。**
+- **做法**：
+  - P stream 頭放一個長自旋（模仿 rank1 自己的 P-NCCL），P 執行緒在後面**不節流**地一直 replay 小 graph；
+  - 量 launch 在累積多少次之後開始被擋；
+  - 同時另一執行緒（模仿 D）做 `torch.cuda.Event(enable_timing=True).record()`，看它會不會跟著被擋。
+- **變因**：graph launch 或直接 launch；被 replay 的 graph 大小（1 或 8 個 kernel）。
+- **事前判讀**：
+  - launch 被擋且建 event 也被擋 ⇒ CPU 環「P 的 launch 被擋住時持有 driver 鎖，擋住 D 建 event」在沒有 H1 的情況下重現。修法首選 (c)：event 來自我們自己的 probe，預先建立、重用即可。
+  - launch 從來不被擋 ⇒ 真實的 launch 阻塞不是 backpressure ⇒ H2。
+  - launch 被擋但建 event 不被擋 ⇒ 「持鎖者是 P 執行緒」這個推論錯誤，改查其他持鎖者（NCCL 等執行緒）。
+- **有效條件**：要擋住所需的累積量，不超過一次 prefill 在一個 all-reduce 後面能累積的量（48 層 × 每層 graph／kernel 數），否則與真實情況無關。
+- **另外（0 SU，下次重現時一定要有）**：`hang_diag.sh` 加入「所有執行緒的 native backtrace」（`gdb -p <pid> -batch -ex "thread apply all bt"`），直接看 driver 鎖的持有者與 NCCL 執行緒，不再用推論。
+- **E-bp 之後**：若 (c) 成立，GPU0 那一邊仍要解釋。下一步是 2 卡重現：兩個行程、兩個 communicator，故意讓兩個 rank 以相反順序發出 D 與 P 的 collective，P 用含 NCCL 的 graph、D 用 sglang custom AR；再逐一關掉 probe 建 event／graph／`NCCL_GRAPH_MIXING_SUPPORT`。

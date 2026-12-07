@@ -1855,3 +1855,41 @@ prio 模式（D probe 延遲 p50，單獨約 29–30 µs）：
   - ≤32MB 的 prefill 走 CA，其中一部分同時走 NCCL in-place；>32MB 走 NCCL。
   - cluster-4 死結裡的 NCCL kernel 就來自 NCCL 那部分。
 - 結論：BWA 與 PRIO 在 duty 1.0 下仍只差 §49.1 所列三項（lead-limit host 同步、own mark kernel、rank 0 控制器執行緒）。§49.1 的 CA 互等不是 harness 差異造成的；機制仍未歸因（n=1）。
+
+## §50 通用修法（協調者 12-08）：P group 全走 NCCL（`_pn`＋`_cg1`），D 的 CA grid 上限 = SM 數 − NCCL CTA 上限（`_dcap`）
+### 50.1 為什麼這樣能從結構上切斷循環
+- **前提**：自旋 kernel 互等能形成循環，必須是某 rank 上一個 group 的自旋 kernel 占住了 SM，讓另一個 group 的自旋 kernel 排不進去。
+- **P 全走 NCCL**：
+  - `_pn` 之後，P 的 all-reduce 和 all-gather 都走 NCCL。
+  - NCCL 2.29.7 `graph/connect.cc`：nChannels = min(NCCL_MAX_NCHANNELS, maxCTAs)；`NCCL_MAX_CTAS` 會覆蓋每個 communicator 的設定，torch PG 和 pynccl 共用同一份 libnccl。所以 P kernel 的 grid ≤ B = 24。
+  - `_cg1` 讓每個 CTA 只需要 1 個 SM。
+  - 989904 那種 CA 對 CA 的互等因此不可能出現。
+- **D 的自旋 kernel**：
+  - 只有 CA 和 multimem AG，兩者在同一條 stream 上依序執行，所以同一時間 D 占用 ≤ max(CA grid, 4)。
+  - CA v2 的 1shot_push grid 等於 push 計數陣列列數，sm90 上預設是 132，建構後不能改；建構子有 `max_push_blocks`。
+  - 實際只用到 1shot_push（16 MiB 上限把其他門檻都壓到 16 MiB）。
+  - 上限 = 132 − B = 108。
+- **合起來**：每個 rank 上 D 占用 + P 占用 ≤ 108 + 24 = 132。有限的 kernel 跑完之後，兩邊的自旋 kernel 都能完整常駐，各自等到對側。
+  - §35.1 循環裡「NCCL 放不上去」那一環被切斷。
+  - host 端 driver lock 和發射深度那一環還在，但湊不成循環。
+  - 若 D 改走 NCCL，也受 B 限制：2B = 48 ≤ 132。
+- **B = 24 的依據**：NCCL 每次 init 都記錄 `24 coll channels`，§35.1 dump 的 grid 也是 24×544。B 等於 NCCL 原本的預設，所以 P 延遲不變。這是推導出來的，不是調出來的。
+- **依賴的前提**：
+  - FlashInfer fusion 關閉（不可加 `_fuse`）；symm-mem AR、mscclpp、NVLS、CUMEM 都關閉；
+  - TP group 只用 collective；
+  - 一個空的 SM 一定放得下一個 NCCL CTA（§37.1 S5）；
+  - 其他 kernel 都會結束，包括 cluster-2 DeepGEMM 與 pace／mark 這類 1×32 的 sleep kernel；
+  - 兩個 rank 的 env 與 SM 數相同。
+  - 【未證】CA 用 PDL 發射，D stream 上的後繼 kernel 可能提前常駐、多占 SM。dump 裡每個 rank 只看到一個 kernel，但這仍是假設。
+- 989904 中 1024 thread 的 kernel 屬於 P：CA v2 依 payload 選 thread 數，≤66 token 用 128、≤132 用 256、≤264 用 512，再大用 1024。MAXRUN=256 時 D 最多到 512。這由算術推得【推論】，未直接證實。
+
+### 50.2 microbench 預先登記（`jobs/mg_parb.job.sh`、`src/pd/p_ar_bench.py`；2 GPU、2 CPU、≤20 分）
+- **配置**：prefill payload N×2048×bf16，N = 256..16384：
+  - P 現況的 CA v2（>16 MiB 時走 NCCL fallback）；
+  - NCCL 預設 CTA，與 `NCCL_MAX_CTAS=24`，用 ABBA 順序 n0 n24 n24 n0；
+  - 資訊項：NCCL_MAX_CTAS=16、8；D 的 decode 尺寸 1..256 token，CA 預設 grid 對上限 108。
+  - 全部帶 `_cg1`。
+- **判讀**：
+  - n24 應與 n0 相同：channel 數本來就是 24，NCCL log 要顯示 `24 coll channels`。
+  - 報 NCCL 相對 CA 的延遲差（%），作為 `_pn` 的代價。
+  - cad108 必須數值正確，並記下實際 grid＝108。這是加上限的 kernel 第一次在真卡上執行；不過就不送 `_dcap` serving。

@@ -1,0 +1,122 @@
+
+######## workload (a)
+PASS (a) mg_gate2 mixed vs pdspread40go: 0 failed []
+PASS (a) S1 one agreement per iteration [pdspread40go]: ['PASS S1 [r0] calls per iteration in all 34 windows: [1.0]', 'PASS S1 [r1] calls per iteration in all 34 windows: [1.0]']
+   report (a) S2 solo text vs mixed (other slot / GPU pair): ['PASS S2 solo bs1 pdgo == mixed: 64/64']
+   (a) [pdspread40go] report [r0]: loaded windows 18/34: 212.3 us per decode step = 2.39% of the decode step interval; agree p50 177.2 us
+   (a) [pdspread40go] report [r1]: loaded windows 18/34: 323.5 us per decode step = 3.64% of the decode step interval; agree p50 292.7 us
+PASS (a) mg_gate2 mixed vs pdpriogo_p25: 0 failed []
+PASS (a) S1 one agreement per iteration [pdpriogo_p25]: ['PASS S1 [r0] calls per iteration in all 34 windows: [1.0]', 'PASS S1 [r1] calls per iteration in all 34 windows: [1.0]']
+   report (a) S2 solo text vs mixed (other slot / GPU pair): ['PASS S2 solo bs1 pdgo == mixed: 64/64']
+   (a) [pdpriogo_p25] report [r0]: loaded windows 18/34: 219.8 us per decode step = 2.95% of the decode step interval; agree p50 175.0 us
+   (a) [pdpriogo_p25] report [r1]: loaded windows 18/34: 341.1 us per decode step = 4.58% of the decode step interval; agree p50 294.9 us
+PASS (a) G1 spread40 green ctx created on both ranks (lines [('92', '40'), ('92', '40')])
+PASS (a) G1 decode stream measured on 40 SMs disjoint from prefill ([40, 40] decode, [92, 92] prefill)
+PASS (a) G1 sm_counts includes (92, 40)
+PASS (a) G2 [main] stream-group sequence identical (7382 / 7382)
+PASS (a) G2 split group (sidx 1) used; rank0 sidx histogram {'0': 83, '1': 3608, '2': 3691}
+PASS (a) [fuse] warm: completed 64 / 64
+PASS (a) [fuse] solo: completed 64 / 64
+PASS (a) [fuse] r8: completed 1000 / 1000
+PASS (a) [fuse] r12: completed 1000 / 1000
+PASS (a) [fuse] r16: completed 1000 / 1000
+PASS (a) [fuse] r20: completed 1000 / 1000
+PASS (a) [fuse] r24: completed 1000 / 1000
+PASS (a) [fuse] r28: completed 1000 / 1000
+PASS (a) [fuse] r32: completed 1000 / 1000
+PASS (a) [fuse] no 'Traceback'
+PASS (a) [fuse] no 'HANG'
+PASS (a) [fuse] no 'RANK MISMATCH'
+PASS (a) [fuse] fusion actually enabled
+   (a) [mixed4096_p256] E5 D probe p50 no-P 7.4 (n 259) P - (n 0) incr -; E7 |r0-r1| GPU step p50 0.01% p90 0.04% (51865 steps)
+   (a) [mixed4096_p256] E5 D probe p50 no-P 7.2 (n 260) P - (n 0) incr -; E7 |r0-r1| GPU step p50 0.01% p90 0.03% (52043 steps)
+   (a) [pdpriogo_p256_] E5 D probe p50 no-P 7.2 (n 223) P 10.5 (n 92) incr +3.3 us; E7 |r0-r1| GPU step p50 0.02% p90 0.07% (63144 steps)
+PASS (a) [pdpriogo_p25] D probe >=30 with and without P (223 / 92)
+      r0 all (34 win): agree/step 1267 us = 14.79% of step (E6); per agreement peer_late 3 us + post 110 us; this rank last 0.98
+      r0 loaded (18 win): agree/step 220 us = 2.95% of step (E6); per agreement peer_late 21 us + post 175 us; this rank last 0.88
+      r1 all (34 win): agree/step 1848 us = 21.58% of step (E6); per agreement peer_late 49 us + post 114 us; this rank last 0.02
+      r1 loaded (18 win): agree/step 341 us = 4.58% of step (E6); per agreement peer_late 120 us + post 178 us; this rank last 0.12
+   (a) [pdspread40go_p] E5 D probe p50 no-P 7.3 (n 203) P 8.8 (n 77) incr +1.5 us; E7 |r0-r1| GPU step p50 0.02% p90 0.05% (56178 steps)
+PASS (a) [pdspread40go] D probe >=30 with and without P (203 / 77)
+      r0 all (34 win): agree/step 1368 us = 14.25% of step (E6); per agreement peer_late 2 us + post 109 us; this rank last 0.98
+      r0 loaded (18 win): agree/step 212 us = 2.39% of step (E6); per agreement peer_late 11 us + post 176 us; this rank last 0.88
+      r1 all (34 win): agree/step 2000 us = 20.83% of step (E6); per agreement peer_late 47 us + post 113 us; this rank last 0.02
+      r1 loaded (18 win): agree/step 324 us = 3.64% of step (E6); per agreement peer_late 101 us + post 179 us; this rank last 0.12
+   #### v1 tight
+   | arm | goodput 90% | goodput 99% |
+   |--|--:|--:|
+   | mixed | 24.83 | 24.08 |
+   | mixed+fusion | 24.89 | 24.09 |
+   | pdgo | 21.51 | 15.33 |
+   | greenctx40 | 21.56 | 15.33 |
+   
+   #### deadline k=3
+   | arm | goodput 90% | goodput 99% |
+   |--|--:|--:|
+   | mixed | 12.41 | 9.21 |
+   | mixed+fusion | 12.41 | 9.18 |
+   | pdgo | 13.02 | 12.09 |
+   | greenctx40 | 8.99 | 8.10 |
+   
+
+######## workload (c)
+PASS (c) mg_gate2 mixed vs pdspread40go: 0 failed []
+PASS (c) S1 one agreement per iteration [pdspread40go]: ['PASS S1 [r0] calls per iteration in all 66 windows: [1.0]', 'PASS S1 [r1] calls per iteration in all 66 windows: [1.0]']
+   report (c) S2 solo text vs mixed (other slot / GPU pair): ['PASS S2 solo bs1 pdgo == mixed: 64/64']
+   (c) [pdspread40go] report [r0]: loaded windows 30/66: 255.0 us per decode step = 2.63% of the decode step interval; agree p50 182.0 us
+   (c) [pdspread40go] report [r1]: loaded windows 30/66: 405.9 us per decode step = 4.19% of the decode step interval; agree p50 254.1 us
+PASS (c) mg_gate2 mixed vs pdpriogo_p25: 0 failed []
+PASS (c) S1 one agreement per iteration [pdpriogo_p25]: ['PASS S1 [r0] calls per iteration in all 66 windows: [1.0]', 'PASS S1 [r1] calls per iteration in all 66 windows: [1.0]']
+   report (c) S2 solo text vs mixed (other slot / GPU pair): ['PASS S2 solo bs1 pdgo == mixed: 64/64']
+   (c) [pdpriogo_p25] report [r0]: loaded windows 32/66: 276.7 us per decode step = 3.14% of the decode step interval; agree p50 177.5 us
+   (c) [pdpriogo_p25] report [r1]: loaded windows 33/66: 417.6 us per decode step = 4.67% of the decode step interval; agree p50 253.3 us
+PASS (c) G1 spread40 green ctx created on both ranks (lines [('92', '40'), ('92', '40')])
+PASS (c) G1 decode stream measured on 40 SMs disjoint from prefill ([40, 40] decode, [92, 92] prefill)
+PASS (c) G1 sm_counts includes (92, 40)
+PASS (c) G2 [main] stream-group sequence identical (6372 / 6372)
+PASS (c) G2 split group (sidx 1) used; rank0 sidx histogram {'0': 156, '1': 3030, '2': 3186}
+PASS (c) [fuse] warm: completed 64 / 64
+PASS (c) [fuse] solo: completed 64 / 64
+PASS (c) [fuse] r2: completed 600 / 600
+PASS (c) [fuse] r3: completed 600 / 600
+PASS (c) [fuse] r4: completed 600 / 600
+PASS (c) [fuse] r5: completed 600 / 600
+PASS (c) [fuse] r6: completed 600 / 600
+PASS (c) [fuse] r7: completed 600 / 600
+PASS (c) [fuse] r8: completed 600 / 600
+PASS (c) [fuse] no 'Traceback'
+PASS (c) [fuse] no 'HANG'
+PASS (c) [fuse] no 'RANK MISMATCH'
+PASS (c) [fuse] fusion actually enabled
+   (c) [mixed4096_p256] E5 D probe p50 no-P 7.1 (n 581) P - (n 0) incr -; E7 |r0-r1| GPU step p50 0.01% p90 0.04% (116276 steps)
+   (c) [mixed4096_p256] E5 D probe p50 no-P 7.3 (n 584) P - (n 0) incr -; E7 |r0-r1| GPU step p50 0.02% p90 0.04% (116973 steps)
+   (c) [pdpriogo_p256_] E5 D probe p50 no-P 7.2 (n 544) P 10.7 (n 183) incr +3.5 us; E7 |r0-r1| GPU step p50 0.02% p90 0.08% (145475 steps)
+PASS (c) [pdpriogo_p25] D probe >=30 with and without P (544 / 183)
+      r0 all (66 win): agree/step 867 us = 11.23% of step (E6); per agreement peer_late 8 us + post 115 us; this rank last 0.96
+      r0 loaded (32 win): agree/step 277 us = 3.14% of step (E6); per agreement peer_late 55 us + post 172 us; this rank last 0.90
+      r1 all (66 win): agree/step 1243 us = 16.10% of step (E6); per agreement peer_late 56 us + post 118 us; this rank last 0.04
+      r1 loaded (33 win): agree/step 418 us = 4.67% of step (E6); per agreement peer_late 161 us + post 176 us; this rank last 0.11
+   (c) [pdspread40go_p] E5 D probe p50 no-P 7.2 (n 506) P 8.9 (n 192) incr +1.7 us; E7 |r0-r1| GPU step p50 0.02% p90 0.06% (139679 steps)
+PASS (c) [pdspread40go] D probe >=30 with and without P (506 / 192)
+      r0 all (66 win): agree/step 904 us = 11.20% of step (E6); per agreement peer_late 6 us + post 115 us; this rank last 0.92
+      r0 loaded (30 win): agree/step 255 us = 2.63% of step (E6); per agreement peer_late 34 us + post 174 us; this rank last 0.86
+      r1 all (66 win): agree/step 1284 us = 15.91% of step (E6); per agreement peer_late 51 us + post 118 us; this rank last 0.08
+      r1 loaded (30 win): agree/step 406 us = 4.19% of step (E6); per agreement peer_late 150 us + post 178 us; this rank last 0.14
+   #### v1 tight
+   | arm | goodput 90% | goodput 99% |
+   |--|--:|--:|
+   | mixed | 5.46 | 5.05 |
+   | mixed+fusion | 5.45 | 5.05 |
+   | pdgo | 5.67 | 5.06 |
+   | greenctx40 | 5.28 | 4.33 |
+   
+   #### deadline k=3
+   | arm | goodput 90% | goodput 99% |
+   |--|--:|--:|
+   | mixed | 3.27 | 3.03 |
+   | mixed+fusion | 3.27 | 3.03 |
+   | pdgo | 3.60 | 3.06 |
+   | greenctx40 | 3.28 | 3.03 |
+   
+
+GATE4 VALIDITY PASS 0 failed

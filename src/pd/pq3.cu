@@ -147,6 +147,17 @@ static int do_shape(const char* freestr, const char* pk, double spin_ms, const c
   CK(cudaStreamCreateWithPriority(&sD, cudaStreamNonBlocking, hi));   // D: highest priority (like decode -3)
   CK(cudaStreamCreateWithPriority(&sP, cudaStreamNonBlocking, lo));   // P: priority 0
   CK(cudaDeviceSynchronize());
+  {  // v3b warm-up (section 37): launch every kernel once, idle GPU, so no first-launch module load happens later
+    k_spin_sel<<<nsm, 256, 0, sD>>>(1000ULL, dfm, dstart); CK(cudaGetLastError());
+    cudaLaunchConfig_t w = {}; cudaLaunchAttribute wa[1]; w.stream = sP;
+    w.gridDim = dim3(1); w.blockDim = dim3(128); w.numAttrs = 0; CK(cudaLaunchKernelEx(&w, k_small));
+    for (int cl = 1; cl <= 4; cl *= 4) {
+      wa[0].id = cudaLaunchAttributeClusterDimension; wa[0].val.clusterDim.x = cl; wa[0].val.clusterDim.y = 1; wa[0].val.clusterDim.z = 1;
+      w.gridDim = dim3(24); w.blockDim = dim3(544); w.attrs = wa; w.numAttrs = 1; CK(cudaLaunchKernelEx(&w, k_ncclish));
+    }
+    CK(cudaDeviceSynchronize());
+    *hstart = 0; CK(cudaMemcpyToSymbol(g, &z, sizeof(z))); CK(cudaDeviceSynchronize());
+  }
   int grid = nsm;  // like the real CA: grid = #SMs
   unsigned long long ns = (unsigned long long)(spin_ms * 1e6);
   double t0 = now_ms();

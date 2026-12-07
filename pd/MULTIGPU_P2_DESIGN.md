@@ -1394,3 +1394,10 @@ prio 模式（D probe 延遲 p50，單獨約 29–30 µs）：
   - ⇒ 「P 對被擋住的 stream 持續 launch graph → launch 佇列滿 → `cuGraphLaunch` 阻塞並持有 driver lock → D 的 `cuEventCreate` 跟著阻塞」這一環，在無 NCCL、無 SGLang 的單卡上成立。
   - 死結的 P-NCCL 側正是這個狀態：P 執行緒在 `cuGraphLaunch`，D 執行緒在 `cuEventCreate`。
 - **對修法的意義（推論）**：lock 環節是 driver 行為，任何「P 執行緒對被擋住的 stream 不停 launch」都會觸發。所以除了形狀那一環，**限制 P 的 launch 深度**（例如 per-layer replay 之間等前一層的 event，不讓 P 超前排太多）也是一個一般性的修法候選：它打斷的是 lock 這一環，與 GPC 拓樸無關。
+
+## §37 microbench v3b 預先登記（協調者裁定：重跑修正版）（2026-12-07）
+- 與 §35 完全相同，只改兩點：
+  - `pq3 shape` 在量測前，先在閒置的 GPU 上把 4 種 kernel（spinner、small、nccl1、nccl4）各發射一次並同步；
+  - job 設 `CUDA_MODULE_LOADING=EAGER`。
+  - lock 臂只留 1 次（§36 已重現）。job `mg_pq3b`。
+- 預期與判讀照 §35.3。**新增的有效條件：S4 負對照必須 3/3 progress，否則整個 run 不算，停下回報，不投 serving。**

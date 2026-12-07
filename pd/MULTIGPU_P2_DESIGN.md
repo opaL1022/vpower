@@ -1401,3 +1401,53 @@ prio 模式（D probe 延遲 p50，單獨約 29–30 µs）：
   - job 設 `CUDA_MODULE_LOADING=EAGER`。
   - lock 臂只留 1 次（§36 已重現）。job `mg_pq3b`。
 - 預期與判讀照 §35.3。**新增的有效條件：S4 負對照必須 3/3 progress，否則整個 run 不算，停下回報，不投 serving。**
+
+### 37.1 v3b（988019）結果：**負對照通過，形狀機制在單卡成立**【已證，microbench】
+- job 988019，1 GPU，1 分 10 秒，billing 4 ⇒ **約 0.1 SU**。所有子項 rc=0，`free_actual` 每次都等於要求的集合，沒有 SM 放 2 個。結果在 `results/mg/pq3b_988019/`。
+
+| 臂 | 空 SM | P | 結果 | 預登記 |
+|---|---|---|---|---|
+| S1 正對照 | SCAT 106,107,109,111,113（4 組，每組 ≤ 2 個） | nccl4 | **stall 3/3** | ✔ |
+| S2 | SCAT | nccl1 | progress 3/3（lead 1,980 ms） | ✔ |
+| S3 | GRP4 0,1,16,17 | nccl4 | progress 3/3 | ✔ |
+| S4 負對照 | 無 | small | progress 3/3 | ✔ |
+| S5 資訊 | 無 | nccl1 | **stall 3/3** | 不登記 |
+| S6 資訊 | 無 | nccl4 | stall 1/1 | 不登記 |
+| S7 資訊 | 九組實際卡死的空 SM | nccl4 | **stall 9/9**（本卡 GPC 表下每組最多 2–3 個） | ✔（參考） |
+| L1 | — | 32-kernel graph | launch 第 1,021 次起阻塞 2,998 ms，同時 `cudaEventCreate` 阻塞 2,998 ms | 同 §36 |
+
+- **判讀**：
+  - 仿 CA 的自旋 kernel 留下分散的空 SM 時，cluster-4 的仿 NCCL kernel 一個 CTA 都排不上，直到 D 結束。
+  - 改成不用 cluster、或空出同組 4 個 SM，就立刻排上。
+  - 九組真實卡死的空 SM 佈局全部重現 stall。
+  - 依 §35.3 的條件，**形狀機制【已證，單卡】**。
+  - 整個跨卡死結循環仍是【推論】，要等修法在真實系統打斷它才算證實。
+- **S5 的意義**：仿 NCCL 的 CTA（17 warps × 96 reg）**不能**和仿 CA 的 CTA（8 warps × 40 reg）共駐同一 SM。
+  - 所以 `NCCL_CGA_CLUSTER_SIZE=1` 能前進的前提是「至少有 1 個完全空的 SM」。
+  - 九次真實卡死都有 4–9 個空 SM，這次滿足。
+  - 但若 CA 剛好鋪滿 132 個 SM，仍會卡。這是第 1 名修法的已知殘餘風險，第 2 候選（限制 launch 深度）可補。
+
+## §38 修法 `NCCL_CGA_CLUSTER_SIZE=1` 壓力測試預先登記（協調者裁定）（2026-12-07）
+- **job `mg_p2c`**，2 GPU，與 983918 完全相同的設計：
+  - pyhook46v7（probe 開＝壓力組態）、(a) r24／r28／r32 × 1000、每次重複都重啟 server；
+  - 臂依序 A_s1、C_s1…C_s5、A_s2。
+  - C = PRIO 原版加 `NCCL_CGA_CLUSTER_SIZE=1`。驗證用另設 `NCCL_DEBUG=INFO NCCL_DEBUG_SUBSYS=ENV,INIT`，只在 C 臂。
+  - wrapper `jsrv50` = jsrv49 加上 `_cg1` 後綴；離線 dry-run 解析正確。
+- **前置量測（成本）**：同一 job 先跑 2 GPU NCCL all-reduce 延遲（`src/pd/nccl_ar_bench.py`）。
+  - bf16、4 KB 與 64–8,192 token × hidden 2048 的 payload；
+  - 預設與 cluster 1 照 ABBA 順序各 2 次，每個大小取 5 組 × 200 次的中位數。
+- **判讀規則**：
+  - **C 0/5 卡** ⇒ 修法通過壓力測試，下一步登記出貨組態（probe 關）的 n=14 確認。
+  - **C ≥ 1 卡** ⇒ 修法不成立，停下回報；照裁定才進第 2 候選（限制 launch 深度）。
+  - **A 0/2 卡** ⇒ 暴露量不足，C 的 0 次不算數，回報。probe 開的 A 歷史是 10/10 卡。
+- **有效條件**：
+  - 每臂 rank check 0 不一致；
+  - C 臂 server log 兩個 rank 都有 `NCCL_CGA_CLUSTER_SIZE set by environment to 1`；
+  - 卡死時有 gdb、cuda-gdb 與 v7 狀態 query。
+- **成本報告（只報，不設門檻）**：
+  - NCCL AR 延遲 cluster 1 對預設（各大小，%）；
+  - E5（D 探針 p50，有 P 減沒 P）C 對 A；
+  - r24 median TPOT、P99 ITL、goodput 的 C 對 A。
+  - 優先權門檻沿用 §32.3（r24 TPOT ≤ 13.82 ms、P99 ITL ≤ 25.59 ms）。
+- **成本**：約 50 分鐘，上限 1.5 小時，billing 10 ⇒ 約 40 SU，最壞 75 SU。今日已用約 104.6 SU。
+- 投遞前 squeue，serving 一次一個。

@@ -12,6 +12,8 @@ generated hook behaves as pyhook41.
   S10 merge of a finished prefill: the whole local condition (done and (err or event done)) is agreed
   S11 decode-yield knobs and the non-overlap decoupled loop refuse tp > 1 (rank-local decisions not covered)
   S12 prefill CUDA graph capture runs with the thread's P flag set (P group's CA / pynccl baked into the graph)
+  S13 VP_PRIO_GCTX=1: PRIO streams in two whole-GPU green contexts (fix (h), P2 section 32)
+  S14 references (xstate, alloc_side) for the watchdog's post-hang state query
 usage: python3 make_ph41t.py   (prints the md5 of the source and of the output)
 """
 import hashlib
@@ -108,6 +110,27 @@ SUBS = [
      '                _pp = _t2.set_p(True)   # pyhook46: capture under the P group\n'
      '                try:\n                    return _o(self, *a, **k)\n'
      '                finally:\n                    _PG_OWNER[0] = prev\n                    _t2.set_p(_pp)\n'),
+    # S13 (P2 section 32, fix (h)): VP_PRIO_GCTX=1 -> the PRIO prefill / decode streams live in two green contexts that each span
+    # the WHOLE SM set (no partition; priorities kept), built on the rank's own device by VP_PQ_LIB's pq_gc_full_dev.
+    ("                        _ps, _ds = torch.cuda.Stream(gpu_id, priority=lo), torch.cuda.Stream(gpu_id, priority=_dprio)\n",
+     "                        if os.environ.get('VP_PRIO_GCTX') == '1':   # pyhook46 S13: fix (h)\n"
+     "                            import ctypes as _ct\n"
+     "                            from torch.cuda.streams import ExternalStream as _ES\n"
+     "                            _pl = _ct.CDLL(os.environ['VP_PQ_LIB']); _pl.pq_gc_full_dev.restype = _ct.c_int\n"
+     "                            _po = (_ct.c_ulonglong * 2)()\n"
+     "                            _rc = _pl.pq_gc_full_dev(int(gpu_id), int(lo), int(_dprio), _po)\n"
+     "                            if _rc < 0:\n"
+     "                                raise RuntimeError(f'pq_gc_full_dev failed rc={_rc}')\n"
+     "                            _dv = torch.device('cuda', int(gpu_id))\n"
+     "                            _ps, _ds = _ES(stream_ptr=_po[0], device=_dv), _ES(stream_ptr=_po[1], device=_dv)\n"
+     "                            print(f'[vp_pdmux] PRIO green ctx (h): device {int(gpu_id)} (current {torch.cuda.current_device()}), '\n"
+     "                                  f'two whole-GPU green contexts of {_rc} SMs each, prefill prio {lo}, decode prio {_dprio}', file=sys.stderr, flush=True)\n"
+     "                        else:\n"
+     "                            _ps, _ds = torch.cuda.Stream(gpu_id, priority=lo), torch.cuda.Stream(gpu_id, priority=_dprio)\n"),
+    # S14 (P2 section 32): references for the watchdog's post-hang state query (no driver call added on the hot path)
+    ("        alloc_side = torch.cuda.Stream() if pd_fence4 else None\n",
+     "        alloc_side = torch.cuda.Stream() if pd_fence4 else None\n"
+     "        _t2.ST['vp_dbg'] = {'xstate': xstate, 'alloc_side': alloc_side}   # pyhook46 S14\n"),
 ]
 for a, b in SUBS:
     n = s.count(a)

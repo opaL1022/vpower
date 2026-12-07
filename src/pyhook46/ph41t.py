@@ -479,6 +479,7 @@ def _install_async(cls, mod):
         pd_fence3 = os.environ.get("VP_PD_FENCE") == "3"
         pd_fence4 = os.environ.get("VP_PD_FENCE") == "4"
         alloc_side = torch.cuda.Stream() if pd_fence4 else None
+        _t2.ST['vp_dbg'] = {'xstate': xstate, 'alloc_side': alloc_side}   # pyhook46 S14
         reuse_chk = os.environ.get("VP_PD_REUSECHK") == "1"
         print(f"[vp_spec] PD prefill fence {os.environ.get('VP_PD_FENCE', 'off')}; coarse WAR barrier {os.environ.get('SGLANG_FORCE_COARSE_WAR_BARRIER', '0')}; req-pool reuse check {'on' if reuse_chk else 'off'}", file=sys.stderr, flush=True)
 
@@ -1141,7 +1142,20 @@ if os.environ.get("VP_PDMUX_FIX"):
                         # created up front; the loop picks the stream per prefill launch.
                         _bm = os.environ.get("VP_PF_BOOST", "off")
                         _dprio = hi + 1 if _bm == "gt" else hi
-                        _ps, _ds = torch.cuda.Stream(gpu_id, priority=lo), torch.cuda.Stream(gpu_id, priority=_dprio)
+                        if os.environ.get('VP_PRIO_GCTX') == '1':   # pyhook46 S13: fix (h)
+                            import ctypes as _ct
+                            from torch.cuda.streams import ExternalStream as _ES
+                            _pl = _ct.CDLL(os.environ['VP_PQ_LIB']); _pl.pq_gc_full_dev.restype = _ct.c_int
+                            _po = (_ct.c_ulonglong * 2)()
+                            _rc = _pl.pq_gc_full_dev(int(gpu_id), int(lo), int(_dprio), _po)
+                            if _rc < 0:
+                                raise RuntimeError(f'pq_gc_full_dev failed rc={_rc}')
+                            _dv = torch.device('cuda', int(gpu_id))
+                            _ps, _ds = _ES(stream_ptr=_po[0], device=_dv), _ES(stream_ptr=_po[1], device=_dv)
+                            print(f'[vp_pdmux] PRIO green ctx (h): device {int(gpu_id)} (current {torch.cuda.current_device()}), '
+                                  f'two whole-GPU green contexts of {_rc} SMs each, prefill prio {lo}, decode prio {_dprio}', file=sys.stderr, flush=True)
+                        else:
+                            _ps, _ds = torch.cuda.Stream(gpu_id, priority=lo), torch.cuda.Stream(gpu_id, priority=_dprio)
                         _VP_PSTREAMS["boost"] = torch.cuda.Stream(gpu_id, priority=hi) if _bm in ("eq", "gt") else None
                         print(f"[vp_pdmux] overlap PRIO streams: prefill {lo}, decode {_dprio}, boosted prefill "
                               f"{hi if _VP_PSTREAMS['boost'] is not None else 'none'} (VP_PF_BOOST={_bm})", file=sys.stderr, flush=True)

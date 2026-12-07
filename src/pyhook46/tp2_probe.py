@@ -1,4 +1,4 @@
-"""pyhook46 tp2_probe (v3) -- measurement and safety checks for TP2 (pd/MULTIGPU_P2_DESIGN.md 1.5 and 3.2). Changes no scheduling
+"""pyhook46 tp2_probe (v7: + post-hang stream/event state query; v6: VP_TP2_PROBE_MODE) -- measurement and safety checks for TP2 (pd/MULTIGPU_P2_DESIGN.md 1.5 and 3.2). Changes no scheduling
 decision. Active in every arm that loads pyhook46 (mixed and pdgo); with tp_size == 1 only the step log and the cost report run.
 
   group usage   every GroupCoordinator collective called from Python (eager calls and CUDA-graph captures) is counted by
@@ -529,6 +529,34 @@ def _report():
         pass
 
 
+def _hang_state_query(timeout_s=20.0):
+    """v7 (P2 section 32): after a hang, query (non-blocking CUDA queries, in a helper thread joined with a timeout -- a query
+    may itself wait on the driver lock) whether the prefill / decode / side / schedule / copy streams are idle and whether
+    the fence-4 allocator event and the last decode event completed. Each result is logged as soon as it returns, so a
+    query that blocks is visible as the last line before 'state query timed out'."""
+    def q():
+        try:
+            import sglang.srt.multiplex.pdmux_context as pc
+            sc = S["sched"]; dbg = _t2.ST.get("vp_dbg") or {}
+            xs = dbg.get("xstate") or {}
+            items = []
+            for gi, (ps_, ds_) in enumerate(list(pc.STREAM_GROUPS)[:1]):
+                items += [(f"group{gi}.prefill_stream", ps_), (f"group{gi}.decode_stream", ds_)]
+            items += [("alloc_side", dbg.get("alloc_side")), ("schedule_stream", getattr(sc, "schedule_stream", None)),
+                      ("forward_stream", getattr(sc, "forward_stream", None)), ("copy_stream", getattr(sc, "copy_stream", None)),
+                      ("alloc_ev", xs.get("alloc_ev")), ("last_dec_ev", xs.get("last_dec_ev"))]
+            for nm, obj in items:
+                if obj is None:
+                    _log(f"state: {nm} = none"); continue
+                _log(f"state: querying {nm}")
+                _log(f"state: {nm} idle/done = {obj.query()}")
+        except Exception as e:
+            _log(f"state query failed {e!r}")
+    th = threading.Thread(target=q, daemon=True, name="vp_tp2_state"); th.start(); th.join(timeout_s)
+    if th.is_alive():
+        _log(f"state query timed out after {timeout_s:.0f} s (last 'querying' line = the call that blocked)")
+
+
 def _start_watchdog():
     if S["started"]:
         return
@@ -557,6 +585,7 @@ def _start_watchdog():
                                 _log("HANG diag done")
                             except Exception as e:
                                 _log(f"HANG diag failed {e!r}")
+                        _hang_state_query()   # v7: after the diagnostics (which only observe), query stream / event state
                         if os.environ.get("VP_TP2_HANG_EXIT") == "1":
                             os._exit(7)
                 else:

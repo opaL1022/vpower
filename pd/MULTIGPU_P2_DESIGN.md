@@ -1201,3 +1201,42 @@ prio 模式（D probe 延遲 p50，單獨約 29–30 µs）：
   - 改動小，只換 PRIO 建 stream 的方式。
 - **(c+) 與 (f) 的問題**：(c+) 要找齊 D 路徑上所有要寫鎖的呼叫，漏一個就還是會卡；(f) 的 P 效能代價要另外量。兩者先保留。
 - **(h) 的實作與事前登記**寫在 §32，投之前完成。
+
+## §32 修法 (h)：PRIO 的 P、D 各放一個全 SM 的 green context（事前登記，2026-12-07）
+
+### 32.1 實作
+- **make_ph41t S13**：`VP_PRIO_GCTX=1` 時，PRIO overlap 分支的 prefill／decode stream 改由 `VP_PQ_LIB` 的 `pq_gc_full_dev(gpu_id, lo, dprio)` 建立。
+  - 在 rank 自己的 device 上（明確用 `cuDeviceGet(gpu_id)`，不用 current context）建兩個 green context，各涵蓋全部 SM、不切；
+  - prefill stream（優先權 0）在 context A，decode stream（優先權 −3）在 context B；用 torch `ExternalStream` 包起來。
+  - 每個 rank 印出 `[vp_pdmux] PRIO green ctx (h): device … sms …`。
+- **S14**：把 `xstate`、`alloc_side` 的參考交給 watchdog（不在熱路徑加任何 driver 呼叫）。
+- **pyhook46v7**：
+  - ph41t 重新生成（md5 85c6d21e）。**A 臂的 hook md5 也因此改變**；沒有 `VP_PRIO_GCTX` 時，邏輯與 v6 完全相同（diff 只有 S13 的 if／else 與 S14 的一行）。
+  - tp2_probe v7：卡死時，在 hang_diag 之後，用一條 join 20 s 的輔助執行緒逐一 query：prefill／decode／side／schedule／forward／copy stream 是否閒置，`alloc_ev`、`last_dec_ev` 是否完成。每個結果一回來就記錄，所以若某個 query 卡住，看得出是哪一個。這是協調者線索 1 的直接觀測。
+- **其他**：jsrv49 = jsrv48 加 `_gx` 後綴（設 `VP_PRIO_GCTX=1 VP_PQ_LIB=$VP_DIR/vp_pq_h.so`，凍結的 .so 副本）。job：`jobs/mg_p2h.job.sh`。
+
+### 32.2 臂與統計設計（協調者第 3 點：用 probe 開當壓力組態）
+- **順序**：A1, H1, H2, H3, H4, H5, A2；每次各自重啟 server，暴露量同前：warm＋(a) r24／r28／r32 各 1000 個請求。
+- **probe 全部開著（v5 行為）**：
+  - A = PRIO 原版；
+  - H = PRIO＋(h)。
+- **A 的 probe 開歷史**：前四次 4/4、981951 的 2/2，共 6/6 卡。單序列卡住機率的 95% 單側下界 = 0.05^(1/6) = **0.61**。
+  - 若 H 跟 A 一樣容易卡，5 次都不卡的機率 ≤ 0.39^5 ≈ **0.9%**。
+- **之後的出貨組態確認**（probe 關，另一個 job，這次不投）：B 的卡死率約 1/5。要在 5% 水準拒絕「跟 B 一樣」，需要連續 n 次不卡，(4/5)^n ≤ 0.05 ⇒ **n = 14**。
+
+### 32.3 事前判讀
+- **H 5/5 不卡、A 至少 1 次卡、優先權保住** ⇒ (h) 打斷了死結（壓力組態）。下一步是出貨組態的 14 次確認，再進 TP2 正式量測。
+- **H 有任何 1 次卡** ⇒ **停下回報**。這也代表 spread40 不卡的原因不只是「分開 context」（它同時切了 SM）。
+- **A 兩次都不卡** ⇒ 暴露量不足，回報。
+- **優先權保住的條件**（沒保住就算死結消失，也只能回報，不算通過）：
+  - H 在 r24 的 median TPOT ≤ 今天 12 個同節點 PRIO 臂的最大值＋全距 = 13.71＋0.11 = **13.82 ms**；
+  - H 在 r24 的 P99 ITL ≤ 23.88＋1.71 = **25.59 ms**。
+  - 「全距」取自 981951 的 12 臂（TPOT 13.60–13.71、P99 ITL 22.17–23.88）。
+  - 若優先權沒保住，D 會被 P 擠（§28 的 q_c1_gctx 是 40 倍），TPOT 會明顯跳高。
+  - E5（D probe 增量）只記錄。
+- **有效條件**：
+  - 每臂的 rank check 0 不一致；
+  - 兩個 rank 都印出 green ctx 那一行，device 等於該 rank 自己的 GPU，SM = 132；
+  - 投遞後在第一個 H 臂的 server log 確認。若不符，取消並回報。
+- **成本**：7 次 server 啟動，約 50 分鐘，上限 1.5 小時；2 GPU、billing 10 ⇒ 約 45 SU，最壞 75 SU。
+- **投遞前先 squeue**：PP 評估 agent 的 serving job 在跑時不投，serving 一次一個。

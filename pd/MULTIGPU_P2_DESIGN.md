@@ -1094,3 +1094,64 @@ prio 模式（D probe 延遲 p50，單獨約 29–30 µs）：
   - C 的 pool_miss = 0，否則 C 熱路徑仍有建 event，不算乾淨的 (c)，回報。
 - **成本**：12 次 server 啟動，約 90 分鐘，上限 2 小時；2 GPU、billing 10 ⇒ 約 75 SU，最壞 100 SU。
 - **E-bp**（單卡 backpressure）可以並行，但不是主判據；這次先不投，以主實驗為準。
+
+## §30 981951 結果：**B（probe 關掉）也卡 ⇒ 死結與 probe 無關 ⇒ 停**（2026-12-07）
+- job 981951，2 GPU，1 小時 14 分 09 秒，billing 10 ⇒ **約 62 SU**。
+- 結果在 `results/mg/p2pf_981951/`（已去個人路徑）；goodput 在 `score.txt`。
+
+### 30.1 結果【已證】
+| 臂 | warm | r24 | r28 | r32 | 卡 |
+|---|---|---|---|---|---|
+| A1（原版） | ok | ok | ok | **HANG** | 是 |
+| B1、B2、B3、B5（probe off） | ok | ok | ok | ok | 否 |
+| **B4（probe off）** | ok | ok | ok | **HANG** | **是** |
+| C1–C5（event 池） | ok | ok | ok | ok | 否 |
+| A2（原版） | ok | ok | **HANG** | （server 已停） | 是 |
+
+- **結果**：A 2/2 卡；**B 1/5 卡**；C 0/5 卡。
+- **有效條件**：
+  - 每一臂的 rank check 都是 0 不一致（每臂 77–82 次比對）；
+  - C 的 pool_miss 全部是 0；
+  - 三次卡死的 hang_diag 都有 gdb 全執行緒 backtrace（每個 rank 79–84 條執行緒）。
+- **rank 行程看到的 CUDA_DEVICE_MAX_CONNECTIONS = 8**【已證，直接觀測】：兩個 scheduler 行程都印 8，是 exec 時繼承的，比 cuInit 早。只有 launcher 行程印 None。
+
+### 30.2 判讀（照 §29.3）
+- **B 有 1 次卡 ⇒ 死結與 probe 無關 ⇒ 停下回報**。出貨組態的 PRIO 在 TP2 仍會死結；(c)「只把 probe 的 event 預先建好」不夠。
+- C 0/5 只是記錄：C 跟 B 一樣還有 SGLang／ph41t 熱路徑的建 event。B 的卡死率約 1/5，連續 5 次不卡的機率 (4/5)^5 ≈ 33%，所以 C 0/5 跟 B 沒有可分辨的差別，不能說 (c) 有效。
+
+### 30.3 三次卡死的 backtrace 結論
+| 卡死 | GPU0 在跑 | GPU1 在跑 | rank0 D 執行緒停在 | rank1 D 執行緒停在 |
+|---|---|---|---|---|
+| A1 r32 | P-NCCL（24 SM） | D-CA（132 blocks） | probe e0（decode graph **前**） | probe e1（decode graph **後**） |
+| B4 r32 | D-CA | P-NCCL | SGLang `scheduler.py:4124` `copy_stream.wait_stream(forward_stream)`（forward **後**） | SGLang `scheduler.py:4053` `forward_stream.wait_stream(schedule_stream)`（forward **前**） |
+| A2 r28 | P-NCCL | D-CA | probe e0（前） | probe e1（後） |
+
+- **同一個結構**【已證】，連同 977704、978755 一共五次：
+  - D 執行緒停在 decode graph **之前**的那個 rank：它的 GPU 上只有 P-NCCL；
+  - D 執行緒停在 **之後**的那個 rank：它的 GPU 上只有 D-CA。
+  - 兩個 rank 的 D 執行緒都在 `cuEventCreate` 等 driver 的 rwlock 寫鎖；兩個 rank 的 P 執行緒都在 breakable cuda graph 逐層 replay 的 `cuGraphLaunch` 裡 `pthread_cond_timedwait`。
+- **建 event 的不只是 probe**【已證】：torch 的 `Stream.wait_stream()` 每次呼叫都 `record_event()` → 新建 event → `cuEventCreate`。SGLang 自己的 run_batch 每個 decode 步至少兩次（4053、4124）。所以 probe 不是必要條件，只是多了建 event 的次數（A 卡得比 B 頻繁：A 2/2＋前四次 4/4，B 1/5）。
+- **gdb 全執行緒（新證據）**【已證】：每個行程只有兩條執行緒在 CUDA API 裡，就是上面的 P（cuGraphLaunch）與 D（cuEventCreate）。
+  - NCCL proxy 執行緒閒置：`ncclProxyGetPostedOps` 在 cond_wait、`ncclProxyService(UDS)` 在 poll、`ncclIbAsyncThreadMain` 在 read。
+  - CUDA driver 自己的執行緒（`cuda-EvtHandlr`、`cuda0000…`）在 poll。
+  - c10d 的 watchdog／heartbeat 在 cond_timedwait。
+  - ⇒ 「driver 鎖的持有者是 P 執行緒（在 cuGraphLaunch 裡持讀鎖、等待時不放）」由排除法成立：沒有別的執行緒在 libcuda 裡。從「推論」升為「強推論」；gdb 拿不到 libcuda 的符號，不能直接讀鎖。
+- **等待環（更新）**：
+  1. 「D 在 graph 前被擋」的那個 rank：P 的 graph launch 在等，因為它自己的 P stream 頭是自旋中的 P-NCCL，佇列塞滿，這是普通 backpressure〔推論〕。等待期間持有讀鎖，所以 D 的 `cuEventCreate` 拿不到寫鎖，D graph（含 D-CA）沒有發出。
+  2. 另一個 rank 的 D-CA 因此永遠等不到夥伴，一直自旋。
+  3. 那個 rank 的 P 執行緒也卡在 `cuGraphLaunch`，GPU 上卻沒有任何 P kernel，所以它的 P-NCCL 沒有發出 → 第 1 步那個 rank 的 P-NCCL 等不到夥伴。
+  - **未解釋**：第 3 步的 P launch 為什麼被擋。SM 有空、P stream 上沒有 kernel；microbench（§28）已排除「自旋 kernel 擋住共用佇列」。
+- **goodput（B 臂）**：所有 PRIO 臂在 (a) 的格點 24／28／32 上 v1 達成率都不到 90%（r24：B 0.78–0.80、C 0.78–0.80、A 0.78–0.80），goodput 都是 <24 req/s，三種 probe 模式沒有差別。
+  - 對照 978755：PRIO v1@90 = 22.36；同一 job 的 mixed r24 = 1.00、r28 = 0.70。
+  - output throughput r24：B 5,770–5,775 tok/s，A 5,774 tok/s。probe 不影響效能。
+
+### 30.4 這代表的修法方向（提案，未做）
+環上「CPU 那一邊」的機制已經清楚：**D 執行緒在熱路徑上任何一次 `cuEventCreate`（或其他要寫鎖的 driver 呼叫），撞上 P 執行緒卡在 `cuGraphLaunch` 裡持讀鎖**。打斷環有三種做法：
+- **(c+) D 執行緒熱路徑上完全不呼叫要寫鎖的 driver API**：
+  - 包含 SGLang 的 `wait_stream`（改成用預建 event 的 record＋wait；wait_stream 的 event 用完即丟，重用是安全的）、ph41t 的 rb 計時與 `last_dec_ev`、延遲釋放的 tag、probe；
+  - 需要先找齊所有要寫鎖的呼叫（cudaMalloc、cudaFree、cudaEventCreate/Destroy、graph instantiate 等）。成本：中。風險：漏一個就還是會卡，只是頻率變低。
+- **(f) P 執行緒不在 launch 裡阻塞**：
+  - P 每層 launch 之前先確認上一層的 collective 已經完成或已發出，用 query 而不是 sync，讓 P 的佇列永遠不會塞滿到 launch 阻塞；
+  - 會削弱 P 的 CPU 前置。成本：中；P 的 throughput 損失要量。
+- **(g) 兩個 rank 的 D 與 P collective 全序**（§26 的 (b)）。成本：高。
+- 建議下一步：先用 0 SU 讀碼列出 D 執行緒熱路徑上所有會拿寫鎖的 driver 呼叫，評估 (c+) 的完整性；同時想清楚第 3 步（D-CA 那一側 P launch 被擋）的機制。

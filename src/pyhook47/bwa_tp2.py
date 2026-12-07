@@ -14,8 +14,18 @@ pd/MULTIGPU_P2_DESIGN.md 43 / 43.1. pyhook45 is not modified; this is a copy of 
     register_rung). The controller-index -> hook-index conversion (L - 1 - ctrl.cur) stays on rank 0. The initial rung
     (VP_BWA_FIXED or the origin) is put into the slot at import, so the first snap applies it on every rank before any prefill.
     Without agreement (tp 1 / no CPU group) _request applies directly, exactly as pyhook45.
-  - pacing (pace.Pacer from pyhook43, layer pacing at the attention breaks, host lead limit) is unchanged; every rank paces with the
-    duty of the agreed rung.
+  - pacing (pace.Pacer from pyhook43, layer pacing at the attention breaks, host lead limit); every rank paces with the duty of the
+    agreed rung. VP_BWA_MARK selects what the layer sleep is proportional to (P2 section 47):
+      old  = pyhook45 exactly: k_mark at the prefill start and after each pace, k_pace_rel sleeps f * (now - mark). Under TP2 that
+             interval contains the all-reduce wait for the peer, so the inter-rank skew is multiplied by f each layer (989646:
+             duty 0.40 hangs). Negative control.
+      own  (default) = W is this rank's own GPU time since the previous pace, all-reduces excluded: every PREFILL-thread
+             GroupCoordinator.all_reduce (P flag of tp2_route set; captured into the breakable prefill graph pieces as well as
+             eager calls) is bracketed by k_wstop / k_wstart on the current stream; the pace at a break sleeps f * W
+             (pace47.Pacer47, VP_PACE47_LIB). The first paced break of each prefill resets (acc = 0, mark = now) instead of
+             pacing. The pacer is allocated before the prefill graph capture (PrefillCudaGraphRunner.__init__) and lives for the
+             whole process (its device pointers are baked into the graphs). With tp 1 there are no all-reduces and own = old
+             apart from the first break of a prefill (old paces the segment since the prefill start, own does not).
 install(g41) is called by pyhook47/sitecustomize.py after exec of ph41tb.py. Importing this module needs neither sglang nor CUDA.
 """
 import collections
@@ -54,6 +64,11 @@ if REVERSE and not os.environ.get("VP_BWA_LADDER"):
 RUNG = {"pmoe": (None, 1.0), "pm85": (None, 0.85), "pm70": (None, 0.70), "pm55": (None, 0.55), "pm40": (None, 0.40),
         "Y1": (None, 1.0), "Y2": (None, 1.0), "Y4": (None, 1.0)}
 YK = {"Y1": 1, "Y2": 2, "Y4": 4}
+MARK = os.environ.get("VP_BWA_MARK", "own")
+OWN = MARK == "own"
+# own-mark all-reduce hook counters: prefill-thread all-reduces bracketed while capturing / eagerly, skipped (tp 1, CPU tensor,
+# torch.compile tracing), decode-thread calls passed through untouched; captured paces refused (never expected)
+_AR = {"installed": 0, "cap": 0, "eager": 0, "skip": 0, "dec": 0, "pace_cap": 0, "n_pre": 0}
 
 
 def _log(msg):
@@ -65,16 +80,35 @@ def _check_config():
         raise RuntimeError("pyhook47: VP_BWA_SMAXIS=1 is not supported -- the SM axis (pm@40 green context + its own prefill graph) "
                            "is not ported to TP2 (pd/MULTIGPU_P2_DESIGN.md 43 item 6 / 43.1); with tp > 1 it would need per-rank "
                            "side checks and an untested prefill-group NCCL inside a 40-SM green context. Unset it (tp 1: use pyhook45).")
+    if MARK not in ("own", "old"):
+        raise RuntimeError(f"pyhook47: VP_BWA_MARK={MARK!r} (own | old)")
+    if OWN and CALIB:
+        raise RuntimeError("pyhook47: VP_BWA_MARK=own with VP_BWA_CALIB=1 is not implemented (the calibrated kernels measure the "
+                           "old interval); use VP_BWA_MARK=old or unset VP_BWA_CALIB")
+    if OWN and PACE_AT != "layer":
+        raise RuntimeError(f"pyhook47: VP_BWA_MARK=own needs VP_BWA_PACE=layer (got {PACE_AT!r}); use VP_BWA_MARK=old")
     bad = [r for r in LADDER if r not in RUNG]
     if bad:
         raise RuntimeError(f"pyhook47: ladder rungs {bad} are not supported (no SM axis; known rungs {sorted(RUNG)})")
 
 
+_PLOCK = threading.Lock()
+
+
 def _pacer():
+    """ONE pacer per process (own: the graph nodes hold its device pointers, so it must never be replaced; created under a lock
+    because the main thread (_apply / prefill graph capture) and the prefill worker can both get here first)."""
     if _B["pacer"] is None:
-        from pace import Pacer
-        _B["pacer"] = Pacer(4)
-        _log(f"pacer ready ({os.environ.get('VP_PACE_LIB')})")
+        with _PLOCK:
+            if _B["pacer"] is None:
+                if OWN:
+                    from pace47 import Pacer47
+                    _B["pacer"] = Pacer47(4)
+                    _log(f"pacer ready (own mark, {os.environ.get('VP_PACE47_LIB')})")
+                else:
+                    from pace import Pacer
+                    _B["pacer"] = Pacer(4)
+                    _log(f"pacer ready ({os.environ.get('VP_PACE_LIB')})")
     return _B["pacer"]
 
 
@@ -149,9 +183,21 @@ def _layer_wrap(fn):
         _layer_ev(a[1] if len(a) > 1 else k.get("q"))
         P = _pacer()
         if P.get(0) == 0:
+            if OWN:
+                _B["marked"] = False   # W keeps accumulating while unpaced: the next paced break must reset, not pace on it
             return fn(*a, **k)
         import torch
         s = torch.cuda.current_stream()
+        if OWN:
+            if torch.cuda.is_current_stream_capturing():   # breaks run eagerly at replay; a pace inside a graph is never wanted
+                _AR["pace_cap"] += 1
+                return fn(*a, **k)
+            if _B.get("marked"):
+                P.pace_own(s, 0)
+            else:
+                P.wreset(s, 0)
+            _B["marked"] = True
+            return fn(*a, **k)
         if CALIB:
             if _B.get("marked"):
                 P.pace_rel2(s, 0)
@@ -230,7 +276,9 @@ def _p_tp(mod):
         if _B["meas"]:
             _B["inflight_pre"] += 1
         _B["marked"] = False; _B["lead"].clear(); _B["lay_prev"] = None; _B["cur_ntok"] = ntok
-        if PACE_AT == "layer" and _pacer().get(0) != 0:
+        if OWN:
+            _own_report()   # nothing launched: the first paced break of this prefill resets W on the GPU
+        elif PACE_AT == "layer" and _pacer().get(0) != 0:
             (_pacer().mark2 if CALIB else _pacer().mark)(cur, 0); _B["marked"] = True
         out = o(self, batch)
         if _B["meas"]:
@@ -239,6 +287,77 @@ def _p_tp(mod):
         return out
     mod.TpModelWorker.forward_batch_split_prefill = fbsp
     _log("forward_batch_split_prefill: completion timing")
+
+
+# ---- own mark (P2 section 47): stop / start W around every prefill-thread all-reduce
+def _p_ps(mod):
+    """GroupCoordinator.all_reduce is the user-facing entry of every tensor all-reduce (tensor_model_parallel_all_reduce ->
+    get_tp_group() -> tp2_route router -> the P / D group's bound all_reduce, looked up on the class at call time); every backend
+    (custom AR 'ca', pynccl in place, symmetric pynccl, FlashInfer standalone AR) is chosen INSIDE it. The prefill thread is
+    identified by tp2_route's thread-local P flag (set on the prefill worker and around PrefillCudaGraphRunner.__init__ / capture,
+    i.e. also while the breakable prefill graph is captured on the main thread); decode-thread calls (flag unset) are untouched.
+    The stop / start kernels go on the current stream: the prefill stream when eager, the capture stream (= the prefill stream
+    of the pdmux group, ph41tb VP_PGRAPH_GROUP) while capturing, so they become graph nodes right before / after the collective."""
+    GC = mod.GroupCoordinator
+    if getattr(GC, "_vp_own", False):
+        return
+    o = GC.all_reduce
+
+    def all_reduce(self, input_, *a, **k):
+        if not _t2.is_p():
+            _AR["dec"] += 1
+            return o(self, input_, *a, **k)
+        import torch
+        if self.world_size == 1 or getattr(input_, "is_cpu", False) or torch.compiler.is_compiling():
+            _AR["skip"] += 1
+            return o(self, input_, *a, **k)
+        cap = torch.cuda.is_current_stream_capturing()
+        P = _B["pacer"]
+        if P is None:
+            if cap:
+                raise RuntimeError("pyhook47 own mark: prefill all-reduce captured before the pacer exists -- the graph would "
+                                   "have no stop / start nodes (allocate it before capture; see _p_pcr)")
+            P = _pacer()
+        s = torch.cuda.current_stream()
+        P.wstop(s, 0)
+        out = o(self, input_, *a, **k)
+        P.wstart(s, 0)
+        _AR["cap" if cap else "eager"] += 1
+        return out
+    GC.all_reduce = all_reduce; GC._vp_own = True; _AR["installed"] += 1
+    _log("GroupCoordinator.all_reduce: own mark -- prefill-thread (P flag) all-reduces bracketed by W stop / start kernels "
+         "(captured and eager); decode thread untouched")
+
+
+def _p_pcr(mod):
+    """allocate the pacer (cudaHostAlloc / cudaMalloc) before the breakable prefill graph is captured: the stop / start nodes
+    captured in it hold the device pointers of this one pacer."""
+    cls = mod.PrefillCudaGraphRunner
+    o = cls.__init__
+
+    def __init__(self, *a, **k):
+        _pacer()
+        return o(self, *a, **k)
+    cls.__init__ = __init__
+    _log("PrefillCudaGraphRunner.__init__: pacer allocated before the prefill graph capture (own mark)")
+
+
+def _own_report():
+    """at prefill #1 / 10 / 100 / every 1000 (prefill worker; captures are done by #1). VP_BWA_MARK_DIAG=1 adds a synchronous
+    device read of the invalid-W counter (off by default: no CUDA-touching probe on the serving path)."""
+    _AR["n_pre"] += 1; n = _AR["n_pre"]
+    if n in (1, 10, 100) or n % 1000 == 0:
+        bad = "n/a"
+        P = _B["pacer"]
+        if os.environ.get("VP_BWA_MARK_DIAG") == "1" and P is not None and hasattr(P, "read_acc"):
+            try:
+                bad = P.read_acc()[1][0]
+            except Exception as e:
+                bad = repr(e)
+        _log(f"own mark: all_reduce stop/start hooks hit capture={_AR['cap']} eager={_AR['eager']} installed={_AR['installed']} "
+             f"(capture / (2 x {NLAYERS} layers) = {_AR['cap'] / (2 * NLAYERS):.2f} = captured prefill graph sizes), "
+             f"skipped={_AR['skip']}, decode-thread passed={_AR['dec']}, paces refused in capture={_AR['pace_cap']}, "
+             f"invalid-W paces={bad}, prefill #{n}")
 
 
 def _p_rts(mod):
@@ -305,6 +424,9 @@ _TG = {"sglang.srt.layers.attention.flashattention_backend": _p_fa3,
        "sglang.srt.managers.tp_worker": _p_tp}
 if PACE_AT == "moe":
     _TG["sglang.srt.layers.moe.moe_runner.triton"] = _p_triton
+if OWN:
+    _TG["sglang.srt.distributed.parallel_state"] = _p_ps
+    _TG["sglang.srt.model_executor.runner.prefill_cuda_graph_runner"] = _p_pcr
 
 
 class _Ld(importlib.abc.Loader):
@@ -717,5 +839,8 @@ def install(g41, finder=True):
     _t2.RG["req"][0] = LADDER.index(fx) if fx else ORIGIN
     if finder:
         sys.meta_path.insert(0, _Fd())
+        for nm, fn in _TG.items():   # a target imported before install (not expected) is patched now
+            if nm in sys.modules and fn in (_p_ps, _p_pcr):
+                fn(sys.modules[nm])
     _log(f"installed: ladder {LADDER} origin {ORIGIN} (initial request {_t2.RG['req'][0]}); controller on rank 0 only, rung agreed in "
-         f"tp2_route.snap when tp > 1")
+         f"tp2_route.snap when tp > 1; layer mark {MARK}")

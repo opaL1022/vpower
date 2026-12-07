@@ -1749,3 +1749,29 @@ prio 模式（D probe 延遲 p50，單獨約 29–30 µs）：
   - 舊 mark 則隨 duty 降低而升高：1.11 → 1.12 → 1.15 → 1.32 → 發散。
 - 登記的門檻沒有扣掉「不 pacing 時的底」，這是登記本身的缺陷。**事後解讀（未預先登記）**：相對 duty 1.00 的底，新 mark 在所有 duty 都是 1.00×。
 - 輸出存於 `results/mg/pace_tp2_sim_47.txt`。實作與離線檢查都是 0 SU，照做；GPU 重跑要等協調者確認接受這個解讀。
+
+### §47.2 實作（0 SU）
+- `src/pyhook47/vp_pace47.cu`：新增 `k_wstop`、`k_wstart`、`k_pace_own`、`k_wreset`，全部用 %globaltimer，在 GPU 上計時。
+- `src/pyhook47/pace47.py`：Pacer47。
+- `bwa_tp2.py`：
+  - 新開關 `VP_BWA_MARK=own|old`，預設 own；old 與 989646 逐呼叫相同，作為負對照。
+  - 在 `GroupCoordinator.all_reduce` 加 hook，只對 tp2_route 的 P 旗標執行緒生效（prefill worker 與 prefill graph capture），前後各發 stop／start kernel。
+  - capture 時這兩個 kernel 會成為 graph 節點。buffer 在 `PrefillCudaGraphRunner.__init__` 建立，早於任何 capture；若 capture 時 pacer 還沒建好就 raise。
+  - 每次 prefill 的第一個 break 用 reset，不 pace。
+- `jsrv52`：`_kd` 加編 `vp_pace47.so`，並帶 `VP_PACE47_LIB`、`VP_BWA_MARK=${BWA_MARK:-own}`。
+- 檢查：
+  - 【已證】`test_own_mark.py` 四種模式全過：own、old × 記錄型與真 Pacer 加假 ctypes；launcher 參數順序比對 `.cu` 簽章。
+  - 【已證】`sim_rung.py` 仍 PASS。
+  - 【已證】nano4 上 nvcc 13.0 編譯通過，匯出 14 個 vpp 符號。
+- 未證：stop／start 是否真的進了 graph。代價：own 每次 prefill 多 192 個 graph 節點，duty 1.0 的階也有。
+
+## §48 預先登記：修正後固定階短跑（等協調者接受 §47.1 的解讀後才送）
+- **配置**：同 §46（`mg_bwa2s.job.sh`，9 arm，兩個 slot），唯一差別是 `VP_BWA_MARK=own`。
+- **通過條件**：
+  - §46 的條件 1–5 全部成立。
+  - 另加兩條：
+    6. 每個 rank 的 `pacer ready (own mark` 只出現 1 次，且在 prefill capture 之前。
+    7. `own mark ... hit capture=X` 的 X 等於 96 × capture 的大小數；tp2_probe 記到的 P 旗標 capture all-reduce 數不超過 X。
+- **只報告**（n=1）：(a) r16／r24 的 TTFT 對 989646。
+  - pm55、pm70：TTFT 下降的部分視為 989646 中「放大」的貢獻。
+  - pmoe、Y 階：差異視為 own 多出 graph 節點的代價。

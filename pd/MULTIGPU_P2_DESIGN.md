@@ -1044,3 +1044,53 @@ prio 模式（D probe 延遲 p50，單獨約 29–30 µs）：
 - **有效條件**：要擋住所需的累積量，不超過一次 prefill 在一個 all-reduce 後面能累積的量（48 層 × 每層 graph／kernel 數），否則與真實情況無關。
 - **另外（0 SU，下次重現時一定要有）**：`hang_diag.sh` 加入「所有執行緒的 native backtrace」（`gdb -p <pid> -batch -ex "thread apply all bt"`），直接看 driver 鎖的持有者與 NCCL 執行緒，不再用推論。
 - **E-bp 之後**：若 (c) 成立，GPU0 那一邊仍要解釋。下一步是 2 卡重現：兩個行程、兩個 communicator，故意讓兩個 rank 以相反順序發出 D 與 P 的 collective，P 用含 NCCL 的 graph、D 用 sglang custom AR；再逐一關掉 probe 建 event／graph／`NCCL_GRAPH_MIXING_SUPPORT`。
+
+## §29 在真實系統上分辨：死結是不是 probe 在熱路徑建 event 觸發的（事前登記，2026-12-07，協調者裁定）
+
+### 29.1 臂（2 卡 TP2 serving、同 job 同 GPU 對、依序；每次重複各自重啟 server、各自檔名）
+| 臂 | 內容 | 次數 |
+|---|---|---|
+| A（`…_kC_s1`、`…_kC_s2`） | PRIO 原版：probe 每個 decode 步新建計時 event（v5 行為） | 2（第一個與最後一個） |
+| B（`…_kC_poff_s1..5`） | PRIO，probe 完全關掉（`VP_TP2_PROBE_MODE=off`）＝出貨組態 | 5 |
+| C（`…_kC_ppool_s1..5`） | PRIO，probe 開著，但計時 event 取自預建的 512 個 event 池（`VP_TP2_PROBE_MODE=pool`）＝修法 (c) | 5 |
+
+- **順序**：A1, B1, C1, B2, C2, B3, C3, B4, C4, B5, C5, A2。B、C 交錯，抵消節點漂移。
+- **每次的暴露量**：跟前四次完全相同：warm，然後 (a) r24、r28、r32 各 1000 個請求。
+- **probe off 的範圍**：
+  - 關掉：decode 步計時與 D probe；collective 計數（它每次呼叫 `is_current_stream_capturing`）；torch.distributed、shared-resource 計數。
+  - 保留：rank check（gloo，只用 CPU）、sidx 記錄、watchdog＋hang 診斷（只用 CPU）。
+  - 所以 B 沒有 E5，只看有沒有死結與 goodput。
+- **pool 的做法**：第一個 decode 步（warm-up 期間）一次建好 512 個 event；量完（query 為真）就還回池子；池子空時才新建一個並計數（pool_miss，記入 agree.jsonl）。
+- **hook**：pyhook46v6 = v5 加上 `VP_TP2_PROBE_MODE`；另外在 `patch_scheduler` 印出 rank 行程看到的 `CUDA_DEVICE_MAX_CONNECTIONS` 與當下 CUDA 是否已初始化（補 27.1 的直接觀測）。
+- **job**：`jsrv48` = jsrv47 加上 `_poff`、`_ppool`、`_s<k>` 後綴。
+- **hang_diag v2**：
+  - 加入 `gdb -p <pid> -batch "info threads" "thread apply all bt 40"`，看所有執行緒（含 NCCL proxy、driver 內部執行緒）的 native 堆疊，直接看鎖持有者；
+  - 順序：nvidia-smi → py-spy（40 s）→ gdb（60 s）→ cuda-gdb（120 s），總長小於 watchdog 的 230 s。
+- **0 SU 驗證**（登入節點、假 event）：
+  - 3000 個 decode 步：on 建 6000 個 event，pool 只建 512 個、0 miss，off 建 0 個、不計數；
+  - gdb attach＋all-thread bt 在 nano4 可用。
+
+### 29.2 暴露量（依前四次推算）
+- 前四次 PRIO 序列（977658、977704 A、977704 B(_pn)、978755），每次都是 warm＋(a) r24→r28→r32 各 1000，**4/4 都卡**。
+  - r24：0/4 卡；r28：3/4 卡；r32：唯一跑到的那次卡。
+- 單一序列卡住的機率 p：點估計 1；95% 單側下界 = 0.05^(1/4) = **0.47**。
+- 若 B（或 C）跟 A 一樣容易卡（p ≥ 0.47），連續 5 個序列都不卡的機率 ≤ 0.53^5 = **4.2%**。所以 B、C 各 5 次；「5/5 不卡」就足以在 5% 水準拒絕「跟原版一樣會卡」。
+- A 跑 2 次：兩次都不卡的機率 ≤ 0.53² ≈ 28%（用點估計則接近 0）。
+
+### 29.3 事前判讀（協調者裁定）
+- **A 至少 1 次卡、B 5/5 不卡、C 5/5 不卡**：
+  - 死結由我們的量測 probe 在熱路徑建 event 觸發；出貨組態的 PRIO 在 TP2 可用；修法 = (c)。
+  - GPU0 那一邊的機制照記「未解釋」，附上 gdb backtrace（A 卡住時抓到的）。
+- **B 有任何 1 次卡**：死結與 probe 無關 ⇒ **停下回報**，附 backtrace。
+- **A 兩次都不卡**：暴露量不足 ⇒ 回報。
+- **A 卡、B 不卡、C 卡**：probe 的影響不只是建 event（例如 probe 那次 eager D all-reduce）⇒ 回報。
+- **事前預測（只記錄，不改判讀）**：
+  - ph41t 本身在 decode 熱路徑也會建 event：`rb()` 每個 decode 步在 run_batch 前後各新建一個計時 event（ph41t.py:219、223），還有 `last_dec_ev = forward_stream.record_event()`（:1051）和延遲釋放的 tag event（:626、:648、:688）。這些在 B、C 裡都還在。
+  - 若「P 的 launch 被擋住時持有 driver 鎖、D 建 event 就被擋」是一般機制，B、C 也可能卡，只是 D 會停在 ph41t 的建 event 位置，不在 probe。gdb／py-spy 會指出位置。
+  - 若真的如此，(c) 必須涵蓋 D 路徑上所有建 event 的地方，不只 probe。
+- **有效條件**：
+  - 每次 rank check 0 不一致；
+  - 卡死時 hang_diag 的 gdb 檔有內容；
+  - C 的 pool_miss = 0，否則 C 熱路徑仍有建 event，不算乾淨的 (c)，回報。
+- **成本**：12 次 server 啟動，約 90 分鐘，上限 2 小時；2 GPU、billing 10 ⇒ 約 75 SU，最壞 100 SU。
+- **E-bp**（單卡 backpressure）可以並行，但不是主判據；這次先不投，以主實驗為準。

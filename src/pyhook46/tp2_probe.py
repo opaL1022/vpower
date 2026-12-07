@@ -37,13 +37,23 @@ REPORT_S = float(os.environ.get("VP_TP2_REPORT_S", "30"))
 PROBE_EVERY = int(os.environ.get("VP_TP2_PROBE_EVERY", "200"))
 CHECK_EVERY = int(os.environ.get("VP_TP2_CHECK_EVERY", "100"))
 HANG_S = float(os.environ.get("VP_TP2_HANG_S", "60"))
+# v6 (P2 section 29): VP_TP2_PROBE_MODE
+#   on   (default) = v5: fresh CUDA events per decode step (step log + D probe) -- creates events on the decode hot path;
+#   pool = same measurements, events taken from a pool created once at the first decode step and returned after drain
+#          (no cuEventCreate on the hot path; pool misses are counted and logged);
+#   off  = no CUDA-touching probe at all: decode step log / D probe, collective counting (is_current_stream_capturing),
+#          torch.distributed / shared-resource counters are not installed. Kept: rank check (gloo, CPU), sidx log and the
+#          watchdog + hang diagnostics (CPU only).
+MODE = os.environ.get("VP_TP2_PROBE_MODE", "on")
+POOL_N = 512
 G41 = {}            # pyhook46/sitecustomize.py puts the generated pyhook41 globals here (_VP_INFLIGHT)
 S = {"use": collections.Counter(), "cross": 0, "flag_bad": 0, "sched": None, "last_batch_t": time.time(),
      "dec_idx": 0, "q": collections.deque(), "steps_f": None, "pf_f": None, "lock": threading.Lock(),
      "crc": 0, "nb": 0, "checks": 0, "mism": 0, "check_us": 0.0, "probe_buf": None, "dec_t": [], "started": False,
      "agree_f": None, "crc_t": 0, "ring": collections.deque(maxlen=2 * CHECK_EVERY),
      "pf_ring": collections.deque(maxlen=2 * CHECK_EVERY), "comm_owner": {}, "comm_patched": set(),
-     "cpu_use": collections.Counter(), "cpu_cross": 0, "dcpu_n": 0, "shared": collections.Counter()}
+     "cpu_use": collections.Counter(), "cpu_cross": 0, "dcpu_n": 0, "shared": collections.Counter(),
+     "pool": None, "pool_miss": 0}
 
 
 def _bucket(nb):
@@ -79,6 +89,8 @@ def _open(sfx, header):
 
 # ---------------------------------------------------------------- group usage
 def patch_group_coordinator(ps):
+    if MODE == "off":
+        _log("probe mode off: GroupCoordinator collectives not counted"); return
     GC = ps.GroupCoordinator
     import torch
 
@@ -179,10 +191,26 @@ def _drain(force=False):
             e1.synchronize()
         if S["steps_f"] is not None:
             S["steps_f"].write(f"{kind},{idx},{bs},{e0.elapsed_time(e1):.4f},{tc:.6f},{inf}\n")
+        if MODE == "pool":
+            S["pool"].append(e0); S["pool"].append(e1)
+
+
+def _ev():
+    """v6: a timing event; in pool mode taken from the pre-created pool (fresh one only on a miss, counted)."""
+    import torch
+    if MODE == "pool":
+        if S["pool"]:
+            return S["pool"].pop()
+        S["pool_miss"] += 1
+        if S["pool_miss"] in (1, 10, 100, 1000):
+            _log(f"event pool miss #{S['pool_miss']} (pool {POOL_N}, queue {len(S['q'])})")
+    return torch.cuda.Event(enable_timing=True)
 
 
 def patch_decode_runner(mod):
     import torch
+    if MODE == "off":
+        _log("probe mode off: decode step log / D probe not installed"); return
     o = mod.DecodeCudaGraphRunner.execute
     hid = {"h": None}
 
@@ -190,9 +218,15 @@ def patch_decode_runner(mod):
         if S["steps_f"] is None and PFX:
             S["steps_f"] = _open("steps.csv", "kind,idx,bs,gpu_ms,cpu_t,pf_inflight\n")
         bs = int(getattr(forward_batch, "batch_size", 0) or 0)
-        e0 = torch.cuda.Event(enable_timing=True); e0.record()
+        if MODE == "pool" and S["pool"] is None:
+            S["pool"] = []
+            for _ in range(POOL_N):   # created once here (first decode step, warm-up), never on the hot path afterwards
+                _e = torch.cuda.Event(enable_timing=True); _e.record(); S["pool"].append(_e)
+            torch.cuda.current_stream().synchronize()
+            _log(f"event pool: {POOL_N} timing events pre-created")
+        e0 = _ev(); e0.record()
         out = o(self, forward_batch, *a, **k)
-        e1 = torch.cuda.Event(enable_timing=True); e1.record()
+        e1 = _ev(); e1.record()
         idx = S["dec_idx"]; S["dec_idx"] += 1
         tc = time.perf_counter(); inf = _inflight()
         S["q"].append((idx, bs, e0, e1, tc, inf, "dec"))
@@ -205,26 +239,30 @@ def patch_decode_runner(mod):
                     hid["h"] = int(self.model_runner.model_config.hidden_size)
                     S["probe_buf"] = torch.ones(512 * hid["h"], dtype=torch.bfloat16, device=torch.cuda.current_device())
                 x = S["probe_buf"][: bs * hid["h"]]
-                p0 = torch.cuda.Event(enable_timing=True); p0.record()
+                p0 = _ev(); p0.record()
                 prev = _t2.set_p(False)
                 try:
                     D.all_reduce(x)
                 finally:
                     _t2.set_p(prev)
-                p1 = torch.cuda.Event(enable_timing=True); p1.record()
+                p1 = _ev(); p1.record()
                 S["q"].append((idx, bs, p0, p1, tc, inf, "probe"))
             except Exception as e:
                 _log(f"probe failed {e!r}")
         _drain()
         return out
     mod.DecodeCudaGraphRunner.execute = execute
-    _log(f"DecodeCudaGraphRunner.execute: step log{' + D probe every %d steps' % PROBE_EVERY if PROBE_EVERY else ''}")
+    _log(f"DecodeCudaGraphRunner.execute (probe mode {MODE}): step log{' + D probe every %d steps' % PROBE_EVERY if PROBE_EVERY else ''}")
 
 
 # ---------------------------------------------------------------- rank check + heartbeat
 def patch_scheduler(mod):
     import torch
     import torch.distributed as dist
+    # v6: the value the rank process actually sees (SGLang's launcher hard-sets it before spawn), and whether CUDA is
+    # already initialised at this point (the driver reads it at cuInit).
+    _log(f"probe mode {MODE}; CUDA_DEVICE_MAX_CONNECTIONS={os.environ.get('CUDA_DEVICE_MAX_CONNECTIONS')} "
+         f"(cuda initialised: {torch.cuda.is_initialized()})")
     cls = mod.Scheduler
     o = cls.run_batch
 
@@ -318,6 +356,8 @@ def patch_scheduler(mod):
 # thread on the decode cpu_group is a CPU CROSS. The per-thread call count goes into the rank-check ring.
 def patch_torch_dist():
     import torch.distributed as dist
+    if MODE == "off":
+        return
     names = ("all_reduce", "broadcast", "all_gather", "all_gather_object", "broadcast_object_list", "barrier",
              "gather_object", "scatter_object_list", "reduce", "all_to_all")
 
@@ -367,6 +407,8 @@ def patch_fi_fusion(mod):
     """FlashInfer AR fusion: every use of its process-global workspace goes through _get_workspace_manager (looked up as a
     module global at call time). The prefill thread must never reach it (with fusion disabled nobody should): a call from a
     P-flag thread is a SHARED CROSS; decode-thread calls are counted."""
+    if MODE == "off":
+        return
     o = getattr(mod, "_get_workspace_manager", None)
     if o is None:
         return
@@ -386,6 +428,8 @@ def patch_fi_fusion(mod):
 def patch_multimem_probe(mod):
     """Counts MultimemAllGatherer use by thread on top of tp2_route.patch_multimem (which must run first): a P-flag call that
     reaches the symmetric-buffer path (i.e. past the router's bypass) is a SHARED CROSS."""
+    if MODE == "off":
+        return
     st = getattr(mod, "all_gather_inner", None)
     if st is None:
         return
@@ -405,6 +449,8 @@ def patch_multimem_probe(mod):
 def patch_sampler(mod):
     """Sampler._sync_token_ids_across_tp uses tp_sync_group, bound to the decode group at init. Only active with
     SYNC_TOKEN_IDS_ACROSS_TP or grammars (off here); counted, prefill-thread use = CROSS (also caught as D.dev above)."""
+    if MODE == "off":
+        return
     cls = getattr(mod, "Sampler", None)
     o = getattr(cls, "_sync_token_ids_across_tp", None) if cls is not None else None
     if o is None:
@@ -450,7 +496,7 @@ def _report():
     dt = S["dec_t"]; S["dec_t"] = []
     nd = len(dt)
     step = (dt[-1] - dt[0]) / (nd - 1) * 1e6 if nd > 1 else float("nan")
-    rec = {"t": time.time(), "iters": len(h), "dec_steps": nd, "dec_step_us_mean": step,
+    rec = {"t": time.time(), "probe_mode": MODE, "pool_miss": S["pool_miss"], "iters": len(h), "dec_steps": nd, "dec_step_us_mean": step,
            "checks": S["checks"], "mismatch": S["mism"], "check_us_total": S["check_us"], "cross": S["cross"],
            "flag_bad": S["flag_bad"], "tp": _t2.ST["tp"], "cpu_cross": S["cpu_cross"]}
     if h:

@@ -1,0 +1,51 @@
+==== jsrvm2: wl c lrates  rates 2 3 4 5 6 7 8 10:08:37
+== node 25a-hgpn013 2026-12-07T10:08:37+08:00 port 19200 model /work/$USER/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=c in=8192 out=256 arms=mixed4096_p256 rates=2 3 4 5 6 7 8 nreq=600 moecfg=/work/$USER/vp/moecfg_tuned
+NVIDIA H200, 40, 79.57 W, 345 MHz, 0x0000000000000001
+NVIDIA H200, 40, 78.94 W, 345 MHz, 0x0000000000000001
+== health2: 0,0x0000000000000001,40,79.51,1.392,1470,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.388
+== health2: 1,0x0000000000000001,40,79.04,1.393,1455,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.388
+   60 s load clock 1455 MHz (record only)
+== decode-attention gate 10:09:41
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0006313131307251751, "max_rel_graph": 0.0006313131307251751, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0005980861023999751, "max_rel_graph": 0.0005980861023999751, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0004940711660310626, "max_rel_graph": 0.0004940711660310626, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 6,7,8,9,10,62,63,64 | client 65,66 ; triton 3.7.1
+== arm mixed4096_p256 10:09:47 42, 0x0000000000000000
+40, 0x0000000000000001
+   env: X=1 PYTHONPATH=/work/$USER/vp/pp_hook41  VP_PD_ADAPT_LOG=/work/$USER/vp/mgppPc1_982460/mixed4096_p256.adapt.csv VP_TP2_LOG=/work/$USER/vp/mgppPc1_982460/mixed4096_p256   args: --model-path /work/$USER/models/Qwen3-30B-A3B-Instruct-2507-FP8 --tp-size 1 --host 127.0.0.1 --port 19200 --mem-fraction-static 0.80 --context-length 9216 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size 4096 --enable-mixed-chunk  --page-size 256    --enforce-disable-flashinfer-allreduce-fusion --pp-size 2  (taskset -c 6,7,8,9,10,62,63,64)
+   healthy=1 after ~60 s
+   mixed4096_p256.warm uses prompt slice k0
+   mixed4096_p256.warm rc=0 10:11:13 Output token throughput (tok/s)=1626.70 Median TTFT (ms)=2840.86 Median TPOT (ms)=26.88 P99 ITL (ms)=84.06 
+   mixed4096_p256.solo uses prompt slice k1
+   mixed4096_p256.solo rc=0 10:13:03 Output token throughput (tok/s)=181.48 Median TTFT (ms)=139.09 Median TPOT (ms)=4.99 P99 ITL (ms)=5.41 
+   mixed4096_p256.r2 uses prompt slice k2
+   mixed4096_p256.r2 rc=0 10:18:32 Output token throughput (tok/s)=507.99 Median TTFT (ms)=186.44 Median TPOT (ms)=11.55 P99 ITL (ms)=83.41 
+   mixed4096_p256.r3 uses prompt slice k3
+   mixed4096_p256.r3 rc=0 10:22:12 Output token throughput (tok/s)=792.62 Median TTFT (ms)=188.98 Median TPOT (ms)=17.99 P99 ITL (ms)=83.61 
+   mixed4096_p256.r4 uses prompt slice k4
+   mixed4096_p256.r4 rc=0 10:25:04 Output token throughput (tok/s)=1051.85 Median TTFT (ms)=194.49 Median TPOT (ms)=24.44 P99 ITL (ms)=84.60 
+   mixed4096_p256.r5 uses prompt slice k5
+   mixed4096_p256.r5 rc=0 10:27:31 Output token throughput (tok/s)=1282.04 Median TTFT (ms)=200.08 Median TPOT (ms)=33.36 P99 ITL (ms)=89.38 
+   mixed4096_p256.r6 uses prompt slice k6
+   mixed4096_p256.r6 rc=0 10:29:36 Output token throughput (tok/s)=1552.19 Median TTFT (ms)=214.86 Median TPOT (ms)=43.16 P99 ITL (ms)=94.20 
+   mixed4096_p256.r7 uses prompt slice k7
+   mixed4096_p256.r7 rc=0 10:31:30 Output token throughput (tok/s)=1752.46 Median TTFT (ms)=227.79 Median TPOT (ms)=52.49 P99 ITL (ms)=97.42 
+   mixed4096_p256.r8 uses prompt slice k8
+   mixed4096_p256.r8 rc=0 10:33:16 Output token throughput (tok/s)=1933.33 Median TTFT (ms)=283.88 Median TPOT (ms)=68.09 P99 ITL (ms)=104.83 
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"2de70c9270364dca
+   moecfg: Using MoE kernel config from /work/$USER/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+== compare 10:33:24
+   r2    mixed4096_p256           done=600 tpot_p50=11.55ms ttft_p50=186.4ms out_tok/s=508
+   r3    mixed4096_p256           done=600 tpot_p50=17.99ms ttft_p50=189.0ms out_tok/s=793
+   r4    mixed4096_p256           done=600 tpot_p50=24.44ms ttft_p50=194.5ms out_tok/s=1052
+   r5    mixed4096_p256           done=600 tpot_p50=33.36ms ttft_p50=200.1ms out_tok/s=1282
+   r6    mixed4096_p256           done=600 tpot_p50=43.16ms ttft_p50=214.9ms out_tok/s=1552
+   r7    mixed4096_p256           done=600 tpot_p50=52.49ms ttft_p50=227.8ms out_tok/s=1752
+   r8    mixed4096_p256           done=600 tpot_p50=68.09ms ttft_p50=283.9ms out_tok/s=1933
+   solo  mixed4096_p256           done=64 tpot_p50=4.99ms ttft_p50=139.1ms out_tok/s=181
+   warm  mixed4096_p256           done=64 tpot_p50=26.88ms ttft_p50=2840.9ms out_tok/s=1627
+34M	/work/$USER/vp/mgppPc1_982460
+== done 2026-12-07T10:33:25+08:00
+==== jsrvm2 done 10:33:25

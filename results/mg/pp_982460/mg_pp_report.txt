@@ -1,0 +1,190 @@
+
+######## workload (a)
+health [PP2] rc all 0: True (9 phases); completed all: True; healthy=1: True; pre-SIGTERM counts {'Traceback': 0, 'FATAL': 0, 'HANG': 0, 'RANK MISMATCH': 0, 'out of memory': 0}
+health [TP2] rc all 0: True (9 phases); completed all: True; healthy=1: True; pre-SIGTERM counts {'Traceback': 0, 'FATAL': 0, 'HANG': 0, 'RANK MISMATCH': 0, 'out of memory': 0}
+health [TP2noov] rc all 0: True (9 phases); completed all: True; healthy=1: True; pre-SIGTERM counts {'Traceback': 0, 'FATAL': 0, 'HANG': 0, 'RANK MISMATCH': 0, 'out of memory': 0}
+ref: TPOT_solo = T_iter = 3.55 ms; TTFT_solo at L = 2045: 33 ms, 2046: 33 ms, 2047: 33 ms
+#### v1 tight
+| arm | goodput 90% | goodput 99% |
+|--|--:|--:|
+| PP2 | 8.15 | <8 |
+| TP2 | 25.15 | 24.11 |
+| TP2noov | 20.69 | 20.07 |
+| TP2_978755 | 25.34 | 24.13 |
+
+#### deadline k=3
+| arm | goodput 90% | goodput 99% |
+|--|--:|--:|
+| PP2 | <8 | <8 |
+| TP2 | 12.62 | 12.01 |
+| TP2noov | 8.58 | 8.06 |
+| TP2_978755 | 12.60 | 12.00 |
+
+#### attainment per rate (v1 tight / deadline k=3 / joint)
+| arm | rate: v1 / dl3 / joint |
+|--|--|
+| PP2 | r8: 0.93 / 0.00 / 0.00; r12: 0.05 / 0.00 / 0.00; r16: 0.04 / 0.00 / 0.00; r20: 0.00 / 0.00 / 0.00; r24: 0.00 / 0.00 / 0.00; r28: 0.00 / 0.00 / 0.00; r32: 0.00 / 0.00 / 0.00 |
+| TP2 | r8: 1.00 / 1.00 / 0.00; r12: 1.00 / 0.99 / 0.00; r16: 1.00 / 0.40 / 0.00; r20: 1.00 / 0.06 / 0.00; r24: 1.00 / 0.01 / 0.00; r28: 0.65 / 0.00 / 0.00; r32: 0.03 / 0.00 / 0.00 |
+| TP2noov | r8: 1.00 / 1.00 / 0.00; r12: 1.00 / 0.31 / 0.00; r16: 1.00 / 0.03 / 0.00; r20: 1.00 / 0.01 / 0.00; r24: 0.42 / 0.00 / 0.00; r28: 0.04 / 0.00 / 0.00; r32: 0.00 / 0.00 / 0.00 |
+| TP2_978755 | r8: 1.00 / 1.00 / 0.00; r12: 1.00 / 0.99 / 0.00; r16: 1.00 / 0.39 / 0.00; r20: 1.00 / 0.05 / 0.00; r24: 1.00 / 0.01 / 0.00; r28: 0.70 / 0.00 / 0.00; r32: 0.04 / 0.00 / 0.00 |
+
+per-rate stats; v1 SLO: TPOT <= 26.6 ms, TTFT <= 247 ms (median solo TTFT; scorer interpolates by length)
+| arm | rate | out tok/s | TPOT p50 | P99 ITL | TTFT p50 | TTFT p99 | v1 miss TTFT/TPOT/both |
+|--|--:|--:|--:|--:|--:|--:|--|
+| PP2 | solo | 188 | 5.01 | 5.9 | 88 | 97 | 0/0/0 |
+| PP2 | r8 | 1996 | 22.76 | 83.9 | 97 | 580 | 12/38/17 |
+| PP2 | r12 | 3077 | 39.00 | 86.8 | 109 | 178 | 6/940/0 |
+| PP2 | r16 | 3911 | 51.20 | 91.0 | 132 | 1522 | 6/681/271 |
+| PP2 | r20 | 4436 | 53.27 | 93.2 | 1238 | 3816 | 58/268/674 |
+| PP2 | r24 | 4657 | 52.22 | 94.4 | 3295 | 8771 | 55/237/708 |
+| PP2 | r28 | 4750 | 52.07 | 91.7 | 4636 | 14241 | 56/255/689 |
+| PP2 | r32 | 4875 | 50.57 | 92.5 | 5523 | 15889 | 57/248/695 |
+| TP2 | solo | 275 | 3.52 | 3.8 | 34 | 37 | 0/0/0 |
+| TP2 | r8 | 2016 | 7.37 | 24.6 | 42 | 82 | 0/0/0 |
+| TP2 | r12 | 3154 | 9.77 | 28.2 | 45 | 97 | 0/0/0 |
+| TP2 | r16 | 4080 | 11.69 | 40.1 | 51 | 119 | 0/0/0 |
+| TP2 | r20 | 4881 | 14.56 | 41.2 | 61 | 133 | 0/0/0 |
+| TP2 | r24 | 5841 | 17.53 | 44.0 | 72 | 151 | 0/0/0 |
+| TP2 | r28 | 6828 | 25.24 | 52.3 | 99 | 184 | 4/345/0 |
+| TP2 | r32 | 7222 | 32.48 | 57.3 | 309 | 1157 | 164/444/362 |
+| TP2noov | solo | 221 | 4.44 | 4.8 | 34 | 50 | 0/0/0 |
+| TP2noov | r8 | 2013 | 8.73 | 27.9 | 39 | 81 | 0/0/0 |
+| TP2noov | r12 | 3143 | 11.85 | 36.7 | 41 | 103 | 0/0/0 |
+| TP2noov | r16 | 4059 | 14.70 | 44.4 | 46 | 117 | 0/0/0 |
+| TP2noov | r20 | 4838 | 19.21 | 47.2 | 54 | 137 | 0/0/0 |
+| TP2noov | r24 | 5722 | 27.17 | 53.6 | 78 | 221 | 4/571/1 |
+| TP2noov | r28 | 6279 | 37.22 | 61.9 | 528 | 2529 | 115/394/447 |
+| TP2noov | r32 | 6391 | 37.86 | 62.3 | 1870 | 4951 | 123/274/603 |
+
+batch composition per rate (mixed = 'Prefill batch' lines; pure decode ~= 'Decode batch' lines x 40)
+  [PP2] r8: mixed 960, pure decode ~10760, mixed share 0.08; running at mixed p50 23.0; queue p50 0.0; prefill graph 0/960
+  [PP2] r12: mixed 920, pure decode ~3800, mixed share 0.19; running at mixed p50 61.0; queue p50 0.0; prefill graph 0/920
+  [PP2] r16: mixed 912, pure decode ~2000, mixed share 0.31; running at mixed p50 108.0; queue p50 0.0; prefill graph 0/912
+  [PP2] r20: mixed 884, pure decode ~1600, mixed share 0.36; running at mixed p50 125.0; queue p50 23.0; prefill graph 0/884
+  [PP2] r24: mixed 897, pure decode ~1440, mixed share 0.38; running at mixed p50 123; queue p50 68; prefill graph 0/897
+  [PP2] r28: mixed 898, pure decode ~1440, mixed share 0.38; running at mixed p50 123.0; queue p50 111.0; prefill graph 0/898
+  [PP2] r32: mixed 867, pure decode ~1480, mixed share 0.37; running at mixed p50 119; queue p50 137; prefill graph 0/867
+  [TP2] r8: mixed 998, pure decode ~16880, mixed share 0.06; running at mixed p50 15.0; queue p50 0.0; prefill graph 998/998
+  [TP2] r12: mixed 989, pure decode ~7600, mixed share 0.12; running at mixed p50 32; queue p50 0; prefill graph 989/989
+  [TP2] r16: mixed 973, pure decode ~4560, mixed share 0.18; running at mixed p50 48; queue p50 0; prefill graph 973/973
+  [TP2] r20: mixed 948, pure decode ~3000, mixed share 0.24; running at mixed p50 74.0; queue p50 0.0; prefill graph 948/948
+  [TP2] r24: mixed 908, pure decode ~1800, mixed share 0.34; running at mixed p50 104.0; queue p50 0.0; prefill graph 908/908
+  [TP2] r28: mixed 820, pure decode ~880, mixed share 0.48; running at mixed p50 177.0; queue p50 0.0; prefill graph 820/820
+  [TP2] r32: mixed 777, pure decode ~640, mixed share 0.55; running at mixed p50 253; queue p50 6; prefill graph 777/777
+
+GPU util (nvidia-smi, not a busy fraction under NCCL spin) / power p50 per rate
+  [PP2] r8 48%/383W 45%/394W; r12 42%/412W 40%/418W; r16 43%/441W 44%/448W; r20 46%/472W 46%/474W; r24 46%/468W 47%/472W; r28 47%/473W 48%/478W; r32 48%/482W 48%/484W
+  [TP2] r8 100%/480W 100%/480W; r12 100%/546W 100%/545W; r16 100%/585W 100%/585W; r20 100%/616W 100%/617W; r24 100%/655W 100%/650W; r28 100%/686W 100%/685W; r32 100%/688W 100%/688W
+  [TP2noov] r8 86%/461W 85%/460W; r12 86%/524W 86%/519W; r16 87%/555W 86%/552W; r20 86%/589W 86%/584W; r24 85%/618W 84%/610W; r28 85%/638W 85%/633W; r32 85%/644W 84%/630W
+
+single-GPU 974399 arms rescored with the same TP2 ref (DP2 ceiling = 2 x these):
+ref: TPOT_solo = T_iter = 3.55 ms; TTFT_solo at L = 2045: 33 ms, 2046: 33 ms, 2047: 33 ms
+#### v1 tight
+| arm | goodput 90% | goodput 99% |
+|--|--:|--:|
+| TP1mixed | 15.72 | 15.07 |
+| TP1pdgo | 12.29 | 8.88 |
+| TP1M2b | 15.35 | 11.11 |
+
+#### deadline k=3
+| arm | goodput 90% | goodput 99% |
+|--|--:|--:|
+| TP1mixed | 6.32 | 5.13 |
+| TP1pdgo | 8.04 | 5.33 |
+| TP1M2b | 8.11 | 5.45 |
+
+
+######## workload (c)
+health [PP2] rc all 0: True (9 phases); completed all: True; healthy=1: True; pre-SIGTERM counts {'Traceback': 0, 'FATAL': 0, 'HANG': 0, 'RANK MISMATCH': 0, 'out of memory': 0}
+health [TP2] rc all 0: True (9 phases); completed all: True; healthy=1: True; pre-SIGTERM counts {'Traceback': 0, 'FATAL': 0, 'HANG': 0, 'RANK MISMATCH': 0, 'out of memory': 0}
+health [TP2noov] rc all 0: True (9 phases); completed all: True; healthy=1: True; pre-SIGTERM counts {'Traceback': 0, 'FATAL': 0, 'HANG': 0, 'RANK MISMATCH': 0, 'out of memory': 0}
+ref: TPOT_solo = T_iter = 3.69 ms; TTFT_solo at L = 8186: 109 ms, 8187: 111 ms, 8188: 111 ms, 8189: 111 ms, 8190: 111 ms, 8191: 110 ms
+#### v1 tight
+| arm | goodput 90% | goodput 99% |
+|--|--:|--:|
+| PP2 | 3.32 | 3.03 |
+| TP2 | 5.50 | 5.05 |
+| TP2noov | 5.22 | 5.02 |
+| TP2_978755 | 5.67 | 5.07 |
+
+#### deadline k=3
+| arm | goodput 90% | goodput 99% |
+|--|--:|--:|
+| PP2 | <2 | <2 |
+| TP2 | 3.27 | 3.03 |
+| TP2noov | 3.14 | 2.27 |
+| TP2_978755 | 3.28 | 3.03 |
+
+#### attainment per rate (v1 tight / deadline k=3 / joint)
+| arm | rate: v1 / dl3 / joint |
+|--|--|
+| PP2 | r2: 1.00 / 0.73 / 0.00; r3: 1.00 / 0.14 / 0.00; r4: 0.69 / 0.02 / 0.00; r5: 0.23 / 0.00 / 0.00; r6: 0.04 / 0.00 / 0.00; r7: 0.04 / 0.00 / 0.00; r8: 0.04 / 0.00 / 0.00 |
+| TP2 | r2: 1.00 / 1.00 / 0.00; r3: 1.00 / 1.00 / 0.00; r4: 1.00 / 0.63 / 0.00; r5: 1.00 / 0.32 / 0.00; r6: 0.80 / 0.07 / 0.00; r7: 0.29 / 0.01 / 0.00; r8: 0.05 / 0.00 / 0.00 |
+| TP2noov | r2: 1.00 / 1.00 / 0.00; r3: 1.00 / 0.96 / 0.00; r4: 1.00 / 0.52 / 0.00; r5: 1.00 / 0.16 / 0.00; r6: 0.54 / 0.01 / 0.00; r7: 0.08 / 0.00 / 0.00; r8: 0.01 / 0.00 / 0.00 |
+| TP2_978755 | r2: 1.00 / 1.00 / 0.00; r3: 1.00 / 1.00 / 0.00; r4: 1.00 / 0.65 / 0.00; r5: 1.00 / 0.34 / 0.00; r6: 0.85 / 0.08 / 0.00; r7: 0.32 / 0.01 / 0.00; r8: 0.09 / 0.00 / 0.00 |
+
+per-rate stats; v1 SLO: TPOT <= 27.7 ms, TTFT <= 831 ms (median solo TTFT; scorer interpolates by length)
+| arm | rate | out tok/s | TPOT p50 | P99 ITL | TTFT p50 | TTFT p99 | v1 miss TTFT/TPOT/both |
+|--|--:|--:|--:|--:|--:|--:|--|
+| PP2 | solo | 181 | 4.99 | 5.4 | 139 | 151 | 0/0/0 |
+| PP2 | r2 | 508 | 11.55 | 83.4 | 186 | 308 | 1/0/0 |
+| PP2 | r3 | 793 | 17.99 | 83.6 | 189 | 331 | 0/0/0 |
+| PP2 | r4 | 1052 | 24.44 | 84.6 | 194 | 368 | 0/186/0 |
+| PP2 | r5 | 1282 | 33.36 | 89.4 | 200 | 410 | 0/462/0 |
+| PP2 | r6 | 1552 | 43.16 | 94.2 | 215 | 464 | 0/575/0 |
+| PP2 | r7 | 1752 | 52.49 | 97.4 | 228 | 481 | 0/577/0 |
+| PP2 | r8 | 1933 | 68.09 | 104.8 | 284 | 857 | 0/569/6 |
+| TP2 | solo | 244 | 3.67 | 3.9 | 112 | 118 | 0/0/0 |
+| TP2 | r2 | 510 | 5.72 | 49.6 | 121 | 269 | 0/0/0 |
+| TP2 | r3 | 796 | 8.15 | 52.1 | 129 | 335 | 0/0/0 |
+| TP2 | r4 | 1062 | 10.95 | 53.9 | 154 | 419 | 0/0/0 |
+| TP2 | r5 | 1298 | 15.34 | 54.6 | 170 | 455 | 0/0/0 |
+| TP2 | r6 | 1580 | 22.28 | 61.4 | 225 | 645 | 0/120/0 |
+| TP2 | r7 | 1788 | 33.42 | 69.6 | 322 | 931 | 0/413/15 |
+| TP2 | r8 | 1953 | 59.82 | 80.5 | 953 | 2797 | 21/216/333 |
+| TP2noov | solo | 198 | 4.61 | 5.0 | 114 | 118 | 0/0/0 |
+| TP2noov | r2 | 509 | 7.38 | 51.7 | 125 | 299 | 0/0/0 |
+| TP2noov | r3 | 795 | 10.44 | 54.4 | 138 | 352 | 0/0/0 |
+| TP2noov | r4 | 1059 | 13.13 | 56.3 | 165 | 445 | 0/0/0 |
+| TP2noov | r5 | 1294 | 18.50 | 56.9 | 174 | 478 | 0/0/0 |
+| TP2noov | r6 | 1573 | 26.38 | 65.5 | 243 | 709 | 1/274/0 |
+| TP2noov | r7 | 1771 | 43.77 | 73.4 | 416 | 1331 | 4/479/70 |
+| TP2noov | r8 | 1873 | 63.71 | 83.0 | 2392 | 5182 | 30/76/489 |
+
+batch composition per rate (mixed = 'Prefill batch' lines; pure decode ~= 'Decode batch' lines x 40)
+  [PP2] r2: mixed 1575, pure decode ~48280, mixed share 0.03; running at mixed p50 3; queue p50 0; prefill graph 0/1575
+  [PP2] r3: mixed 1615, pure decode ~22120, mixed share 0.07; running at mixed p50 7; queue p50 0; prefill graph 0/1615
+  [PP2] r4: mixed 1573, pure decode ~11160, mixed share 0.12; running at mixed p50 12; queue p50 0; prefill graph 0/1573
+  [PP2] r5: mixed 1533, pure decode ~6320, mixed share 0.20; running at mixed p50 20; queue p50 0; prefill graph 0/1533
+  [PP2] r6: mixed 1468, pure decode ~3440, mixed share 0.30; running at mixed p50 32.0; queue p50 0.0; prefill graph 0/1468
+  [PP2] r7: mixed 1420, pure decode ~2240, mixed share 0.39; running at mixed p50 42.0; queue p50 0.0; prefill graph 0/1420
+  [PP2] r8: mixed 1357, pure decode ~1600, mixed share 0.46; running at mixed p50 65; queue p50 1; prefill graph 0/1357
+  [TP2] r2: mixed 1573, pure decode ~48680, mixed share 0.03; running at mixed p50 3; queue p50 0; prefill graph 1573/1573
+  [TP2] r3: mixed 1633, pure decode ~24920, mixed share 0.06; running at mixed p50 6; queue p50 0; prefill graph 1633/1633
+  [TP2] r4: mixed 1626, pure decode ~12920, mixed share 0.11; running at mixed p50 11.0; queue p50 0.0; prefill graph 1626/1626
+  [TP2] r5: mixed 1577, pure decode ~7280, mixed share 0.18; running at mixed p50 20; queue p50 0; prefill graph 1577/1577
+  [TP2] r6: mixed 1485, pure decode ~3360, mixed share 0.31; running at mixed p50 35; queue p50 0; prefill graph 1485/1485
+  [TP2] r7: mixed 1378, pure decode ~1520, mixed share 0.48; running at mixed p50 60.0; queue p50 0.0; prefill graph 1378/1378
+  [TP2] r8: mixed 1261, pure decode ~520, mixed share 0.71; running at mixed p50 123; queue p50 5; prefill graph 1261/1261
+
+GPU util (nvidia-smi, not a busy fraction under NCCL spin) / power p50 per rate
+  [PP2] r2 71%/359W 63%/374W; r3 74%/442W 66%/453W; r4 75%/493W 67%/500W; r5 78%/533W 69%/542W; r6 80%/580W 76%/581W; r7 84%/614W 81%/617W; r8 88%/648W 86%/649W
+  [TP2] r2 100%/401W 100%/400W; r3 100%/502W 100%/501W; r4 100%/563W 100%/561W; r5 100%/616W 100%/616W; r6 100%/668W 100%/666W; r7 100%/688W 100%/687W; r8 100%/691W 100%/691W
+  [TP2noov] r2 84%/391W 84%/393W; r3 87%/486W 87%/484W; r4 89%/550W 88%/547W; r5 91%/605W 91%/603W; r6 93%/661W 93%/655W; r7 93%/686W 93%/685W; r8 93%/689W 93%/688W
+
+single-GPU 974399 arms rescored with the same TP2 ref (DP2 ceiling = 2 x these):
+ref: TPOT_solo = T_iter = 3.69 ms; TTFT_solo at L = 8186: 109 ms, 8187: 111 ms, 8188: 111 ms, 8189: 111 ms, 8190: 111 ms, 8191: 110 ms
+#### v1 tight
+| arm | goodput 90% | goodput 99% |
+|--|--:|--:|
+| TP1mixed | 3.14 | 3.01 |
+| TP1pdgo | 3.15 | 1.94 |
+| TP1M2b | 3.15 | 1.94 |
+
+#### deadline k=3
+| arm | goodput 90% | goodput 99% |
+|--|--:|--:|
+| TP1mixed | 1.85 | 1.14 |
+| TP1pdgo | 1.93 | 1.23 |
+| TP1M2b | 1.93 | 1.23 |
+

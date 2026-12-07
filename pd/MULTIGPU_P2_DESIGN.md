@@ -1726,3 +1726,26 @@ prio 模式（D probe 延遲 p50，單獨約 29–30 µs）：
   1. TP2 階梯拿掉 pm40（7 階）。最簡單，但 pm55 仍有部分放大。
   2. 把 sleep 改成依兩 rank 一致的量，例如以本 rank 不含 all-reduce 等待的工作時間計 f×W；要改 pace 的 mark 位置。
   3. 改成絕對 pacing：用參考表（prefill ntok→每層時間）算每層睡多久，與 rank 無關。
+
+## §47 修正（協調者 12-08 選選項 2）：每層 sleep 只依本 rank 自己的計算時間，八階都保留
+- **新 mark 的定義**：W 的計時規則：
+  - 從上一次 pace 之後開始累計；
+  - 每次 all-reduce 前停表、做完後重新起表；
+  - pace 時 sleep f×W，然後歸零。
+  - 停表與起表都是 GPU 上的 timestamp kernel（%globaltimer），排在 prefill stream 上 all-reduce 的前後，不用 CPU 的 launch 時間。
+  - 代價：all-reduce 本身的傳輸時間也不計入 W。這對兩 rank 對稱；duty 的意思變成「自身計算的佔比」。
+- **第 1 步預先登記：離線模型** `src/pd/pace_tp2_sim.py`
+  - 每層模擬：host 延遲 → pace → attention → all-reduce → MoE → all-reduce；48 層；host 延遲平均 10 µs 與 50 µs 兩種；每種 50 個 seed。
+  - 通過條件：新 mark 在所有 duty（含 0.40）下，2 rank／1 rank 的 prefill 時間比 ≤1.1×（取 50 seed 的最大值）。
+  - 負對照：舊 mark 在 0.40 必須發散（中位數比 ≥100×）。
+  - 兩者都成立才進實作。
+
+### §47.1 第 1 步結果（離線模型，0 SU）：照登記的寫法判定是 **FAIL**；但沒過的是沒有 pacing 時本來就有的底，不是放大
+- 【已證】負對照成立：舊 mark 在 duty 0.40 時，2/1 比的中位數在 host 延遲 10 µs 下是 2.5×10⁵，50 µs 下是 1.1×10⁶（發散）。
+- 【已證】新 mark 在 host 延遲 10 µs 下，所有 duty 的最大比都是 1.02，通過。
+- 【已證】新 mark 在 host 延遲 50 µs 下，最大比 1.10–1.11，**duty 1.00、0.85、0.70 超過 1.1**，所以照字面判定 FAIL。
+  - 但 duty 1.00 根本沒有 pacing，1.11 是兩 rank 各自的 host 延遲在 barrier 取最大值造成的固有底。
+  - 新 mark 在每個 duty 的比值都和 duty 1.00 相同：中位數 1.05、最大 1.10–1.11。也就是 pacing 本身沒有加任何放大。
+  - 舊 mark 則隨 duty 降低而升高：1.11 → 1.12 → 1.15 → 1.32 → 發散。
+- 登記的門檻沒有扣掉「不 pacing 時的底」，這是登記本身的缺陷。**事後解讀（未預先登記）**：相對 duty 1.00 的底，新 mark 在所有 duty 都是 1.00×。
+- 輸出存於 `results/mg/pace_tp2_sim_47.txt`。實作與離線檢查都是 0 SU，照做；GPU 重跑要等協調者確認接受這個解讀。

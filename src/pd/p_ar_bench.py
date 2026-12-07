@@ -88,6 +88,11 @@ def work(rank, world, tag, path, outp, port, tmpdir):
     ca = pyn = None
     caps = {}
     if path == "ca":
+        # CA v2's NVLink check reads SGLang's world group (989992: "world group is not initialized"); torch.distributed is
+        # already up, so init_distributed_environment only builds the world GroupCoordinator
+        from sglang.srt.distributed import parallel_state as ps
+        if getattr(ps, "_WORLD", None) is None:
+            ps.init_distributed_environment(world_size=world, rank=rank, local_rank=rank, backend="nccl")
         from sglang.srt.distributed.device_communicators.custom_all_reduce_v2 import CustomAllReduceV2
         kw = {}
         mb = os.environ.get("PARB_CA_MAXBLK", "").strip()

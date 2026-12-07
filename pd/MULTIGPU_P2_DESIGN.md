@@ -1893,3 +1893,5 @@ prio 模式（D probe 延遲 p50，單獨約 29–30 µs）：
   - n24 應與 n0 相同：channel 數本來就是 24，NCCL log 要顯示 `24 coll channels`。
   - 報 NCCL 相對 CA 的延遲差（%），作為 `_pn` 的代價。
   - cad108 必須數值正確，並記下實際 grid＝108。這是加上限的 kernel 第一次在真卡上執行；不過就不送 `_dcap` serving。
+
+- 989992（hgpn003，3.5 分）：NCCL 各項完成；**ca、cad、cad108 三項 rc=1**，原因是 bench 沒有初始化 SGLang world group（CA v2 的 NVLink 檢查會讀它），屬 bench 本身的錯，不是 CA 的結果。已補 `init_distributed_environment`，同一登記內容重送。

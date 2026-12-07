@@ -1,0 +1,329 @@
+# 4 卡比較設計：同卡 PD 對跨卡 PD 分離、對 colocate、對其他架構（2026-12-08，可行性研究，0 SU，未投遞）
+
+> 狀態：**草案＋預先登記草稿**。等 §51（結構修法）有結果、協調者裁定後才補登記細節並投遞。
+> 本文件不改任何既有檔案、不改 `jsrv52`／`pyhook47`；所有 harness 改動都寫成「新 wrapper（暫名 `jsrv53`）＋新計分器」的規格。
+
+標記：【已證】＝讀碼或在 nano4 登入節點直接看到；【推論】＝由已證事實推得、未實跑；【未驗】＝查不到或沒查。
+
+## 0. 範圍與前提
+
+- 問題：同卡 PD 的賣點是「不浪費資源」。要對照的是：
+  1. **跨卡 PD 分離**：P、D 各佔固定的卡。
+  2. **colocate**：mixed chunk。
+  3. （選做）**其他架構的多卡同卡／半分離系統**。
+- 已裁定的框架：**4 張卡、前提是「模型必須切到多卡」**，所以每個 serving 單元都是 TP2。
+- 三個臂：
+
+| 臂 | 組成 | 4 卡用法 |
+|---|---|---|
+| **D**（跨卡分離） | SGLang 原生 disagg：1P（TP2）＋1D（TP2）＋`sglang_router --pd-disaggregation` | GPU 0–1＝P，GPU 2–3＝D |
+| **S**（同卡 PD，我們的） | 2 個 TP2 同卡 PD instance＋router | 每對卡一個 instance，P／D 兩執行緒共用整對卡 |
+| **M**（基準） | 2 個 TP2 mixed instance＋同一個 router | 同上，mixed4096_p256 |
+
+- **前提的誠實註記**：Qwen3-30B-A3B-FP8 權重約 29 GB，其實放得進一張 H200。「必須切」是人為前提。
+  - 在 TP2 前提下，4 卡的分離組態**只有 1P1D 一種**。
+  - 若不受前提限制，分離的支持者會選 TP1 的 3P1D／2P2D／1P3D 挑最佳比例。
+  - 所以本實驗的結論範圍是「TP2 前提下、唯一可行的 1:1 固定切分」，**不是**「分離在最佳比例下」。見 §7 的效度威脅。
+- **TP4**（單一 TP4 instance 當 S）不在範圍內，理由見 §2.4。
+
+## 1. Q1：SGLang 0.5.19 能不能在一台 nano4 上跑 1P（TP2）＋1D（TP2）？
+
+### 1.1 結論
+**讀碼與單卡先例都說可以；跨卡 TP2 版本從沒跑過**。要先過一個 smoke 閘門（§5.1）。
+
+### 1.2 證據
+- **旗標**【已證，`srt/server_args.py:3176-3245`】：
+  - `--disaggregation-mode {null,prefill,decode}`
+  - `--disaggregation-transfer-backend`：預設 `mooncake`，可選 `mooncake／nixl／ascend／…`（`:253`）
+  - `--disaggregation-bootstrap-port`：預設 8998
+  - `--disaggregation-ib-device`：只有 mooncake 用
+- **TP 相容**【已證】：
+  - `pd_disaggregation_hook.py` 對 prefill／decode 沒有 TP 限制，只擋 fake 後端、radix＋spec 等組合。
+  - nixl 的 `conn.py:780-830` 處理 prefill_tp ≠ decode_tp 的 head 切片；P、D 的 TP 相同時是 rank 對 rank 直接配對。
+  - decode server 會自動強制 chunk cache（`pd_disaggregation_hook.py`，`disable_radix_cache=True`）。
+- **單卡先例**【已證】：
+  - `jsrv30`～`jsrv52` 的 `npd*` 臂在**同一張卡**上跑過 P＋D＋nixl＋router（858211、885393／885394）。
+  - log 有 `NIXL KVManager initialized with backend: UCX`。
+  - 時間切片版的輸出與 mixed 逐位元相同（SCENARIOS「E」）。
+- **SGLang 自己同節點跨卡的 PD 測試用法**【已證】：`test/manual/*/test_*disagg*`、`test_nixl_transfer_engine_e2e.py:154` 都是
+  「所有 process 看得到全部 GPU，用 `--base-gpu-id` 錯開」，**不是**各自設 `CUDA_VISIBLE_DEVICES`。
+
+### 1.3 venv 裡有什麼（nano4 登入節點，`$HOME/q?ub/root/venv/sglang`）【已證】
+- `sglang 0.5.19`、`sglang-router 0.3.2`（Rust router；`sglang_router/mini_lb.py` 也在）、`torch 2.13.0`、`nvidia-nccl-cu13 2.29.7`。
+- **nixl 1.4.0**（`nixl`、`nixl-cu12`、`nixl-cu13`）：
+  - 內附 UCX（`nixl_cu13.libs/ucx/`）：`libuct_cuda`（cuda_copy／cuda_ipc）、`libuct_cma`、`libuct_ib*`。
+  - 插件有 `libplugin_UCX.so`、`LIBFABRIC`、`GDS*`、`POSIX`、`OBJ`、`GPUNETIO`。
+- **mooncake-transfer-engine 0.3.12.post1**：有 `mooncake_master`、`mooncake_http_metadata_server`。
+- `sgl-deep-ep 0.1.2`、`nixl_ep`：與本題無關。
+- 登入節點有 `mlx5_bond_0`、`mlx5_bond_1`（RoCE bond）。**計算節點有沒有、有沒有 nvidia-peermem，【未驗】**。
+
+### 1.4 傳輸後端選擇與阻礙
+
+| 後端 | 同節點跨卡的路徑 | 阻礙 | 用法 |
+|---|---|---|---|
+| **nixl（UCX）** | UCX `cuda_ipc`（NVLink／NVSwitch）【推論】 | `cuda_ipc` 要求匯入端看得到匯出端的 GPU。若 P、D 各設不同的 `CUDA_VISIBLE_DEVICES`，可能退回 `cuda_copy`（經主機記憶體）或走 RoCE【推論】。<br>⇒ **所有 process 設 `CUDA_VISIBLE_DEVICES=<4 張全部>`，D 用 `--base-gpu-id 2`**（SGLang 測試的做法）。<br>UCX 選哪條路沒有寫進 log（舊 log 只有 `Backend UCX was instantiated`）⇒ smoke 要開 `UCX_PROTO_INFO=y`。 | **主用** |
+| mooncake | 預設 `MOONCAKE_PROTOCOL=rdma`：KV 經 NIC loopback（PCIe），不走 NVLink | 要 RDMA 裝置＋GPUDirect（nvidia-peermem）【未驗】。<br>NVLink 路線要 `SGLANG_MOONCAKE_CUSTOM_MEM_POOL`＋Mooncake 的 intranode NVLink，只收 `cudaMalloc` 記憶體（`docs/public-pd-implementations.md` #7）。 | 只當敏感度臂，不進主表 |
+| mooncake_tcp | GPU→DRAM→GPU | 約 1.3 GB/s（文件），會把 D 的 TTFT 拖慢 | 不用 |
+
+- 環境要點：
+  - `SGLANG_DISAGGREGATION_NIXL_BACKEND=UCX`（預設，`environ.py:661`）。
+  - smoke 先用預設 `UCX_TLS`，同時開 `UCX_PROTO_INFO=y UCX_LOG_LEVEL=info`。
+  - 若 log 顯示 device→device 不是 `cuda_ipc`，改 `UCX_TLS=cuda_ipc,cuda_copy,sm,self,tcp` 重 smoke。這是 TRT-LLM 在 Hopper 上排掉 `ib` 的同型做法。
+  - 這條規則**投遞前寫定**，smoke 只能選這兩種之一。
+
+### 1.5 確切啟動指令（arm D；`$M`＝模型路徑，`$PORT` 由 jsrv 的 port 鎖機制給，五個連號）
+
+```bash
+export CUDA_VISIBLE_DEVICES=0,1,2,3          # 四張全部（cuda_ipc 要看得到對方）
+COMMON="--model-path $M --tp-size 2 --host 127.0.0.1 --context-length $CTXLEN --disable-radix-cache \
+        --enforce-disable-flashinfer-allreduce-fusion --disaggregation-transfer-backend nixl"
+# prefill：GPU 0-1
+UCX_PROTO_INFO=y python -m sglang.launch_server $COMMON --base-gpu-id 0 --port $((PORT+1)) \
+    --mem-fraction-static 0.80 --disaggregation-mode prefill --disaggregation-bootstrap-port $((PORT+3)) \
+    --chunked-prefill-size 16384 --max-running-requests 256 > $OUT/$arm.prefill.log 2>&1 &
+# 等 prefill /health 之後才起 decode（jsrv30 起的順序）
+UCX_PROTO_INFO=y python -m sglang.launch_server $COMMON --base-gpu-id 2 --port $((PORT+2)) \
+    --mem-fraction-static 0.80 --disaggregation-mode decode \
+    --max-running-requests 512 --cuda-graph-max-bs 512 > $OUT/$arm.decode.log 2>&1 &
+# router：所有臂共用同一組旗標（§2.2）
+python -m sglang_router.launch_router --pd-disaggregation \
+    --prefill http://127.0.0.1:$((PORT+1)) $((PORT+3)) --decode http://127.0.0.1:$((PORT+2)) \
+    --host 127.0.0.1 --port $PORT --prometheus-port $((PORT+4)) $ROUTER_FLAGS > $OUT/$arm.router.log 2>&1 &
+```
+
+- 與既有 `npd` 分支的差別（要寫進 `jsrv53`）：
+  - `npd` 讓 P、D 共用同一個 `CUDA_VISIBLE_DEVICES`、同一個 `--tp-size`，記憶體 0.28／0.88 是**同卡**用的。
+  - 跨卡改成 0.80／0.80，並加 `--base-gpu-id`。
+- **D 的 `--max-running-requests 512`**：D 一個 decode instance 承擔全部 decode 流量；M／S 是兩個 instance 各 256。
+  - 讓 D 的批次上限等於 M／S 的總和，才不會因為上限把 D 卡死。這要事前寫定。
+  - `--cuda-graph-max-bs 512` 跟著上限走。
+- **KV 容量（照實記錄，不修正）**【推論，算式】：
+  - 每 token 的 KV 約 98 KB（48 層×4 KV head×128×2×bf16），TP2 時每卡 49 KB。
+  - 每卡可用約 0.80×141−14.6 ≈ 98 GB，也就是每個 TP2 instance 約 200 萬 token。
+  - D 只有一個 decode pool（約 200 萬 token），M／S 有兩個（共約 400 萬）。
+  - (c) 一個 request 約 8.4k token：D 最多約 240 個同時在跑，M／S 約 470。這是分離本身的代價（P 卡的記憶體不能放 decode KV），屬於要量的東西。
+- **hook**：D 也用和 M 相同的 `HOOK`，讓 DeepGEMM SM 表、MoE config 等效能設定一致。
+  - hook 對沒開 `--enable-pdmux` 的 server 是惰性的（P2 設計 §5「pyhook46 對 mixed 臂是惰性的」）。
+  - 但它沒在 disagg 的 event loop 下跑過【未驗】⇒ smoke 要檢查。
+  - smoke 不過就退回「D 不帶 hook、M 也不帶 hook」的對稱版本，**不能只有一邊帶**。
+
+## 2. Q2：pyhook／jsrv harness 接不接得上「router 後面兩個 TP2 instance」？
+
+### 2.1 能接；client 端不用改，server 端與計分器要改
+- **client 端不用改**【已證】：`bench()` 只打 `127.0.0.1:$PORT`。router 放在 `$PORT`、instance 放 `PORT+1/+2`，bench 就打到 router。
+  - 計分（v1／k=3）只讀 client 的 `$arm.r*.json` 與 solo json，所以 router 在前面不影響計分。
+- **server 端**要新增一種臂型（暫名 `x2<base>`）：
+  - 起兩個 `<base>` instance：instance 0 用 `CUDA_VISIBLE_DEVICES=0,1`、instance 1 用 `2,3`，port 分別是 `PORT+1`、`PORT+2`。
+  - CPU 各一半（照 `mg_p2g5` 的 slot 切法：各 10 顆，再留 client／router 的）。
+  - router：`--worker-urls http://127.0.0.1:$((PORT+1)) http://127.0.0.1:$((PORT+2)) $ROUTER_FLAGS`。
+  - M、S 用分開的 `CUDA_VISIBLE_DEVICES`，因為兩個 instance 之間沒有 KV 傳輸，這正是 P2 量過的條件；D 用 `--base-gpu-id`，因為 cuda_ipc 需要。這個不對稱記錄下來，判斷無害。
+- **每個 instance 一套檔名**（現在全部以 `$arm` 為前綴，兩個 instance 會互蓋）：
+  - `VP_TP2_LOG=$OUT/$arm.i<k>`：`.r<rank>.steps.csv`、`.agree.jsonl`、rank check。
+  - `$arm.i<k>.server.log`；router 寫 `$arm.router.log`。
+  - `VP_PD_ADAPT_LOG`、`VP_PFLOG` 也照此加 `.i<k>`。
+- **健康檢查**：`/health` 要對兩個 instance 與 router 各打一次；任一 instance 死掉或出現 `Errno 98`，整臂作廢（沿用 jsrv41 的規則）。
+- **單例的程序檢查**：
+  - `spywin` 用 `pgrep ... | head -1`，只抓得到一個 scheduler。這次不開 py-spy，但規格裡註明。
+  - `hang_diag.sh` 會 dump 全部 GPU（`nvidia-smi --query-gpu=index,...`），可以沿用。
+  - `pyhook47` 的 TP 大小取自 group 的 `world_size`（`tp2_route.py:243`）。兩個 instance 是兩組獨立的 TP2，沒有跨 instance 的全域單例【已證：grep 沒有寫死的 `/tmp` 路徑；`sim_rung.py` 的 `world_size=2` 是離線模擬】。
+
+### 2.2 router 設定：三臂完全相同、事前寫定
+- 用 Rust router `sglang_router.launch_router`。`--mini-lb` 只給 PD 用，三臂不能共用，所以不用它。
+- 預設值會扭曲過載點，全部寫死：
+  - `policy` 預設 `cache_aware`，在 radix 關閉時沒有意義 ⇒ M／S 用 `--policy round_robin`。D 只有 1P1D，policy 無關，但旗標照樣帶。
+  - `--disable-retries`：重試會遮住失敗。
+  - `--disable-circuit-breaker`：過載時斷路會讓 router 拒絕請求。
+  - `max_concurrent_requests` 預設 −1（不限）、`queue_size` 100 只在限流時用：照預設，但印出 `router_args`。
+  - `request_timeout_secs` 1800：照預設。
+- **router 開銷的錨點**：M 在 rate 2r 的 goodput 應約等於 988825 單一 TP2 mixed 在 rate r 的兩倍。
+  - 偏差 > 5% 就查 router（負載不均、排隊）再解讀。
+  - 這不算有效條件，因為跨 job、跨節點，只當合理性檢查。
+
+### 2.3 計分器要改的地方（新檔 `src/pd/mg_cmp4.py`，不改 `mg_gate4/5`）
+- `mg_gate2/4/5` 假設**一個 `$arm.server.log`**：
+  - `Traceback`（只看 `SIGTERM received` 之前）、HANG、RANK MISMATCH、S1 共識、D 探針、cluster-1 env 行，都從這個檔讀。
+  - router 在前面時，`$arm.server.log` 會是 router log（`npd` 分支就是這樣）。
+- 新計分器每臂做下面幾件事：
+  - S 的每個 instance 各跑一次既有檢查（gate2 log、S1、rank check、§51 的 dcap／`NCCL_MAX_CTAS`／P 無 ca 後端）。
+  - router log：0 個 5xx、0 次 retry。
+  - **負載平衡**：每個 rate 點，兩個 instance 收到的 request 數差 ≤5%。來源是 server log 的 request 計數或 router 的 prometheus。
+  - D：
+    - decode log 有 `NIXL KVManager initialized with backend: UCX`；
+    - UCX protocol 行顯示 device→device 用 `cuda_ipc`；
+    - 0 個 KV transfer 錯誤（`KVTransferError`／`Failed` 類）；
+    - prefill／decode 的 bootstrap 都成功。
+  - 完成數＝送出數。
+- SLO 照舊：以**本 job 的 M 經 router 的 solo** 為參考（v1：7.5×TTFT_solo(L)、7.5×T_iter；deadline k=3）。
+  - solo 在 router 後面是 conc 1，只會落到一個 instance，可以接受。
+
+### 2.4 為什麼 TP4 不在範圍
+- 單一 TP4 的 S 要改這些：
+  - `tp2_route` 的共識：gloo all-reduce 可以直接到 4 rank【推論】；
+  - `_dcap` 的 CA grid 上限是依「2 卡 NVLink 時 NCCL 24 個 coll channel」推出來的，4 卡的 channel 數要重新量；
+  - §24–§39 的死結分析是兩卡、兩組 collective 順序顛倒；4 rank 有更多種順序組合，要重做壓力測試。
+- 估計：照 TP2 的四關重來一次，約 2 個工作天、約 250 SU（P2 的實際花費）。
+- 而且 M、D 沒有對應的 TP4 版本：D 要 8 卡才能 TP4＋TP4。⇒ 不做。
+
+## 3. Q3：哪些負載會暴露固定 P:D 切分的浪費、看哪些指標
+
+### 3.1 負載
+定義在 `jsrv52` 的 `case "${WL}"`【已證】：
+
+| 負載 | in／out | 對固定 1:1 切分的預期 | 本研究 |
+|---|---|---|---|
+| (a) | 2048／256 | 中性偏 prefill。M／S 在 TP2 都有數據（988825） | **主表** |
+| (b) | 512／512 | 偏 decode：D 的 P 卡閒置 | S 在 TP2 **沒有數據**，§51 的修法只在 (a)(c) 驗過 ⇒ 列第二階段，先要有 S 的 TP2 (b) 不卡證據 |
+| (c) | 8192／256 | 極端偏 prefill：D 的 P 卡飽和、D 卡閒 | **主表** |
+| (d)（`m`） | 80% 512＋20% 8192，out 256 | 平穩的長短混合，不換相 | 選做 |
+| **換相負載**（新） | 見下 | **最直接**：固定切分一定有一邊在某一相閒著 | **主表（新做）** |
+
+- **換相負載目前不存在**【已證】：
+  - G3 泛化測試（`jobs/bwa_m2r_gen.job.sh`、`src/pd/gen_seg.py`）只換 **rate**，形狀不變；
+  - (d) 是**平穩**的長短混合。
+- **新負載規格（草案）**：
+  - 一個 server 生命週期內，交替 6 段：C 相（c 池 prompt，out 128）與 B 相（b 池 prompt，out 1024），每段約 120 秒。
+  - server 用 `CTXLEN=9216` 啟動，兩相共用。
+  - 實作：預先合併成一份 ShareGPT 格式檔，依段落順序排列，每筆的 `gpt` 回合長度＝該相的輸出長度，**不帶** `--sharegpt-output-len`。
+  - 到達用 Poisson 分段常數 rate：在 `src/clienthook` 加 `VP_RATE_SCHEDULE`（依 request 序號換 rate），單一 client 一次送完，避免段間 drain 把換相抹平。
+  - **每相 rate＝0.7×M 在該形狀的 4 卡 v1@90**：
+    - C 相用主 job 的 (c) 結果；
+    - B 相（out 1024 沒有既有數據）在換相 job 開頭先跑一段 M-only 的短 ladder 校準。
+    - 0.7 這個係數投遞前寫定。
+- **prompt 池**【已證】：
+  - `x3_pool_{a,b,c,m}_k{0..11}.json` 每片 1,000 條；`x3_pool_{a,b,c}.json` 是 8,000 條不重複；
+  - `src/pd/x3_pool_extend.py` 可以決定性地擴到更多片。
+  - 4 卡時 rate 加倍：若每點仍用 1,000 條，每點時間減半，(a) r64 只剩約 16 秒，不夠穩態。
+  - ⇒ **每點 2,000 條（a）／1,200 條（c）**，比照 P2 的每點時長：
+    - 擴池：用 `x3_textlen.py` seed 7、n＝24,000 再切片，0 SU，登入節點 CPU；
+    - 或每點用兩片。
+  - radix cache 全關，所以就算重用 prompt 也不影響數字。不重疊只是沿用慣例。
+
+### 3.2 指標
+- **主指標**：每卡 goodput（rate ÷ 4，req/s／GPU）。
+  - v1 @90／@99；deadline k=3 @90／@99。
+  - SLO 依 §2.3。
+  - 三臂都是 4 卡，所以每卡與總量的比較結論相同；仍以每卡報告，方便和 2 卡的 P2 數字對照。
+- **換相負載**：在登記的 rate 下報達標率（v1、k=3）。
+  - 分全段／每相／每相後半（看過渡期），用 `gen_seg.py` 的依長度 SLO 算法。
+- **機制證據（D 臂必報，S／M 對照）**：
+  - 每張卡的 `utilization.gpu`、`power.draw`、SM 時脈，200 ms 取樣。
+  - 現在的 `gpu.csv` **沒有 `index` 與 `utilization.gpu`**（`jsrv52:145`），分不出 P 卡與 D 卡 ⇒ `jsrv53` 的查詢要加 `index,utilization.gpu`。
+  - 依相、依卡組（0–1 對 2–3）報平均與 p90。
+  - 每個 good token 的焦耳數（窗內 ΣP·dt ÷ good output tokens）。
+- **尾巴**：P99 ITL、median TPOT、TTFT p50／p90。D 的強項是隔離，這些要並列，不能只看 goodput。
+- 雜訊帶：同節點散布 1–2%（SCENARIOS 的 tie 規則 <2%）。
+
+## 4. Q4：預先登記草稿
+
+### 4.1 臂（每臂各自重啟 server）
+- **M**：`x2mixed4096_p256`
+- **S**：`x2<§51 通過的出貨組態>`
+  - 依 §51 結果決定；預期是 `pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC_pn_dcap_cg1`。
+  - 若 §51 的 BWA＋fix 通過，再加 **S-BWA** 一臂。
+  - **不在本文件寫死**，以投遞當下的 §51 裁定為準。
+- **D**：`xpd`（§1.5）。
+- **M′**：M 再跑一次，只跑 (a)，放在 job 最後，用來看時間趨勢。
+  - 同節點依序跑，事後按順序分群容易把時間趨勢讀成臂差，所以要有這個回測。
+- 共同設定：
+  - `HOOK` 用投遞當下 §51 的版本，`MOECFG` tuned，`VP_DG_SMS_TABLE=1`；
+  - 每 instance `MAXRUN=256`（D 的 decode 512）；
+  - FlashInfer AR fusion 全關（P2 量過開關差在雜訊內）；
+  - `NSOLO=64`，`TEXTPOOL=1`。
+
+### 4.2 rate 與 n
+- (a)：16 24 32 40 48 56 64 req/s × 2,000 條（P2 是 8..32 × 1,000）。
+- (c)：4 6 8 10 12 14 16 req/s × 1,200 條（P2 是 2..8 × 600）。
+- 換相：每相 rate 依 §3.1 的規則，6 段 × 約 120 秒。
+- **n=1／臂／負載**，同 job 同節點，這是既有做法。
+  - 只有當 S 與 D（或 S 與 M）的差距落在 2% 以內、而且結果判不出方向時，才補一個 ABBA 重複。
+  - 不預先加 n。
+
+### 4.3 job 編排
+一次只跑一個 serving job；4 卡、`--cpus-per-task=20`；排除既有的壞節點清單。
+
+| job | 內容 | 預估時間（`--time`） | SU（實際 billing 20，≈100 SU/h） | SU（以 60 SU/GPU-h 估，240 SU/h） |
+|---|---|---|---|---|
+| J0 smoke | D：起機＋`UCX_PROTO_INFO`＋(a) r32×1,000＋solo 64 文字對照 M<br>M、S：x2＋router 在 (a) r32×1,000，看負載平衡與每 instance 檔案 | 約 40 分（0:55） | 約 67（最壞 92） | 約 160（最壞 220） |
+| J1 主表 | M、S、D 各跑 (a)＋(c)，M′ 只跑 (a) | 約 2 小時 30 分（3:15） | 約 250（最壞 325） | 約 600（最壞 780） |
+| J2 換相 | M-only 的 B 相校準 ladder，然後 M、S、D 各跑換相 trace | 約 1 小時 20 分（1:50） | 約 133（最壞 183） | 約 320（最壞 440） |
+| （選做）J3 | (d)、(b)（先確認 S 在 (b) 不卡）、§6 的其他架構臂 | 約 1.5～2 小時 | 約 150～200 | 約 360～480 |
+
+- 核心三個 job 約 **450 SU**（實際 billing）。用 60 SU/GPU-h 的估法約 1,080 SU。
+- 實際帳單是 billing 20：978755 跑 1 小時 21 分 ⇒ 136 SU；988825 跑 1 小時 20 分 ⇒ 133 SU。這和 billing 隨 CPU 數計的經驗一致。
+- 單日 3,000 SU 的預算放得下，但 J1 要和當天其他 job 一起算。
+- 時間估算依據：
+  - TP2 server 起機約 3–4 分；D 要先等 P 好再起 D，約 7 分。
+  - (a) 每臂：Σ2000/r ≈ 7 分，加暖機、solo、過載 drain，約 16 分。
+  - (c) 每臂：Σ1200/r ≈ 17 分，加上述，約 25 分。
+
+### 4.4 有效條件（每臂；任一不成立該臂作廢、照實記）
+1. 完成數＝送出數；router 0 個 5xx、0 次 retry；server 在 SIGTERM 前 0 行 `Traceback`。
+2. S：每個 instance 0 HANG、0 RANK MISMATCH、S1 共識、§51 的三條生效行都在。
+3. M／S：每個 rate 點兩個 instance 的 request 數差 ≤5%。
+4. D：
+   - UCX 後端已初始化，device→device 用 `cuda_ipc`（J0 判定，J1／J2 沿用同組環境）；
+   - 0 個 KV 傳輸錯誤；
+   - hook 在 disagg 下沒有改變行為：P、D log 沒有 `vp_pdmux`／`vp_tp2` 的 router 安裝行。
+5. 每張卡開跑前 `clocks_event_reasons` 不含 0x8／0x80（HW power brake），四張都要過。
+6. J0 額外：D 的 solo 64 條文字和 M 比對，**只報不判**。跨卡、不同 chunk 大小，數值順序可能不同；若差異很大要先查清楚再跑 J1。
+
+### 4.5 事前判讀（什麼結果支持、什麼結果反駁）
+- **主比較 S 對 D**（問題：「固定切分浪費資源」）：
+  - **支持**「同卡 PD 比跨卡分離少浪費」：兩個條件都成立。
+    - S 在 k=3@90 的每卡 goodput 高於 D，差距 >2%，而且在 (a)、(c)、換相三者中至少兩者成立；
+    - D 的遙測顯示有一邊閒置：在 D 輸的那個負載（或那一相），非瓶頸的那對卡平均 `utilization.gpu` <60%，瓶頸那對 >85%。
+  - **反駁**：D 在 (a)、(c) 與換相的 k=3@90 都 ≥ S（落在 2% 以內或更高）。
+  - 其餘情況記「部分」，逐負載寫。
+  - v1 與 k=3 分開報。D 的隔離預期會讓它在 deadline／ITL 類指標佔便宜、在 v1 吃虧，**兩者方向不同時不合併成一句結論**。
+- **次比較 S 對 M**（問題：「PD 比 colocate 多帶來什麼」）：
+  - 988825 已經顯示 (a) v1 是 M 勝 S −13%。
+  - 若 M ≥ S 且 M ≥ D 在所有負載都成立，要寫成「**colocate 比兩種 PD 都少浪費**」。這支持的是不分離，不是同卡 PD，**不能拿來當同卡 PD 的賣點**。
+- **事前預期（方向，非門檻）**【推論】：
+  - (c) 與換相：D 的 P 卡瓶頸、D 卡閒 ⇒ S、M 都勝 D；
+  - (a) v1：M > S，S 對 D 未知；
+  - (a) k=3：S ≥ M（988825 是 +4.9%）；D 的 ITL 最好，但 TTFT 受 P 卡容量限制。
+  - 換相負載是對「固定切分浪費」最乾淨的檢驗。
+- 不預設勝負門檻以外的停損：任何臂 HANG ⇒ 停下回報（附 stack 與 kernel grid），不送下一個 job。
+
+## 5. 投遞前的 0 SU 工作清單（照順序）
+1. 寫 `jobs/jsrv53.job.sh`：從 jsrv52 複製；不改 jsrv52，因為另一個 agent 在用。
+   - 加 `x2<base>` 與 `xpd` 兩種臂型；
+   - `ROUTER_FLAGS`；
+   - 每 instance 檔名；
+   - `gpu.csv` 加 `index,utilization.gpu`，200 ms 取樣；
+   - `VP_RATE_SCHEDULE` 的 client 接線。
+2. `src/clienthook`：加分段常數 rate。`src/pd/mk_phase_trace.py`：合併 C／B 相的 trace。
+3. 擴 prompt 池（a、c 每片 2,000／1,200 條；b、c 給換相用的片段）。
+4. `src/pd/mg_cmp4.py`：§2.3 的計分與 §4.4 的有效條件；先用 988825 的資料做離線回歸，單 instance 的部分要和 `mg_gate4.txt` 一致。
+5. dry-run：用 `bash -n` 檢查，並印出每臂實際的指令列與 env，人工對照 §1.5／§2.1。
+6. 在本文件補上正式登記（S 的確切臂名、J2 的 rate 規則數字、`--time`），再投 J0。
+
+## 6. Q5：其他架構（多卡、同卡／半分離）短名單
+
+依「有公開碼 × 能在我們的 SGLang 0.5.19／H200 上跑 TP2 × 移植成本」排序。單卡的盤點見 `docs/public-pd-implementations.md`，Bullet／semi-PD 讀碼見 `pd/PORT_SPEC.md`。
+
+| 排名 | 系統 | 公開碼 | TP2 支援 | 在我們環境的阻礙 | 移植成本（誠實估） |
+|---|---|---|---|---|---|
+| 1 | **SGLang pdmux（＝MuxWise 公開版；green ctx＋依 decode bs 查表切 SM）** | 在 0.5.19 裡（`srt/multiplex/`） | **設計上有**【已證】：複製一份 TP group（`pdmux_prefill_tp`），merge 點有 `tp_cpu_group` 共識（`multiplexing_mixin.py:216-218`） | 原樣會 AttributeError，要靠 `VP_PDMUX_FIX`（pyhook7）；**這個修補在 TP2 沒跑過**【未驗】。要 `--chunked-prefill-size -1 --disable-overlap-schedule`。harness 已有 `muxwise` 臂（`jsrv52:265`） | **小**：預期 0 行新碼。TP2 smoke 約 15 分、2 卡 ≈10 SU；進 J3 每臂（x2）約 45 分 ≈75 SU。修補在 TP2 若壞掉，加約半天 |
+| 2 | 「semi-PD 型」近似：SGLang 原生 disagg 的 P、D 兩個 process 疊在同一對卡上＋MPS 百分比（＝`npdmps` 臂的 TP2 版） | 我們的 harness | 原生 disagg 支援 TP【已證，§1】；MPS daemon 管兩張卡【推論】 | 每卡兩份權重（TP2 時 15 GB×2，放得下）；MPS 的 client 裝置編號是相對的（jsrv32 的教訓）；MPS 下 DeepGEMM SM 表要關 | **小～中**：harness 約半天、smoke 約 10–20 SU。**它不是 semi-PD 本身**：沒有共享權重，也沒有執行期調比例 |
+| 3 | semi-PD（原版） | 有（infinigence/Semi-PD） | 有 TP 路徑：`semi_pd_prefill_scheduler.py:140` 處理 `attn_tp_size>1` 的廣播【已證】 | SGLang 0.4.4.post1，**沒有 Qwen3 模型檔**；依賴太舊；腳本用 sudo | **大**：要移植 qwen3_moe＋FP8 MoE kernel＋另建環境，數個工作天 |
+| 4 | Bullet | 有（zejia-lin/Bullet） | engine id 依 `tp_rank`（`bullet/constants.py:28`），論文跑 Qwen3-235B-FP8，代表設計上支援 TP【已證碼＋文】 | H200 在 import 就 KeyError（TPC 表）；內附 libsmctrl 在 driver 13000 會 abort；≥128 SM 的 mask bug；動態模式的 predictor .so 不在 repo | **大** |
+| — | DuetServe、Nexus | **沒有公開碼** | — | — | 不可行 |
+
+- **建議（最多一個）：第 1 名，SGLang pdmux／MuxWise 公開版的 TP2**，排在 J3、列選做。
+  - 理由：它是唯一「有公開碼、設計上支援 TP、而且已經在我們 harness 裡」的不同排程策略（固定 SM 分區表，對照我們的 stream 優先權）。
+  - 不必新寫系統，成本 <100 SU。
+  - **預期資訊量偏低**：TP1 時它在 (a) v1 比 mixed 低 −33.5%（857572），Sarathi 類也多半輸。
+  - 2 卡的 P2 也顯示固定 40/92 green ctx 在 TP2 輸 PRIO（§44）。
+  - 所以它主要用來回答「公開的多卡同卡系統在同條件下表現如何」，不太可能改變 S 對 D 的結論。
+- 第 2 名不建議：它在架構上是「同卡上的分離」，和 S 的差別主要是「兩份權重＋MPS」，SCENARIOS「E」單卡已經量過同型。
+
+## 7. 效度威脅（照實列）
+- **TP2 前提是人為的**（§0）：D 只有 1:1 一種切法。結論不能推到「分離在最佳比例下」。
+  - 若要回答那個問題，需要 TP1 的 xPyD 掃描，但那違反前提。只能另案。
+- **同節點依序跑**：用 M′ 回測時間趨勢；n=1；差距 <2% 記 tie。
+- **D 的 hook 惰性未驗**：J0 檢查；不過就兩邊都不帶 hook。
+- **D 的 decode 上限 512 與 KV pool 只有一份**：這是分離的固有代價，照實報，不補償。
+- **router 開銷**：三臂都有 router，所以對稱。另用 M 的 2r 對 988825 的 r 做合理性檢查。
+- **(b) 與 S 的死結修法**：修法只在 (a)(c) 驗過，(b) 放到 J3，前面要先有 S 在 (b) 不卡的證據。
+- **計算節點的 RDMA／peermem 狀態未驗**：只影響 mooncake 敏感度臂；主用的 nixl 走 cuda_ipc。

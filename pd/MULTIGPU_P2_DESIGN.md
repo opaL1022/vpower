@@ -1673,3 +1673,21 @@ prio 模式（D probe 延遲 p50，單獨約 29–30 µs）：
   - TP>1 但沒有 CPU group 時直接 raise。
 - 尚未做：`ph41tb.py` 還沒接 sglang 實跑過，由第 2 步驗證。
 - 判定：通過，進第 2 步。
+
+## §46 第 2 步預先登記：固定階 TP2 短跑（`jobs/mg_bwa2s.job.sh`，pyhook47 + jsrv52 `_kd`）
+- **配置**：1 節點 4 GPU，兩個 TP2 slot 並行（各自的 GPU 對與 10 CPU）。
+  - origin＝PRIO + `NCCL_CGA_CLUSTER_SIZE=1`；probe 開（rank check、CROSS、hang 診斷）。
+  - slot A（wl a）：Y1、Y4、pm85、pm55 固定階，加 M2b 控制器。
+  - slot B（wl a）：Y2、pmoe、pm70、pm40 固定階；之後 wl c 跑 M2b。
+  - 短跑：(a) rate 16、24 各 300 req；(c) rate 4、6 各 150 req；solo 16。
+  - 控制器 SLO＝988825 TP2 mixed solo：(a) TTFT 245 ms、TPOT 26.1 ms；(c) 831 ms、27.2 ms。
+- **SU**：今日已用 223；本 job 預估約 45 分≈75 SU，`--time` 1:15 撞滿最壞 125 SU。合計 <2,400。
+- **通過條件**（全部要成立；任一不成立就停下回報，不進第 3 步）：
+  1. 每個 arm 完成，沒有 HANG、RANK MISMATCH、CROSS，也沒有 `Error in sitecustomize`。
+  2. 每個 arm 兩個 rank 的 `bwa rung -> i at iteration n (agreed)` 序列逐筆相同；固定階 arm 只有 1 次套用，且 index 正確。
+  3. `[vp_pdmux] prefill launches N … decode yields Y`：同一個 N，兩 rank 的 Y 相同。
+  4. rank 1 印出 no controller；rank 0 只有 1 個控制器。
+  5. M2b arm 至少換階 1 次。如果整段都沒換階，就判定「一致性已證但動態路徑未實測」，回報後再決定。
+- **只報告、不當閘門**：各階的 TTFT 與 TPOT 方向。
+  - 預期 Y 階 TTFT 下降、TPOT 上升；duty 越低 TTFT 越高、TPOT 越低，與單卡相同。
+  - n=1、300 req，只看方向。

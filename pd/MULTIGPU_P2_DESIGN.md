@@ -1781,3 +1781,48 @@ prio 模式（D probe 延遲 p50，單獨約 29–30 µs）：
 - 新 mark 在每個 duty 都是這個底的 1.00×，舊 mark 發散。所以第 1 步判定通過，並註明這是**事後更正**，不是當初登記的判準。
 - 往後的模擬檢查一律用：「相對同次模擬 duty 1.00 底的比 ≤1.05×」。
 - §48 照登記內容送出。
+
+### §48.1 結果：989789（25a-hgpn033，26 分，約 44 SU）——**通過**（條件 7 的「96×」寫錯，見下）
+- 【已證】條件 1：9 個 arm 全部完成，**pm40 不再掛住**（warmup、solo、r16、r24 都是 rc=0）；0 HANG、0 RANK MISMATCH、0 CROSS、0 sitecustomize 錯誤。
+- 【已證】條件 2–4：
+  - 共識階序列在兩 rank 逐筆相同；
+  - 同一個 launch 檢查點的 yield 數相同（Y1 528/528、Y2 456/456、Y4 94/94）；
+  - rank 1 無控制器、rank 0 只有 1 個。
+- 【已證】條件 5：M2b 在 (a) 換階 1 次，兩 rank 一致；(c) 停在原點。和 989646 相同，所以動態換階在實機仍只驗到 1 次。
+- 【已證】條件 6：pacer 在每個 process 的 prefill capture 之前就建立（log 第 22–77 行），`pacer ready (own mark` 每個 rank 各 1 次，都在 `Capturing num tokens` 之前。
+- 條件 7：
+  - 【已證】hook 在 capture 時命中 4268 次，等於 44 個大小 × **97**，不是登記的 96。多出的那一次是每次 prefill 開頭 embedding（vocab-parallel）的 all-reduce，排在第一個 break 之前，被第一層的 reset 清掉，不影響 W。
+  - 【已證】tp2_probe 記到的 P 旗標 all-reduce 數與 hook 完全相等：capture 4268，eager 也相等（各 arm 8536–8730）。所以沒有任何 prefill all-reduce 繞過 hook。
+  - 登記的「96×」寫錯了，照實揭露；本意（沒有漏網的 prefill all-reduce）成立。
+- **只報告**（n=1，節點不同：989646 在 hgpn042，989789 在 hgpn033）。(a) median TTFT，own 對 989646 old：
+  - pm55：r16 274→232 ms（−15%）；r24 1027→796 ms（−22%）
+  - pm70：r16 −6%；r24 553→439 ms（−21%）
+  - pm85：r16 −1%；r24 −5%
+  - pmoe（duty 1.0，多出的 graph 節點代價）：r16 −0.6%；r24 −1.9%
+  - Y1／Y2／Y4（duty 1.0）：+1% 到 +4%
+  - M2b：+0.3% 到 +2%
+  - pm40（989646 掛住）：r16 534 ms、r24 2259 ms
+  - TPOT 各階差異 ≤ +3.3%。
+- 【推論】989646 的 pm55／pm70 在 r24 的 TTFT 約有 1/5 來自 rank 間偏差放大。多出 graph 節點的代價在雜訊內，沒有看到可量測的損失（n=1）。
+- 判定：通過，進第 3 步。
+
+## §49 第 3 步預先登記：BWA-TP2 v1 serving（`jobs/mg_bwa3.job.sh`，計分 `src/pd/mg_gate5.py`）
+- **配置**：
+  - 1 個 TP2 slot（2 GPU、10 CPU），**三個 arm 依序在同一組 GPU 上跑**，避開 988825 的跨 GPU 對混淆：
+    1. mixed4096_p256（參考，也是 SLO 來源）；
+    2. PRIO + `NCCL_CGA_CLUSTER_SIZE=1`；
+    3. BWA-TP2（M2b，own mark，8 階）。
+  - workload 同 gate 4：(a) rate 8..32 × 1000 req；(c) rate 2..8 × 600 req；solo 64。
+  - 三個 arm 都用 pyhook47 hook，probe 開。
+  - 控制器 SLO＝本 job 的 TP2 mixed solo，與計分器相同。
+- **有效性條件**（每個 workload，PRIO 與 BWA 都要過）：
+  - mg_gate2 對 mixed：完成率、log 乾淨、文字一致；
+  - S1：每迭代 1 次共識；
+  - D probe：有 P 與無 P 各 ≥30 筆。
+  - BWA 另需通過 §46 的一致性檢查：兩 rank 的共識階序列相同、yield 計數相同、rank 1 無控制器、rank 0 只有 1 個控制器；0 HANG、0 RANK MISMATCH、0 CROSS、0 sitecustomize 錯誤。
+- **主指標**：score_multi v1 @90／@99 與 deadline k=3，報 BWA 與 PRIO 相對 mixed 的 %，以及 BWA 相對 PRIO 的 %。
+- **判讀**：
+  - n=1，同一組 GPU；不先設勝負門檻，只報方向與幅度。
+  - 單卡 M2b v2 的預期是 (a)(b)(d) @90 追平 Y1、(c) −6%；這裡 origin 是 PRIO，所以「追平 PRIO 並在 (a) 補回 PRIO 對 mixed 的落後」是有利方向。
+  - 若 BWA 在任何 workload 低於 PRIO 超過 5%，回報後先查換階紀錄，不為這次負載另加規則（避免過擬合）。
+- **SU**：billing 10；預估約 2 小時 ≈ 100 SU，`--time` 2:50 撞滿最壞 142 SU。

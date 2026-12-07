@@ -74,7 +74,7 @@ thread-local group router（P 用 `pdmux_prefill_tp`）＋ 每圈一次 gloo 共
   沒有 Traceback／FATAL／HANG／RANK MISMATCH／OOM。
 - 生效組態（server_args）：PP2 `pp_size=2`、`disable_overlap_schedule=True`、`pp_async_batch_depth=0`、`enable_mixed_chunk=True`；
   log 有「Disabling breakable prefill CUDA graph by default for pipeline parallelism」，PP 的每一個 Prefill batch 都是 `cuda graph: False`（(a) 0/6440）。
-  TP2 `disable_overlap_schedule=False`、TP2 noov `True`；兩者都抓了 breakable prefill graph，Prefill batch 全部 `cuda graph: True`。
+  TP2 `disable_overlap_schedule=False`、TP2 noov `True`；兩者都抓了 breakable prefill graph；Prefill batch 的 `cuda graph: True` 比例：TP2 (a) 6515/6516，TP2 noov (a) 6072/6073、(c) 10412/10413。
 - TP2 臂與 978755 對得上：(a) v1 @90 25.15 vs 25.34、deadline k=3 12.62 vs 12.60；(c) v1 @90 5.50 vs 5.67（−3%）、k=3 3.27 vs 3.28。
 
 ### 2.2 goodput（req/s；v1 tight 與 deadline k=3，達標率 ≥90%／≥99% 的最大速率，格點間線性內插）【已證】
@@ -118,8 +118,9 @@ thread-local group router（P 用 `pdmux_prefill_tp`）＋ 每圈一次 gloo 共
    (a) PP2 util 40–48%、功耗 383–484 W；(c) PP2 r8 util 86–88%、649 W、SM 時脈掉到 1,770–1,785 MHz（TP2 691 W、1,710–1,740 MHz）。
    觀察期間記下的「約 40%／約 400 W」只適用於 (a) 低負載；(a) 飽和時是 43–48%／440–484 W，(c) 幾乎沒有閒置可以填。
    粗估（【推論】）：(a) r24 每段 897 個 mixed mb，若每個 mixed mb 每段約 44 ms（solo TTFT 88 ms ÷ 2），已佔 55 s 量測窗的約 72%；
-   GPU 實際在跑 kernel 的時間（以 TP1 36 ms ÷ 2 ≈ 18 ms 算計算量）約 40% 左右，和 util 47% 相符。也就是說 (a) 的閒置
-   可能大半在 mixed mb 內部（eager 開銷／同步），不只是段與段之間互等。
+   若 mixed mb 的計算量只有約 18 ms／段（TP1 36 ms ÷ 2），897 × 18 ms ≈ 16 s ≈ 29%，再加約 1,440 個純 decode mb（每段每個幾 ms，未量）。
+   這個帳和「mixed mb 內部有大段非 kernel 時間」相容，但 lock-step 互等（一個 mb 走兩段時另一段只有短的 decode mb 可做）也會給出約 50% 的 util，
+   兩者用這些資料分不開。
 
 ### 2.4 歸因：PP 的差距有多少是「關 overlap」【已證數字；拆分是推論】
 
@@ -166,13 +167,13 @@ thread-local group router（P 用 `pdmux_prefill_tp`）＋ 每圈一次 gloo 共
 
 ### 3.2 bubble 真的可以填嗎【推論】
 - (c) 的 GPU 幾乎沒閒（util 86–88%、649 W、時脈已降），G4 在 (c) 能填的很少；PP2 在 (c) 輸的是 TPOT（含 4096 token prefill 的 mb 把整圈拉到約 84 ms），不是容量。
-- (a) 的閒置大（功耗 470–480 W），但 2.3 第 3、6 點顯示有一大塊可能在 mixed mb 內部（eager prefill／PP loop 的同步），那用 prefill graph 修，比搬一整套同卡 PD 便宜得多。
+- (a) 的閒置大（功耗 470–480 W），來源有兩種可能（2.3 第 3、6 點）：若是 (i) eager prefill 的非 kernel 時間，開 prefill graph 就能修，遠比搬一整套同卡 PD 便宜；若是 (ii) PP loop 的 lock-step／同步，prefill graph 修不了，G4 才有東西可填。(c) 的 solo TTFT（139 ms，比 TP1 的 145 ms 還快）不支持「每次 prefill 固定多一段 eager 開銷」，所以 (i) 只是候選，未驗證。
 - 移植成本（§1.5）：3–5 個工作天、300–500 SU，還要碰模型 forward 與兩條管線的一致性；TP2 版本的 PRIO 死結（MULTIGPU_P2_DESIGN §22–§33）到現在還沒解，
   PP 版會多一組 communicator，風險只會更高。
 
 ### 3.3 可能改變基準的後續（**都沒有投**；成本以 nano4 60 SU/GPU-h 估最壞值，括號內是依本 job billing=10 的實際算法）
-1. **PP2 ＋ `--cuda-graph-backend-prefill=breakable`**（最可能動到基準，先做）：直接測 2.3 第 3 點的 (i)。PP2 臂 (a)＋(c) 本 job 共約 41 分 ⇒
-   2 GPU × 0.7 h × 60 ≈ **85 SU（約 35 SU）**。預期：(a) solo TTFT 與 P99 ITL 下降；就算降到 TP2 noov 的水準，上限仍是 DP2（3.1）。
+1. **PP2 ＋ `--cuda-graph-backend-prefill=breakable`**（先做；能不能動到基準未知）：直接分辨 2.3 第 3 點的 (i)／(ii)——(i) 成立則 (a) 的 solo TTFT 與 P99 ITL 會降，(ii) 則不會。PP2 臂 (a)＋(c) 本 job 共約 41 分 ⇒
+   2 GPU × 0.7 h × 60 ≈ **85 SU（約 35 SU）**。不論結果如何，上限仍是 DP2（3.1）。
 2. **PP2 ＋ `--pp-async-batch-depth 1`**（3 個 microbatch）：可以減少段間互等，但每 mb 上限降成 85、一個 token 的一圈要等 3 個 mb，
    PP2 現在輸的是 TPOT，所以預期 v1 不會變好【推論】。同上約 **85 SU（約 35 SU）**；可和 1 合成一個 job（約 170 SU／70 SU）。
 3. **DP2 實測**（兩個 TP1 副本＋round-robin 分流，mixed 與 M2b 兩臂，(a)＋(c)）：驗證 3.1 的上限表與「DP2 > TP2（@90%）」這個推論；

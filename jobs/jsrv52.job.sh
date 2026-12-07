@@ -1,5 +1,7 @@
 #!/bin/bash
-# jsrv52 = jsrv51 + knob _kd<W> (BWA on TP2, src/pyhook47, P2 section 45): like _kc<W> but no SM axis (8 rungs Y1..pm40), no side check;
+# jsrv52 (P2 section 50) + arm suffix _dcap: VP_TP2_D_CA_MAXBLK=auto NCCL_MAX_CTAS=${DCAP_CTAS:-24} (D custom all-reduce grid <= SMs - NCCL
+#   CTA bound; pyhook47 tp2_route). Write it between _pn and _cg1: <base>_pn_dcap_cg1 (stripped after _cg1, before _pn).
+# jsrv52 =jsrv51 + knob _kd<W> (BWA on TP2, src/pyhook47, P2 section 45): like _kc<W> but no SM axis (8 rungs Y1..pm40), no side check;
 #   controller on rank 0 only, rung agreed in the single gloo consensus. Needs HOOK=pyhook47. _kdF<rung> (or BWA_FIXED=<rung>) pins a rung (controller M2b still logs).
 #   P2 section 47: _kd also builds $OUT/vp_pace47.so (pyhook47) and sets VP_BWA_MARK=${BWA_MARK:-own} (own = per-layer sleep from this
 #   rank's own GPU time, all-reduces excluded; BWA_MARK=old = the 989646 behaviour, negative control).
@@ -225,6 +227,13 @@ for arm in $ARMS; do
   fzx="${SRV_XARGS:-}"; case $base in *_fuse) base=${base%_fuse}; fzx="";; esac
   case $base in *_s[0-9]) base=${base%_s[0-9]};; *_s[0-9][0-9]) base=${base%_s[0-9][0-9]};; esac   # jsrv51: _s<k> or _s<kk>
   cgx=""; case $base in *_cg1) base=${base%_cg1}; cgx="NCCL_CGA_CLUSTER_SIZE=1 NCCL_DEBUG=INFO NCCL_DEBUG_SUBSYS=ENV,INIT";; esac   # jsrv50
+  # P2 section 50: _dcap (parsed after _cg1, before _pn) = D-group CA grid cap: VP_TP2_D_CA_MAXBLK=auto = num_SMs - NCCL bound,
+  # NCCL_MAX_CTAS=${DCAP_CTAS:-24} (24 = NCCL 2.29.7's own coll channel count on 2x H100 NVLink, "24 coll channels" in every logged
+  # init, NCCL AR grid 24x544 in the 35.1 dumps: the bound is made explicit, P's NCCL grid is unchanged; D cap 132-24 = 108)
+  dcx=""; case $base in *_dcap) base=${base%_dcap}; dcx="VP_TP2_D_CA_MAXBLK=auto NCCL_MAX_CTAS=${DCAP_CTAS:-24}"
+    case $arm in *_pn*) ;; *) echo "   WARNING arm $arm: _dcap without _pn leaves the P group on custom all-reduce (CA-vs-CA cycle not removed)";; esac
+    case $arm in *_cg1) ;; *) echo "   WARNING arm $arm: _dcap without _cg1 (the cap assumes single-SM NCCL CTAs; cluster-4 NCCL needs 4 free SMs in one GPC)";; esac
+    case $arm in *_fuse*) echo "   WARNING arm $arm: _dcap with _fuse re-enables FlashInfer AR fusion (an uncapped spinning D kernel)";; esac;; esac
   gxx=""; case $base in *_gx) base=${base%_gx}; gxx="VP_PRIO_GCTX=1 VP_PQ_LIB=$VP_DIR/vp_pq_h.so";; esac   # jsrv49   # jsrv48: _s<k> = repeat k of the same arm (own server start, own files)
   pmx=""; case $base in *_poff) base=${base%_poff}; pmx="VP_TP2_PROBE_MODE=off";; *_ppool) base=${base%_ppool}; pmx="VP_TP2_PROBE_MODE=pool";; esac   # jsrv48
   pnx=""; case $base in *_pn) base=${base%_pn}; pnx="VP_TP2_P_NCCL=1";; esac   # jsrv47: _pn = prefill group without custom all-reduce (P2 section 23)   # jsrv47: _fuse = this arm without SRV_XARGS (FlashInfer AR fusion left at SGLang's default)
@@ -273,6 +282,7 @@ for arm in $ARMS; do
   [ -n "$pmx" ] && envp="$envp $pmx"   # jsrv48
   [ -n "$gxx" ] && envp="$envp $gxx"   # jsrv49
   [ -n "$cgx" ] && envp="$envp $cgx"   # jsrv50
+  [ -n "$dcx" ] && envp="$envp $dcx"   # P2 section 50
   envp="$envp $v3$kn"
   [ "${PFLOG:-0}" = 1 ] && envp="$envp VP_PFLOG=$OUT/$arm.pf.csv"
   envp="$envp VP_PD_ADAPT_LOG=$OUT/$arm.adapt.csv VP_TP2_LOG=$OUT/$arm $tpenv"

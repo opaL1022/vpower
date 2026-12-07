@@ -67,6 +67,155 @@ def patch_parallel_state(ps):
     ps.get_tp_group.__code__ = ps._vp_new_get_tp_group.__code__
     ST["ps"] = ps
     log("parallel_state.set_pdmux_status / get_tp_group: thread-local flag (code objects swapped)")
+    _install_dcap(ps)
+
+
+# ---------------------------------------------------------------- P2 section 50: D-group custom all-reduce grid cap
+# VP_TP2_D_CA_MAXBLK=<n>|auto (default unset = OFF, nothing below is installed). Caps the grid of EVERY custom all-reduce v2
+# kernel of the decode TP group ("tp"; VP_TP2_D_CA_GROUPS=comma list to change) at construction time:
+#   1shot_push  grid = num_push_blocks (the push counter array; fixed at construction, "not tunable" afterwards) -> max_push_blocks
+#   1shot_pull / 2shot_pull grid = pull-plane semaphore rows (num_pull_blocks, 64 on sm90)             -> max_pull_blocks
+#   2shot_pull multicast grid = min(num_mc_blocks, pull blocks) (None on sm90 world 2)                 -> bounded by the pull cap
+# All of them spin on the peer rank (push: Lamport poll; pull: per-block semaphore barrier), so all are capped.
+# auto = num_SMs - B, B = min(NCCL_MAX_CTAS, NCCL_MAX_NCHANNELS) of the ones set (NCCL 2.29.7 graph/connect.cc: comm->nChannels =
+# min(ncclMaxNchannels(), config.maxCTAs); kernel grid = popcount(plan channelMask) <= nChannels for collectives).
+# Rule (design section 50): D's largest spinning grid + P's largest NCCL grid <= num_SMs on every rank.
+# If the D group's CA is not CustomAllReduceV2 (cap not applied) its ca_comm is set to None: D all-reduces go to NCCL (<= B CTAs).
+DCAP = {"group": None, "wrapped": False, "logged": set()}
+
+
+def _dcap_groups():
+    return [g.strip() for g in os.environ.get("VP_TP2_D_CA_GROUPS", "tp").split(",") if g.strip()]
+
+
+def _dcap_nccl_bound():
+    vals = []
+    for k in ("NCCL_MAX_CTAS", "NCCL_MAX_NCHANNELS"):
+        v = os.environ.get(k, "").strip()
+        if v:
+            iv = int(v)
+            if iv > 0:   # NCCL ignores <= 0 (MAX_CTAS: "too low, leaving it"; MAX_NCHANNELS: set to 1) -- refuse to guess
+                vals.append(iv)
+            else:
+                raise RuntimeError(f"pyhook47 dcap: {k}={v} is not a usable NCCL CTA bound")
+    return min(vals) if vals else None
+
+
+def _dcap_value(num_sms):
+    spec = os.environ.get("VP_TP2_D_CA_MAXBLK", "").strip()
+    if spec == "auto":
+        b = _dcap_nccl_bound()
+        if b is None:
+            raise RuntimeError("pyhook47 dcap: VP_TP2_D_CA_MAXBLK=auto needs NCCL_MAX_CTAS (or NCCL_MAX_NCHANNELS) in the env")
+        cap = num_sms - b
+    else:
+        cap = int(spec); b = _dcap_nccl_bound()
+    if cap < 4 or cap > num_sms:
+        raise RuntimeError(f"pyhook47 dcap: cap {cap} outside [4, {num_sms}] (spec {spec!r}, NCCL bound {b})")
+    if b is not None and cap + b > num_sms:
+        print(f"[vp_tp2 r{_dcap_rank()}] dcap WARNING: cap {cap} + NCCL bound {b} > {num_sms} SMs: the residency rule does NOT hold",
+              file=sys.stderr, flush=True)
+    if b is None:
+        print(f"[vp_tp2 r{_dcap_rank()}] dcap WARNING: numeric cap {cap} with no NCCL_MAX_CTAS / NCCL_MAX_NCHANNELS: the P NCCL grid is "
+              f"NCCL's own channel count (24 on 2x H100 NVLink), not bounded by env", file=sys.stderr, flush=True)
+    return cap, b
+
+
+def _dcap_rank():
+    try:
+        import torch.distributed as dist
+        return dist.get_rank()
+    except Exception:
+        return ST["rank"]
+
+
+def _dcap_wrap_ca_v2():
+    if DCAP["wrapped"]:
+        return
+    from sglang.srt.distributed.device_communicators import custom_all_reduce_v2 as m
+    cls = m.CustomAllReduceV2
+    o = cls.__init__
+
+    def __init__(self, group, device, *a, _o=o, **k):
+        self._vp_dcap = None
+        if DCAP["group"] in _dcap_groups():
+            import torch
+            nsm = torch.cuda.get_device_properties(device).multi_processor_count
+            cap, b = _dcap_value(nsm)
+            mpb = k.get("max_push_blocks")
+            k["max_push_blocks"] = cap if mpb is None else min(int(mpb), cap)
+            mlb = k.get("max_pull_blocks")
+            if mlb != 0:   # 0 = push-only instance: keep
+                k["max_pull_blocks"] = cap if mlb is None else min(int(mlb), cap)
+            self._vp_dcap = (cap, b, nsm, DCAP["group"])
+        _o(self, group, device, *a, **k)
+    cls.__init__ = __init__
+    DCAP["wrapped"] = True
+
+
+def _dcap_check(gc, name):
+    """after GroupCoordinator.__init__ of a targeted group: read the grids back from the built objects, log once, refuse mismatches"""
+    if name not in _dcap_groups() or int(getattr(gc, "world_size", 1) or 1) <= 1:
+        return
+    r = _dcap_rank()
+    ca = getattr(gc, "ca_comm", None)
+    tag = f"[vp_tp2 r{r}] dcap group {name}:"
+    if ca is None:
+        print(f"{tag} no custom all-reduce on this group (nothing to cap; all-reduce = NCCL, grid <= NCCL bound)", file=sys.stderr, flush=True)
+        return
+    meta = getattr(ca, "_vp_dcap", None)
+    if type(ca).__name__ != "CustomAllReduceV2" or meta is None:
+        gc.ca_comm = None
+        print(f"{tag} custom all-reduce is {type(ca).__name__} (grid NOT capped by this hook) -> FORCED OFF: every D all-reduce "
+              f"size goes to NCCL", file=sys.stderr, flush=True)
+        return
+    cap, b, nsm, _ = meta
+    if getattr(ca, "disabled", True):
+        print(f"{tag} CustomAllReduceV2 disabled by SGLang (nothing to cap)", file=sys.stderr, flush=True)
+        return
+    cfg = ca.config
+    push = int(ca._push_counter.shape[0])   # PushPlane num_blocks = counter rows = the 1shot_push launch grid
+    pull = int(cfg.num_pull_blocks) if ca.pull_enabled else 0
+    try:   # pull plane capacity as the C++ object sees it (grid = min(set_pull_blocks, capacity))
+        if ca.pull_enabled:
+            pull = min(pull, int(ca.obj.pull.num_blocks))
+    except Exception as e:
+        print(f"{tag} pull-plane readback failed ({e!r}); using config.num_pull_blocks", file=sys.stderr, flush=True)
+    mc = cfg.num_mc_blocks
+    mce = None if mc is None else min(int(mc), pull)
+    bad = [x for x in (push, pull, mce) if x is not None and x > cap]
+    if bad:
+        raise RuntimeError(f"pyhook47 dcap: group {name} grids push {push} pull {pull} mc {mce} exceed cap {cap}")
+    if (name, r) not in DCAP["logged"]:
+        DCAP["logged"].add((name, r))
+        g, e = cfg.graph, cfg.eager
+        print(f"{tag} CA v2 grids capped: 1shot_push {push} | 1shot_pull/2shot_pull {pull} | mc {mce}  (cap {cap}, SMs {nsm}, "
+              f"NCCL bound {b}, cap + bound = {cap + (b or 0)}; spec {os.environ.get('VP_TP2_D_CA_MAXBLK')}); thresholds graph push/pull1/pull2 "
+              f"{g.one_shot_push_threshold}/{g.one_shot_pull_threshold}/{g.two_shot_pull_threshold} eager "
+              f"{e.one_shot_push_threshold}/{e.one_shot_pull_threshold}/{e.two_shot_pull_threshold} B; max_size {ca.max_size} B",
+              file=sys.stderr, flush=True)
+
+
+def _install_dcap(ps):
+    if not os.environ.get("VP_TP2_D_CA_MAXBLK", "").strip():
+        return
+    GC = ps.GroupCoordinator
+    o = GC.__init__
+
+    def __init__(self, *a, _o=o, **k):
+        name = k.get("group_name", a[11] if len(a) > 11 else None) or "anonymous"
+        prev = DCAP["group"]
+        DCAP["group"] = name
+        try:
+            if name in _dcap_groups():
+                _dcap_wrap_ca_v2()
+            _o(self, *a, **k)
+        finally:
+            DCAP["group"] = prev
+        _dcap_check(self, name)
+    GC.__init__ = __init__
+    log(f"dcap: GroupCoordinator.__init__ wrapped (VP_TP2_D_CA_MAXBLK={os.environ.get('VP_TP2_D_CA_MAXBLK')}, groups "
+        f"{_dcap_groups()}, NCCL_MAX_CTAS={os.environ.get('NCCL_MAX_CTAS')}, NCCL_MAX_NCHANNELS={os.environ.get('NCCL_MAX_NCHANNELS')})")
 
 
 # ---------------------------------------------------------------- 1.2 router
@@ -108,6 +257,11 @@ def install_router():
     if os.environ.get("VP_TP2_P_NCCL") == "1":   # v5 (deadlock diagnosis arm B): the prefill group never uses custom all-reduce
         P.ca_comm = None
         log("prefill group custom all-reduce disabled (VP_TP2_P_NCCL=1): P all-reduce goes to pynccl / torch.distributed")
+    if os.environ.get("VP_TP2_D_CA_MAXBLK", "").strip():
+        pca = getattr(P, "ca_comm", None)
+        if pca is not None and not getattr(pca, "disabled", True):
+            log("WARNING dcap without VP_TP2_P_NCCL=1: the prefill group still uses custom all-reduce (grid = num SMs), so the "
+                "CA-vs-CA cycle of 989904 is NOT removed by the D cap")
 
 
 def patch_bootstrap(bs):

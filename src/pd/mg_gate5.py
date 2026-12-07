@@ -18,8 +18,11 @@ import collections
 B, J = sys.argv[1], sys.argv[2]
 HERE = os.path.dirname(os.path.abspath(__file__))
 MIX = "mixed4096_p256"
-PDG = "pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC_cg1"
-BWA = "pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC_kdM2b_cg1"
+# v2 (section 51): argv[3] = run-dir tag (default bw3s), argv[4] = PD-arm suffix (default _cg1; the fix arms: _pn_dcap_cg1)
+TAG = sys.argv[3] if len(sys.argv) > 3 else "bw3s"
+SFX = sys.argv[4] if len(sys.argv) > 4 else "_cg1"
+PDG = "pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC" + SFX
+BWA = "pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC_kdM2b" + SFX
 WL = {"a": ("8 12 16 20 24 28 32", 1000), "c": ("2 3 4 5 6 7 8", 600)}
 FAIL = []
 
@@ -45,7 +48,7 @@ def csvrows(p):
 
 for wl, (rates, n) in WL.items():
     print(f"\n######## workload ({wl})")
-    T = os.path.join(B, f"bw3s{wl}1_{J}_S")
+    T = os.path.join(B, f"{TAG}{wl}1_{J}_S")
     if not os.path.isdir(T):
         ck(False, f"({wl}) run dir {T} missing"); continue
     nr = "warm=64,solo=64," + ",".join(f"r{r}={n}" for r in rates.split())

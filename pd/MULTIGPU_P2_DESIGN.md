@@ -1913,3 +1913,28 @@ prio 模式（D probe 延遲 p50，單獨約 29–30 µs）：
   - 64–256 token：每次 all-reduce 慢 +0.3 µs（+6～11%）。
   - 【推論】每個 decode step 97 次，合計約 +30 µs，約占 step 的 0.3%。
 - 判定：cad108 正確且 grid＝108，可以送 `_dcap` serving。
+
+## §51 預先登記：結構修法 serving 重測（`jobs/mg_bwa4.job.sh`；989904 結束後送）
+- **配置**：1 個 TP2 slot（2 GPU、10 CPU），所有 arm 依序在同一組 GPU 上跑。
+  - **第 1 部分**：(a) rate 8..32 × 1000 req、(c) rate 2..8 × 600 req、solo 64，同 gate 4。三個 arm：
+    1. mixed4096_p256；
+    2. PRIO + fix（`_pn_dcap_cg1`）；
+    3. BWA-TP2 M2b + fix（`_kdM2b_pn_dcap_cg1`）。
+  - **第 2 部分（hang 壓力，probe 開）**：兩個 PD arm 各重啟一次，(a) r28、r32 交替各 3 次 × 1000 req。
+  - 控制器 SLO＝本 job 的 mixed solo。
+- **有效性條件**：
+  1. 兩部分共 12 次負載、兩個 PD arm **0 HANG**。
+  2. 第 1 部分照 `mg_gate5.py <dir> <job> bw4s _pn_dcap_cg1` 全部 PASS：gate2、S1、D probe，以及 BWA 的 §46 一致性檢查。
+  3. 每個 PD arm 的 log 都要有：
+     - 「D 的 CA grid 上限 108」的生效行（`dcap group tp: CA v2 grids capped: 1shot_push 108`）；
+     - `NCCL_MAX_CTAS set by environment to 24`；
+     - P group 的 all-reduce 在 probe 表中**沒有 ca 後端**。
+- **報告**：
+  - v1 @90／@99、deadline k=3：PRIO+fix、BWA+fix 各相對 mixed 的 %，以及 BWA 相對 PRIO 的 %。
+  - 與 989904 同節點以外的跨 job 比較（989904 PRIO+cg1 未修）只當參考：節點不同，n=1。
+  - E5（D probe 增量）。
+  - `_pn` 的代價：以 TTFT 呈現；microbench 推估每次 prefill +5～8%。
+- **判讀**：
+  - 有任何 HANG 就停下回報，附 stack 與 GPU 上 kernel 的 grid。
+  - 不預設勝負門檻。
+- **SU**：billing 10；預估約 2 小時 20 分 ≈ 117 SU，`--time` 3:20 撞滿最壞 167 SU。今日已用約 375（含 989904 估計）。

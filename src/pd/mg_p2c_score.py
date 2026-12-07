@@ -12,6 +12,9 @@ import sys
 D = sys.argv[1]
 P = "pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC"
 ARMS = [f"{P}_s1"] + [f"{P}_cg1_s{k}" for k in range(1, 6)] + [f"{P}_s2"]
+if os.environ.get("ARMS_FROM_LOGS") == "1":   # section 40: discover the arms from the server logs, in run order (mtime)
+    import glob
+    ARMS = [os.path.basename(f)[:-len(".server.log")] for f in sorted(glob.glob(os.path.join(D, "*.server.log")), key=os.path.getmtime)]
 
 
 def csvrows(p):

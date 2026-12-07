@@ -1826,3 +1826,21 @@ prio 模式（D probe 延遲 p50，單獨約 29–30 µs）：
   - 單卡 M2b v2 的預期是 (a)(b)(d) @90 追平 Y1、(c) −6%；這裡 origin 是 PRIO，所以「追平 PRIO 並在 (a) 補回 PRIO 對 mixed 的落後」是有利方向。
   - 若 BWA 在任何 workload 低於 PRIO 超過 5%，回報後先查換階紀錄，不為這次負載另加規則（避免過擬合）。
 - **SU**：billing 10；預估約 2 小時 ≈ 100 SU，`--time` 2:50 撞滿最壞 142 SU。
+
+### §49.1 期中（989904，25a-hgpn005，job 仍在跑）：**BWA arm 在 (a) r16 掛住**
+- 【已證】(a) 的 mixed、PRIO+cg1 全部 rate（8–32）都 rc=0；PRIO arm 0 HANG。
+- 【已證】BWA arm：warm、solo、r8、r12 rc=0；r16 在 05:37:45 起 63 s 沒有 scheduler batch，觸發 HANG 後 server 退出，r16 rc=1。之後 (a) r20–r32 會全部失敗。
+  - 整段停在原點 pmoe（duty 1.0，不 sleep），沒有換過階；yield 0。
+  - 當下 GPU：
+    - r0 上只有一個 kernel 在跑：custom all-reduce `all_reduce_1shot_push_kernel`，132×**1024** threads，占滿 132 SM；
+    - r1 上也只有一個：同一種 kernel，132×**128** threads；
+    - 兩 rank 的 prefill 與 decode stream 都未完成。
+  - host 端：兩 rank 的 main thread 都在等 decode 結果；prefill worker 都卡在 `_layer_ev` 的 lead-limit `synchronize`。
+- 【推論】這是跨 rank 的 custom all-reduce 順序倒置：
+  - r0 在跑 prefill group 的 CA，等 r1；r1 在跑 decode group 的 CA，等 r0。
+  - 雙方的另一個 CA 都排不上 SM，所以互等。block 大小 1024 vs 128 推定分屬 P 與 D，**未直接證實**哪個 kernel 屬哪個 group。
+  - 這和 cluster-4 NCCL 死結是不同的類型：沒有 NCCL kernel 在場，也就是 §38 所記 S5 殘餘風險的一種（CA 占滿 SM）。
+- 【未知】為什麼 PRIO+cg1 至今沒有出現（988253 n=14、988825、本 job (a) 全部 rate）而 BWA 會。
+  - 在 duty 1.0 下，BWA arm 和 PRIO 的差別只有：lead-limit host 同步（每層等第 k−4 層的 event）、own mark 的 stop／start kernel（graph 內）、rank 0 的控制器執行緒。
+  - n=1，還不能歸因。
+- job 繼續跑 (c)（mixed、PRIO、BWA），沒有取消。

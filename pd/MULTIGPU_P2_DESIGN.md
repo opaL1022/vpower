@@ -1292,3 +1292,80 @@ prio 模式（D probe 延遲 p50，單獨約 29–30 µs）：
   1. 0 SU：查 prefill graph 中 all-reduce 之後的第一個 kernel 的資源需求（cuobjdump／ncu 的 regs、smem、cluster dim）。
   2. 單卡 microbench v3（約 1 SU）：D 自旋佔每個 SM 1 個 block，P 換成「全 SM 暫存器」或 cluster kernel，預期 connection 與 context 不論怎麼設都會卡，作為這個機制的正對照。
   3. 修法方向回到「保證 P 有可用的 SM」：要嘛限制 D-CA 的 CTA 數，讓出整個 GPC（協調者原本的 (a)，但約束是形狀而不是數量）；要嘛就是 green ctx 切 SM（spread40）。
+
+## §35 0 SU 檢查結果與 microbench v3 預先登記（2026-12-07）
+
+### 35.1 0 SU 檢查：九次卡死的 SM 佔用（cuda-gdb dump 全部重新解碼）【已證】
+| 卡死 | D-CA 側：CA 所在 SM 數 | D-CA 側：完全空著的 SM | P-NCCL 側 |
+|---|---|---|---|
+| 977704 pn | 128 | 112, 113, 124, 126 | NCCL 24×544，SM 0–11、16–27，**cluster dim (4,1,1)** |
+| 981951 A（2 次） | 128／128 | 31, 93, 106, 107／106, 107, 124, 126 | 同上 |
+| 981951 B s4（probe 關） | 128 | 106, 107, 124, 125 | 同上 |
+| 983918 A1 s1 | 128 | 108, 109, 124, 126 | 同上 |
+| 983918 A2 s2 | 126 | 6, 10, 11, 17, 22, 23 | 同上 |
+| 983918 H3 gx_s3 | 127 | 98, 99, 113, 121, 123 | 同上 |
+| 977704 s1／s2 | 125／123 | 7 個／9 個（96–123 之間分散） | 同上 |
+
+- 修正 §34 的說法：CA（grid 132）不是「每個 SM 1 個、佔 128 個」。實際放在 123–128 個 SM 上，有的 SM 放了 2 個 CTA，**每次都留 4–9 個完全空的 SM**。
+- **所以只要 P 下一個 kernel 能用單一 SM，它就會慢慢前進，不會零進度。** 「整 SM 暫存器的 GEMM 排不上」這個解釋不成立（例如 168 reg × 384 thread、約 216 KB smem 的 FP8 GEMM：空 SM 上照樣能跑）。
+- 能解釋「SM 有空卻零進度」的只有：**需要同一 GPC 內好幾個 SM 同時空出的 kernel**，也就是 thread-block cluster。
+- 九次卡死中，P-NCCL 側跑的 NCCL all-reduce 都是 `cluster dim (4,1,1)`。NCCL 2.29.7 在 sm90 預設 CGA cluster 4。
+  - 對側的 P stream 上，同一個 all-reduce 要放 6 個 4-SM cluster。
+  - 空出的 SM 數量雖然有 4–9 個，但分散在不同區段，**看起來湊不出 4 個在同一 GPC**。這要靠下面的 GPC 對照表確認；九次卡死發生在不同的卡上，所以這只是近似檢查。
+- 其他 kernel 的資源：
+  - NCCL `AllReduce_Sum_bf16_RING_LL`：REG 96、static smem 14,144 B（cuobjdump）；
+  - DeepGEMM `sm90_fp8_gemm_1d2d_impl`：有 TMA multicast，cluster ≤ 2。
+  - 每次卡死的空 SM 裡幾乎都有相鄰的一對（98/99、106/107、108/109、10/11），所以 cluster-2 kernel 多半排得上，**最可能的擋點是 NCCL 的 cluster-4**【推論】。
+- NCCL 有 `NCCL_CGA_CLUSTER_SIZE` 這個 env（`strings libnccl.so.2` 有 `NCCL_CGA_CLUSTER_SIZE` 與 `Comm config CGA cluster size set to %d`）【已證】。
+- **更新後的循環（推論）**，形狀是 D-CA 側那一環，driver lock 是 P-NCCL 側那一環：
+  1. D-CA 側：CA 在等對側 D 的 CA；
+  2. 對側 D 卡在 `cuEventCreate`，在等 driver lock；
+  3. 對側 P 的 `cuGraphLaunch` 持有該 lock、阻塞，在等 NCCL 完成；
+  4. 對側 NCCL 在等 D-CA 側的 NCCL；
+  5. D-CA 側的 NCCL（cluster 4）因為 CA 佔著 SM，放不進任何 GPC。
+  - 這也解釋：spread40（P 有 92 個專屬 SM）不卡；(h)（不切 SM）照卡；v1／v2 microbench 的 P kernel 不是 cluster，所以重現不了。
+
+### 35.2 microbench v3（job `mg_pq3`，1 GPU，獨立二進位 `src/pd/pq3.cu`，不經 SGLang）
+- **GPC 對照表**：cluster K = 16／8／4／2 的 kernel 各跑 3 次，每個 SM 1 個 CTA，記下每個 cluster 的 `%smid`。用 union-find 合併成 GPC 分組（`pq3_plan.py`）。同一個 job 拿這張表定出兩個空 SM 集合：
+  - **SCAT**：5 個 SM，分散在 4 組，沒有一組有 4 個（模仿真實卡死）；
+  - **GRP4**：一個實際觀察到的 cluster-4 的 4 個 SM。
+- **D**：仿 CA 的自旋 kernel，grid 132 × 256 thread，38 reg（實際 CA 35 → 兩者都進位成 40），無 smem，最高優先權。落在「空 SM 集合」上的 CTA 立刻退出，其餘自旋 2,000 ms。先確認 132 個 CTA 都啟動、再等 20 ms，才發 P。
+- **P**：仿 NCCL 的 kernel，24 × 544 thread，95 reg，smem 15,168 B（cuobjdump 確認，與真的 NCCL kernel 相同），在最低優先權的另一條 stream。
+  - cluster 4（`nccl4`）或不用 cluster（`nccl1`）；
+  - 負對照是 1×128 的小 kernel（`small`）。
+- **判讀量**：`lead_first_ms` = 自旋結束時間 − P 第一個 CTA 開始時間（兩者都是 globaltimer）。
+  - **stall**：< 1 ms，P 等到 D 結束才開始；
+  - **progress**：> 100 ms；
+  - 其餘是 partial。
+  - 同時記下實際空著的 SM（`free_actual`），確認佈局如設計。
+- **lock 環節**：stream S 上先放一個 3,000 ms 的自旋 kernel。P 執行緒不停對 S 做 `cudaGraphLaunch`（每張 graph 32 個小 kernel，上限 10 萬次），E 執行緒每 1 ms 做 `cudaEventCreate`／`Destroy`（DisableTiming，跟 torch 一樣），記錄兩邊的最長延遲。connection = 8（與 server 相同）。
+
+### 35.3 預先登記的預期與判讀
+| 臂 | 空 SM | P | 次數 | 預期（機制成立時） |
+|---|---|---|---|---|
+| S1 正對照 | SCAT | nccl4 | 3 | **stall** 3/3 |
+| S2 | SCAT | nccl1 | 3 | progress 3/3（不用 cluster 就排得上） |
+| S3 | GRP4 | nccl4 | 3 | progress 3/3（空出整組就排得上，等於「讓出整個 GPC」修法的預測） |
+| S4 負對照 | 無 | small | 3 | progress 3/3（共駐沒問題） |
+| S5 資訊 | 無 | nccl1 | 3 | 不登記方向：NCCL-like CTA 能否與 CA-like CTA 共駐同一 SM（決定只把 cluster 設成 1 夠不夠） |
+| S6 資訊 | 無 | nccl4 | 1 | 不登記 |
+| S7 資訊 | 九組實際卡死的空 SM | nccl4 | 各 1 | 用本卡的 GPC 表判斷：組內 < 4 個的預期 stall，≥ 4 個的預期 progress（不同卡的 floorsweeping 不同，只當參考） |
+| L1 | — | 32-kernel graph | 3 | 若 lock 環節成立：`cudaGraphLaunch` 某次之後阻塞到自旋結束，且同一時間 `cudaEventCreate` 也阻塞（> 10 ms） |
+| L2 | — | 1-kernel graph | 1 | 同上 |
+
+- **形狀機制【已證】的條件**：S1 3/3 stall，且 S2、S3、S4 全部 progress，且 `free_actual` 與設計相符。
+  - S1 不 stall ⇒ cluster 假說不成立，停下回報。
+  - S1 stall 但 S2 或 S3 也 stall ⇒ 擋點不只 cluster（可能是共駐限制），停下回報。
+- **lock 環節**只用來決定死結的另一環是否也在單卡重現：
+  - L 成立 ⇒ 兩環都有單卡證據，整個循環仍標【推論】，要等修法在真實系統打斷它才算證實；
+  - L 不成立 ⇒ 另一環照記「未解釋」。修法只要打斷形狀那一環就夠，不受影響。
+- **成本**：約 3–5 分鐘，billing 4 ⇒ < 0.5 SU。
+
+### 35.4 修法候選（照一般性排序；microbench 結果出來再定，之後先登記壓力測試才投 serving）
+1. **`NCCL_CGA_CLUSTER_SIZE=1`**：NCCL 原生開關，沒有調過的常數，不依賴 workload 或 GPC 拓樸。前提是只要有任一 SM 能放 NCCL CTA 就能前進：
+   - 九次卡死都有 ≥ 4 個空 SM；
+   - S5 決定「完全沒有空 SM 時能否共駐」。若 S5 stall，這個修法對「CA 剛好佔滿 132 個 SM」的情況沒有保證，要和第 2 項並用。
+   - 代價：NCCL prefill all-reduce 可能變慢，需要量測。
+2. **限制 custom AR 的 grid，讓出至少一整個 GPC**：要依 GPC 表決定數字，屬於硬體拓樸常數，一般性較低。
+3. **green ctx 切 SM（spread40 型）**：已知不卡，但 D 失去整卡、吞吐較低。
+4. 不採用：只消除 probe 的 event（§30 已證不夠）。

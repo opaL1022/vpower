@@ -1370,3 +1370,27 @@ prio 模式（D probe 延遲 p50，單獨約 29–30 µs）：
 2. **限制 custom AR 的 grid，讓出至少一整個 GPC**：要依 GPC 表決定數字，屬於硬體拓樸常數，一般性較低。
 3. **green ctx 切 SM（spread40 型）**：已知不卡，但 D 失去整卡、吞吐較低。
 4. 不採用：只消除 probe 的 event（§30 已證不夠）。
+
+## §36 microbench v3（987998）結果：**負對照失效 ⇒ shape 部分無效，停下回報**；lock 環節在單卡重現（2026-12-07）
+- job 987998，1 GPU（25a-hgpn022），2 分 03 秒，billing 4 ⇒ **約 0.14 SU**。33 個子項全部 rc=0。結果在 `results/mg/pq3_987998/`。
+- **shape 臂：24/24 全部 stall**，包含：
+  - 負對照 S4（1×128 小 kernel、無 cluster）3/3 stall；
+  - S2（無 cluster）、S3（空出實測 cluster-4 的 4 個 SM）也都 stall。
+  - 每一臂 P 的第一個 CTA 都在自旋結束後 0.01 ms 才開始。
+  - 佈局本身符合設計：132 個 CTA 全部啟動，`free_actual` 等於要求的集合，沒有 SM 放 2 個。
+- **判讀**：照 §35.3，S4 失效 ⇒ 這個 harness 下「P 在自旋期間完全不能啟動」，跟 kernel 形狀無關。**S1 的 stall 不能當作 cluster 機制的證據**。
+  - 與 v1／v2 的差別：這次 P kernel 在該行程中**第一次**發射時，自旋 kernel 已經在跑；v1／v2 的 P kernel 都先跑過或先 capture 過。
+  - 最可能是 CUDA lazy module loading（CUDA 12.2+ 預設 LAZY）在第一次發射時載入 kernel，要等裝置上的工作完成【推論，未驗】。
+  - 修正版：發射前先把每個 kernel 都暖身一次，或設 `CUDA_MODULE_LOADING=EAGER`。約 0.15 SU，等裁定。
+  - 真實 server 的 kernel 都已在 graph capture 時載入，所以這個 artifact 不代表真實機制。
+- **GPC 對照表**（這張卡）【已證】：
+  - cluster 以 SM「對」為單位，同組的對以 16 為間隔，例如 {2,3,18,19,34,35,…,106,107}；共 7 組 16 個 SM、1 組 8 個（0,1,16,17,32,33,48,49）。
+  - SM 120–131 的 6 對沒有跟任何組合併（只出現在 cluster-2）。
+  - 用這張表看九組實際卡死的空 SM：同一組內最多 2–3 個，**沒有一組湊到 4 個**。這與 cluster-4 假說一致；但卡死發生在別張卡上，只當參考。
+- **lock 環節：在單卡重現**【已證，microbench】：
+  - stream S 被 3,000 ms 的 kernel 擋住時，`cudaGraphLaunch` 到第 1,021 次（2.2–3.6 ms 時）開始阻塞，一次卡 ≈ 2,998 ms，直到 kernel 結束。
+  - 同一時間另一個執行緒的 `cudaEventCreate` 也阻塞 ≈ 2,992–2,997 ms。
+  - 32-kernel graph 3/3、1-kernel graph 1/1 都一樣。
+  - ⇒ 「P 對被擋住的 stream 持續 launch graph → launch 佇列滿 → `cuGraphLaunch` 阻塞並持有 driver lock → D 的 `cuEventCreate` 跟著阻塞」這一環，在無 NCCL、無 SGLang 的單卡上成立。
+  - 死結的 P-NCCL 側正是這個狀態：P 執行緒在 `cuGraphLaunch`，D 執行緒在 `cuEventCreate`。
+- **對修法的意義（推論）**：lock 環節是 driver 行為，任何「P 執行緒對被擋住的 stream 不停 launch」都會觸發。所以除了形狀那一環，**限制 P 的 launch 深度**（例如 per-layer replay 之間等前一層的 event，不讓 P 超前排太多）也是一個一般性的修法候選：它打斷的是 lock 這一環，與 GPC 拓樸無關。

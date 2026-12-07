@@ -1844,3 +1844,14 @@ prio 模式（D probe 延遲 p50，單獨約 29–30 µs）：
   - 在 duty 1.0 下，BWA arm 和 PRIO 的差別只有：lead-limit host 同步（每層等第 k−4 層的 event）、own mark 的 stop／start kernel（graph 內）、rank 0 的控制器執行緒。
   - n=1，還不能歸因。
 - job 繼續跑 (c)（mixed、PRIO、BWA），沒有取消。
+
+### §49.2 協調者線索查核（0 SU）：P group 的後端**沒有**被改掉，不是 harness bug
+- 【已證】989904 中 PRIO+cg1 與 BWA 的 probe 表，P 旗標 `pdmux_prefill_tp:0` all_reduce 的組成逐筆相同：
+  - capture：CA ≤1MB 194、≤8MB 970、≤32MB 776；NCCL `_all_reduce_in_place` ≤32MB 776、>32MB 1552。
+  - eager：CA 388／1940／1552；NCCL 1552／3104。
+- 【已證】988825 的 PRIO+cg1（pyhook46v7）也是同樣的組成，各計數完全相同。
+- 三者的 env 都沒有 `VP_TP2_P_NCCL`（`_pn`）；`disable_custom_all_reduce` 在 988253、988825、989904 都是 False。mixed 沒有 pdmux，也就沒有 P group。
+- 所以 P 走 CA 是 PRIO 一直以來的組態，不是 pyhook47／jsrv52 掉了開關：
+  - ≤32MB 的 prefill 走 CA，其中一部分同時走 NCCL in-place；>32MB 走 NCCL。
+  - cluster-4 死結裡的 NCCL kernel 就來自 NCCL 那部分。
+- 結論：BWA 與 PRIO 在 duty 1.0 下仍只差 §49.1 所列三項（lead-limit host 同步、own mark kernel、rank 0 控制器執行緒）。§49.1 的 CA 互等不是 harness 差異造成的；機制仍未歸因（n=1）。

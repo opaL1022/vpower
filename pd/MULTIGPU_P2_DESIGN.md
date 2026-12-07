@@ -1155,3 +1155,49 @@ prio 模式（D probe 延遲 p50，單獨約 29–30 µs）：
   - 會削弱 P 的 CPU 前置。成本：中；P 的 throughput 損失要量。
 - **(g) 兩個 rank 的 D 與 P collective 全序**（§26 的 (b)）。成本：高。
 - 建議下一步：先用 0 SU 讀碼列出 D 執行緒熱路徑上所有會拿寫鎖的 driver 呼叫，評估 (c+) 的完整性；同時想清楚第 3 步（D-CA 那一側 P launch 被擋）的機制。
+
+## §31 0 SU 讀碼結果＋下一步登記（2026-12-07，協調者裁定：先讀碼，再挑 (h)／(c+)／(f)）
+
+### 31.1 協調者線索 1：P 的 wait_stream 等的是誰
+- P 執行緒的 `run_batch` 走 `enable_pdmux and is_split_prefill()` 分支（py-spy：`scheduler.py:4144`）【已證】：
+  - `resolve_forward_inputs`：prefill 只做 pinned H2D，沒有 wait；
+  - `tp_worker.forward_batch_split_prefill`：ph41t PGRAPH 版，直接呼叫 `model_runner.forward`；
+  - `_copy_auxiliary_output_to_cpu`。
+  - 這一支**沒有** `wait_stream`。協調者指的那兩處（4053、4124）在 overlap 分支，只有 D 走。另外 P 執行緒設了 thread-local `no_overlap`。
+- P 的 forward 路徑：breakable cuda graph 的 replay 只是「segment replay＋break 函式」，沒有 wait_stream。
+  - 它的 wait_stream hook 只在 capture 期間作用；
+  - qwen3 的 alt_stream 只在 capture 模式（graph 內）使用，replay 時不碰共用的 alt stream。
+- ph41t 的 P worker：除了 prefill 開頭的 fence 4 `prefill_stream.wait_event(alloc_ev)`，沒有其他 P 等別的 stream。`alloc_ev` 記錄在 side stream，side stream 上沒有任何等 D 的程式碼。
+- **修正 §28.2 的一個論證**：§28.2 說「P 在中間層、不在開頭 ⇒ fence 4 不是 GPU0 P 的頭」不成立。launch 是非同步的，P 執行緒在 launch 中間層，不代表 GPU 上 P stream 已經越過開頭的 wait。撤回這條，改為「side stream 上沒有等 D 的程式碼」。
+- **結論**：沒找到顯式的「P 等 D」。「D-CA 那一側 GPU 上 P stream 的頭是一個等不到的 wait」仍是開放問題，wait 是什麼未識別。
+
+### 31.2 最符合證據的機制 H1'（推論，用 microbench v2 測）
+- §28 的 microbench 裡，D stream 上自旋 kernel 之後**沒有東西**。真實的 decode graph 在 CA 之後還有大量 kernel，每一個都依 stream 順序等 CA 完成。
+- 若 D 的工作與 P 的工作共用一條硬體佇列，排在佇列頭的是「CA 之後、等 CA 完成的 D kernel」（不是已全部派發的 CA 本身），P 的工作在它後面就派不出去。
+  - 結果：SM 有空卻沒有 P kernel，P 的佇列塞滿，cuGraphLaunch 持鎖阻塞。
+  - 這能同時解釋 D-CA 那一側的每一個觀察。
+  - green ctx（spread40）在三個高負載 job 都沒卡，也符合：P、D 在不同 context。
+- **microbench v2（單卡、約 2 SU，不是 serving，可並行）**：同一套 bench，D graph = 自旋＋**64 個依序等它的小 kernel**（`--dsucc 64`）。
+
+| 臂 | connection | 佈局 | 用途 |
+|---|---|---|---|
+| c1_pos2 ×3 | 1 | raw:0:1 | 新正對照：D 有後繼時，同一條佇列會不會擋住 P |
+| c1_torch2 | 1 | torch:0 | server 佈局 |
+| c8_nosucc_ctrl | 8 | raw:0:1、無後繼 | 重現 §28（預期 progress） |
+| c8_sweep2 | 8 | raw:G:1，G = 0–16 | 分配規則（現在有機會看到 stall） |
+| c8_torch2 ×8 | 8 | torch:K，K = 0–7 | server 的 stream 佈局 |
+| c32_torch2 ×4 | 32 | torch:0–3 | 調高 connection |
+| c1_gctx2 ×3、c8_gctx2 ×3 | 1／8 | 兩個全 SM green ctx | (h) 是否分開佇列 |
+
+- **事前判讀（只做描述，不卡住 (h) 的真實系統測試）**：
+  - c1_pos2 3/3 stall ⇒ 「依賴後繼造成同一佇列的隊頭阻塞」重現【可證】；否則 H1' 在佇列層級不成立，回報。
+  - c8_torch2 有 stall ⇒ server 的 stream 佈局本身就會共用。全 progress ⇒ 共用若存在，只能來自 graph launch 的內部 stream，bench 測不到。
+  - c8_gctx2 3/3 progress ⇒ (h) 的兩個 context 在有後繼時也分開佇列。
+
+### 31.3 選 (h)
+- **為什麼選它**：
+  - 唯一有真實系統支持的候選：分開 context 的 green ctx 在 977704 C、978755 (a)(c) 的高負載都沒卡；
+  - §28 顯示兩個全 SM green ctx 在 connection 8 下保住優先權（2.70，有優先權參考 2.81）；
+  - 改動小，只換 PRIO 建 stream 的方式。
+- **(c+) 與 (f) 的問題**：(c+) 要找齊 D 路徑上所有要寫鎖的呼叫，漏一個就還是會卡；(f) 的 P 效能代價要另外量。兩者先保留。
+- **(h) 的實作與事前登記**寫在 §32，投之前完成。

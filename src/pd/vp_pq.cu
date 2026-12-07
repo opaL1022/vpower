@@ -73,3 +73,26 @@ extern "C" double pq_probe_us(unsigned long long stream, unsigned long long ns, 
   while (cudaStreamQuery((cudaStream_t)stream) == cudaErrorNotReady) { }
   return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
 }
+
+// (h) section 31: two green contexts over the WHOLE SM set of device `ordinal` (explicit, not the current context), one
+// stream each: out[0] = stream at prio_a in context A, out[1] = stream at prio_b in context B. Returns the SM count of the
+// resource (both contexts span all of it) or <0 on a driver refusal. Called with the rank's own device index.
+extern "C" int pq_gc_full_dev(int ordinal, int prio_a, int prio_b, unsigned long long* out) {
+  cudaSetDevice(ordinal);
+  cudaFree(0);
+  CUdevice dev;
+  if (cuDeviceGet(&dev, ordinal) != CUDA_SUCCESS) return -1;
+  CUdevResource all;
+  if (cuDeviceGetDevResource(dev, &all, CU_DEV_RESOURCE_TYPE_SM) != CUDA_SUCCESS) return -2;
+  CUdevResourceDesc d;
+  if (cuDevResourceGenerateDesc(&d, &all, 1) != CUDA_SUCCESS) return -3;
+  int pr[2] = {prio_a, prio_b};
+  for (int i = 0; i < 2; ++i) {
+    CUgreenCtx g;
+    if (cuGreenCtxCreate(&g, d, dev, CU_GREEN_CTX_DEFAULT_STREAM) != CUDA_SUCCESS) return -4 - 10 * i;
+    CUstream s;
+    if (cuGreenCtxStreamCreate(&s, g, CU_STREAM_NON_BLOCKING, pr[i]) != CUDA_SUCCESS) return -5 - 10 * i;
+    out[i] = (unsigned long long)s;
+  }
+  return all.sm.smCount;
+}

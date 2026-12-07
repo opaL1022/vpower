@@ -41,6 +41,8 @@ ap.add_argument("--spin_ms", type=float, default=3000.0)
 ap.add_argument("--plaunch", default="graph", choices=["graph", "direct"])
 ap.add_argument("--tag", default="")
 ap.add_argument("--rep", type=int, default=0)
+ap.add_argument("--dsucc", type=int, default=0, help="v2 (section 31): tiny kernels queued AFTER the spinner in the same D graph "
+                "(the decode graph has many kernels behind the custom all-reduce, each waiting for it in stream order)")
 A = ap.parse_args()
 
 INIT_BEFORE = torch.cuda.is_initialized()
@@ -120,7 +122,9 @@ def run_stall(spec, d, p):
     cnt = torch.zeros(1, dtype=torch.int64, pin_memory=True)
     cptr = cnt.data_ptr()
     rd = lambda: ctypes.c_uint64.from_address(cptr).value  # noqa: E731
-    d_launch, _ = capture(d, lambda: L.pq_spin(d, int(A.spin_ms * 1e6), NSM, 256))
+    dcnt = torch.zeros(1, dtype=torch.int64, pin_memory=True)
+    dptr = dcnt.data_ptr()
+    d_launch, _ = capture(d, lambda: [L.pq_spin(d, int(A.spin_ms * 1e6), NSM, 256)] + [L.pq_tick(d, dptr) for _ in range(A.dsucc)])
     if A.plaunch == "graph":
         p_launch, _ = capture(p, lambda: [L.pq_tick(p, cptr) for _ in range(8)])
     else:
@@ -199,7 +203,7 @@ def run_prio(spec, d, p):
 specs = A.layouts.split(",")
 for spec in specs:
     rec = {"tag": A.tag, "rep": A.rep, "mode": A.mode, "layout": spec, "plaunch": A.plaunch, "conn_env": ENV_CONN,
-           "cuda_init_before_env_read": INIT_BEFORE, "prio_range": [LO, HI], "spin_ms": A.spin_ms}
+           "cuda_init_before_env_read": INIT_BEFORE, "prio_range": [LO, HI], "spin_ms": A.spin_ms, "dsucc": A.dsucc}
     try:
         d, p, info = make_layout(spec)
         rec.update({k: v for k, v in info.items() if k != "keep"})

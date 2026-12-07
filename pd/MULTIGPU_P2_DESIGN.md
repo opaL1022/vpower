@@ -1691,3 +1691,38 @@ prio 模式（D probe 延遲 p50，單獨約 29–30 µs）：
 - **只報告、不當閘門**：各階的 TTFT 與 TPOT 方向。
   - 預期 Y 階 TTFT 下降、TPOT 上升；duty 越低 TTFT 越高、TPOT 越低，與單卡相同。
   - n=1、300 req，只看方向。
+
+### §46.1 第 2 步結果：989646（25a-hgpn042，28 分，約 47 SU）——**不通過（pm40 掛住），停在第 2 步**
+- 【已證】條件 2–4 在 9 個 arm 全部成立：
+  - 兩 rank 的共識階序列逐筆相同；固定階 arm 只套用 1 次，index 正確；
+  - 同一個 prefill launches N 下，兩 rank 的 decode yields 相同（Y1 522/522、Y2 450/450、Y4 79/79）；
+  - 每個 arm 都是 rank 1 無控制器、rank 0 只有 1 個控制器；
+  - 0 RANK MISMATCH、0 CROSS、0 sitecustomize 錯誤。
+- 【已證】條件 1 失敗：**pm40 在 warmup 掛住**，兩 rank 都觸發 HANG，該 arm 的 bench 全部 rc=1。其餘 8 個 arm 都完成。
+  - r1 的 prefill stream 正在跑 `k_pace_rel`（sleep kernel，1 block）。
+  - r0 的 prefill stream 正在跑 `all_reduce_1shot_push_kernel`，在等 r1。
+  - 兩 rank 的 prefill worker 都卡在 `_layer_ev` 的 lead-limit `synchronize`；decode stream 都是 idle。
+- 【推論】機制：相對 pacing 在 TP2 下會放大兩 rank 之間的偏差。
+  - 每層睡 f×（距上一個 mark 的時間），f = 1/duty − 1。這段時間包含 all-reduce 等對方的時間。
+  - 所以 rank 間的 sleep 差每層乘上 f，48 層下來，f>1 時發散。
+  - 八階中只有 pm40 的 f = 1.5 > 1；pm55 是 0.82、pm70 0.43、pm85 0.18。
+  - 單卡沒有等對方這一段，所以 M2b 單卡不會出這個問題。
+  - 離線模型 `src/pd/pace_tp2_sim.py`（每層 host 啟動延遲 10–50 µs）的結果：
+    - duty 0.40：2 rank 的 prefill 是單 rank 的 10⁵–10⁶ 倍（≈ 掛住）；
+    - duty 0.55：1.04–1.18 倍；duty ≥0.70：≤1.09 倍。
+- 【已證】M2b 動態階：(a) 換階 1 次，兩 rank 一致；(c) 整段停在原點。動態路徑在實機只測到 1 次換階。
+- **只報告、不當閘門**：(a) r16 / r24 的 median TTFT（ms）與 TPOT（ms），n=1，各 300 req。
+  - Y1 66/86、12.3/16.8
+  - Y2 72/102、11.5/15.2
+  - Y4 92/136、10.8/13.9
+  - pmoe 98/160、10.6/12.8
+  - pm85 117/232、10.4/12.6
+  - pm70 165/553、10.4/12.1
+  - pm55 274/1027、10.3/11.0
+  - M2b 97/157、10.5/13.0
+  - 方向與單卡相同：Y 階 TTFT 降、TPOT 升；duty 越低 TTFT 越高、TPOT 越低。
+  - pm55／pm70 在 r24 的 TTFT 膨脹很大，可能有部分來自上述偏差放大（f<1 會收斂，但有殘量）。【推論】，未分離。
+- **待決（不自行選）**：
+  1. TP2 階梯拿掉 pm40（7 階）。最簡單，但 pm55 仍有部分放大。
+  2. 把 sleep 改成依兩 rank 一致的量，例如以本 rank 不含 all-reduce 等待的工作時間計 f×W；要改 pace 的 mark 位置。
+  3. 改成絕對 pacing：用參考表（prefill ntok→每層時間）算每層睡多久，與 rank 無關。

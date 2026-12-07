@@ -18,6 +18,11 @@ B, J = sys.argv[1], sys.argv[2]
 HERE = os.path.dirname(os.path.abspath(__file__))
 MIX, FUS = "mixed4096_p256", "mixed4096_p256_fuse"
 PDG = "pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC"
+# v3 (section 41): optional argv[3] = the PRIO arm name (e.g. ..._kC_cg1 = PRIO + NCCL_CGA_CLUSTER_SIZE=1); when given, PRIO is
+# a candidate again and its checks count toward validity (in v2 they were report only because of the known hang).
+PRIO_STRICT = len(sys.argv) > 3
+if PRIO_STRICT:
+    PDG = sys.argv[3]
 GC = "pdspread40go_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC"
 WL = {"a": ("8 12 16 20 24 28 32", 1000), "c": ("2 3 4 5 6 7 8", 600)}
 FAIL = []
@@ -52,7 +57,7 @@ for wl, (rates, n) in WL.items():
                 os.symlink(os.path.join(os.path.abspath(d), f), os.path.join(T, f))
     nr = "warm=64,solo=64," + ",".join(f"r{r}={n}" for r in rates.split())
     for arm in (GC, PDG):   # v2 (section 24): PRIO pdgo is a reference arm (known TP2 hang at high load) -> its checks are report only
-        ckk = ck if arm == GC else (lambda c, m: print(("ok   " if c else "REF-FAIL ") + m))
+        ckk = ck if (arm == GC or PRIO_STRICT) else (lambda c, m: print(("ok   " if c else "REF-FAIL ") + m))
         rc, out = run([os.path.join(HERE, "mg_gate2.py"), T, MIX, arm, nr])
         bad = [l for l in out.splitlines() if l.startswith("FAIL")]
         ckk(rc == 0, f"({wl}) mg_gate2 mixed vs {arm[:12]}: {len(bad)} failed {bad[:4]}")
@@ -95,7 +100,7 @@ for wl, (rates, n) in WL.items():
               f"E7 |r0-r1| GPU step p50 {st.median(rel) * 100 if rel else float('nan'):.2f}% p90 "
               f"{sorted(rel)[int(0.9 * len(rel))] * 100 if rel else float('nan'):.2f}% ({len(rel)} steps)")
         if arm in (PDG, GC):
-            (ck if arm == GC else (lambda c, m: print(("ok   " if c else "REF-FAIL ") + m)))(len(pr0) >= 30 and len(pr1) >= 30, f"({wl}) [{arm[:12]}] D probe >=30 with and without P ({len(pr0)} / {len(pr1)})")
+            (ck if (arm == GC or PRIO_STRICT) else (lambda c, m: print(("ok   " if c else "REF-FAIL ") + m)))(len(pr0) >= 30 and len(pr1) >= 30, f"({wl}) [{arm[:12]}] D probe >=30 with and without P ({len(pr0)} / {len(pr1)})")
             for r in "01":
                 f = os.path.join(T, f"{arm}.r{r}.agree.jsonl")
                 R = [json.loads(l) for l in open(f) if l.strip()] if os.path.exists(f) else []

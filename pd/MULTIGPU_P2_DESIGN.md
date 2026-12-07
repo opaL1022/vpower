@@ -1507,3 +1507,26 @@ prio 模式（D probe 延遲 p50，單獨約 29–30 µs）：
   - 每個 C 臂 server log 有 2 行 `NCCL_CGA_CLUSTER_SIZE set by environment to 1`；A 臂 0 行。
 - **成本**：約 2 小時，上限 2 小時 45 分，billing 10 ⇒ 約 100 SU，最壞約 138 SU。今日已用約 141 SU。
 - 投遞前 squeue，serving 一次一個。
+
+## §41 正式 TP2 量測預先登記：PRIO＋cluster 1 對 mixed 對 green ctx（(a)(c)）（2026-12-08；只在 §40 通過時投遞）
+- **job `mg_p2g5`**，4 GPU，與 978755（gate 4）完全相同的設計：
+  - 槽 A（GPU 0–1）：mixed、mixed＋fusion；
+  - 槽 B（GPU 2–3）：green ctx（spread40）、PRIO；
+  - 各跑 (a) 8–32 × 1000、(c) 2–8 × 600；NSOLO=64。
+- **只改三點**：
+  - PRIO 臂改成 `_cg1`（PRIO＋`NCCL_CGA_CLUSTER_SIZE=1`）；
+  - hook 由 pyhook46v5 換成 pyhook46v7（probe 開，與 978755 同為 probe 開；v7 只多了 probe 模式開關、v7 狀態 query、(h) 的 env 閘門，預設路徑相同）；
+  - wrapper 由 jsrv47 換成 jsrv51。
+- **計分**：同一個 gate-4 計分器 `src/pd/mg_gate4.py`（v1 @90／@99、deadline k=3；SLO＝各 workload 的 TP2 mixed 自己的 solo）。
+  - 唯一改動：可選的第 3 個參數，指定 PRIO 臂名稱。指定時 PRIO 的檢查計入有效條件（978755 時因已知會卡，PRIO 只報）。
+  - 不帶第 3 個參數時，對 978755 重跑的輸出與 `mg_gate4_v2.txt` 逐行相同【已證】。
+- **有效條件**：
+  - `GATE4 VALIDITY PASS`，PRIO 也算在內：完成數全對、0 HANG、0 RANK MISMATCH、S1 共識、D 探針有 P／沒 P 各 ≥ 30；
+  - PRIO 臂 server log 有 cluster 1 的 env 行。
+  - PRIO 卡死 ⇒ 修法在 4 GPU 的 job 裡失效，停下回報。
+- **要回答的問題（只報，n=1，PD 臂與 mixed 在不同 GPU 對，是已登記的混淆）**：
+  - (c) PRIO 對 mixed 的優勢是否保住。978755 的參考值：(c) v1@90 +6.5%、k=3@90 +26.2%；
+  - (a) 各臂的 v1／k=3；
+  - green ctx 與 978755 是否一致（重現性）；
+  - E5／E6／E7。
+- **成本**：約 1 小時 25 分，上限 1 小時 50 分，billing 20 ⇒ 約 140 SU，最壞約 183 SU。

@@ -136,6 +136,7 @@ def tele(t0, t1):
     return out
 
 
+PC, PPREV = [], {}   # per process (jsrv53 'p' lines): [(epoch, router|bench, cores used over the previous ~1 s)]
 CC = []   # client CPUs (jsrv53 clicpu.txt): [(epoch, busy share of the busiest client CPU over the previous ~1 s)]
 cp_ = os.path.join(D, "clicpu.txt")
 if os.path.exists(cp_):
@@ -144,6 +145,11 @@ if os.path.exists(cp_):
         x = l.split()
         if x[:1] == ["t"] and len(x) == 2:
             t = float(x[1]); continue
+        if x[:1] == ["p"] and len(x) >= 5 and t is not None:   # per process: p <router|bench> pid utime stime [threads]
+            k, pid, ut = x[1], x[2], int(x[3]) + int(x[4])
+            if (k, pid) in PPREV and t > PPREV[(k, pid)][0]:
+                PC.append((t, k, (ut - PPREV[(k, pid)][1]) / 100 / (t - PPREV[(k, pid)][0])))
+            PPREV[(k, pid)] = (t, ut); continue
         if t is None or len(x) < 6 or not x[0].startswith("cpu"):
             continue
         v = list(map(int, x[1:9])); idle = v[3] + v[4]; tot = sum(v)
@@ -154,6 +160,19 @@ if os.path.exists(cp_):
             else:
                 CC.append((t, b))
         prev[x[0]] = (idle, tot)
+
+
+def proccpu(t0, t1):
+    """per process kind: (mean, max) cores used in [t0, t1]; the max is the 1-s peak summed over that kind's processes"""
+    out = {}
+    for k in ("router", "bench"):
+        by = {}
+        for t, kk, c in PC:
+            if kk == k and t0 <= t <= t1:
+                by[round(t)] = by.get(round(t), 0) + c
+        if by:
+            out[k] = (st.mean(by.values()), max(by.values()))
+    return out
 
 
 def clicpu(t0, t1):
@@ -345,6 +364,9 @@ else:
             # the bench window also holds the client's start-up (dataset tokenisation, ~15-20 s at 100% of one CPU) and its
             # post-processing; the arrival period is the last `duration` seconds before a ~3 s tail (J0 990156)
             cc = clicpu(w[0][2] - 3 - j.get("duration", 0), w[0][2] - 3) if (w and j.get("duration")) else None
+            pcs = proccpu(w[0][2] - 3 - j.get("duration", 0), w[0][2] - 3) if (w and j.get("duration")) else {}
+            if pcs:
+                print(f"   [{r}] {ph}: cores used (mean / 1-s peak) " + ", ".join(f"{k} {a:.2f} / {b:.2f}" for k, (a, b) in pcs.items()))
             if cc:
                 ck(cc[1] < 95, f"[{r}] {ph}: client CPU busiest mean {cc[0]:.0f}% max {cc[1]:.0f}% (< 95% at peak; else the client limits the arrival process)")
             rows.append((r, ph, j.get("median_ttft_ms"), j.get("p90_ttft_ms"), j.get("median_tpot_ms"), j.get("p99_itl_ms"),

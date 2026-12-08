@@ -3,7 +3,7 @@
 #SBATCH --account=<project>
 #SBATCH --nodes=1
 #SBATCH --gres=gpu:4
-#SBATCH --cpus-per-task=20
+#SBATCH --cpus-per-task=24
 #SBATCH --mem=400G
 #SBATCH --exclude=25a-hgpn004,25a-hgpn006,25a-hgpn007,25a-hgpn008,25a-hgpn009,25a-hgpn010,25a-hgpn016,25a-hgpn036,25a-hgpn[101-177]
 #SBATCH --time=01:50:00

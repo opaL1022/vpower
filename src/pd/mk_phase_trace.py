@@ -5,7 +5,7 @@ Writes into <out dir>:
   ph_trace.json  ShareGPT-format, in send order; the "gpt" turn is a filler text that re-encodes to exactly the output length
                  (bench_serving takes the output length from the completion when --sharegpt-output-len is not given)
   ph_sched.json  [[count, rate], ...] for clienthook53 VP_RATE_SCHEDULE
-  ph_solo.json   warm / solo set: 32 C + 32 B prompts interleaved, same output lengths (SLO reference covers both lengths)
+  ph_solo.json   warm / solo set: 32 C + 32 B prompts in C B B C order (each round-robin instance gets 16 + 16), same output lengths (SLO reference covers both lengths)
   ph_meta.json   segments (phase, first index, count, rate), parameters, prompt sources
 No prompt is reused (abort if a pool runs out; the registered rate range needs at most C 4,064 / B 16,160).
 Every entry is checked: prompt tokens + output tokens <= CTXLEN (else bench_serving would drop it and shift the schedule) and the
@@ -56,8 +56,8 @@ for s in range(nseg):
         trace.append(take(ph)[0])
     sched.append([n, r])
 solo = []
-for i in range(32):
-    for ph in ("C", "B"):
+for i in range(32):   # C B B C C B B C ...: with round robin (even -> instance 0, odd -> instance 1) each instance gets 16 C + 16 B
+    for ph in (("C", "B") if i % 2 == 0 else ("B", "C")):   # (J2 990764's C B C B order put every C on instance 0: TPOT 3.68 vs 3.47 was C vs B)
         solo.append(take(ph)[0])
 os.makedirs(od, exist_ok=True)
 json.dump(trace, open(f"{od}/ph_trace.json", "w")); json.dump(sched, open(f"{od}/ph_sched.json", "w"))

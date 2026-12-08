@@ -174,18 +174,33 @@ sed 's/^/   /' $OUT/decattn_test.log | tail -6; [ $GRC = 0 ] || { echo "gate fai
 nvidia-smi -i ${CUDA_VISIBLE_DEVICES:-0} --query-gpu=index,timestamp,utilization.gpu,clocks.sm,power.draw,temperature.gpu,clocks_event_reasons.active,utilization.memory,clocks.mem --format=csv -lms ${GPU_LMS:-200} > $OUT/gpu.csv 2>&1 &
 SMI=$!
 fi
-# CPU pinning (same for every arm): server gets the job's CPUs minus the last 2, bench client gets the last 2
-read SRV CLI < <(taskset -cp $$ | sed 's/.*: //' | $PY -c "
-import sys
+# CPU pinning (same for every arm): the client gets the last CLI_N (default 2) CPUs of the NUMA node holding most of the job's
+# CPUs, the servers get the rest. jsrv53: RTR_N > 0 splits the client into router CPUs (first RTR_N; RCLI) and bench_serving CPUs
+# (rest; BCLI) -- J2 990764: router + bench on 2 shared CPUs hit 100% with 1024-token streams (26-64 req/s).
+read SRV CLI RCLI BCLI < <(taskset -cp $$ | sed 's/.*: //' | CLI_N=${CLI_N:-2} RTR_N=${RTR_N:-0} $PY -c "
+import sys, os, glob
 s=[]
 for p in sys.stdin.read().strip().split(','):
     a,_,b=p.partition('-'); s+=list(range(int(a),int(b or a)+1))
-print(','.join(map(str,s[:-2])), ','.join(map(str,s[-2:])))")
-if [ "$DRY" != 1 ]; then   # jsrv53: client-CPU load (router + bench_serving share $CLI): /proc/stat lines of those CPUs, 1 s
-  ( pat="^cpu(${CLI//,/|}) "; while :; do echo "t $(date +%s.%N)"; grep -E "$pat" /proc/stat; sleep 1; done ) > $OUT/clicpu.txt 2>&1 &
+def node(c):
+    g=glob.glob(f'/sys/devices/system/cpu/cpu{c}/node*'); return g[0].rsplit('node',1)[1] if g else '0'
+n=int(os.environ['CLI_N']); r=int(os.environ['RTR_N'])
+by={}
+for c in s: by.setdefault(node(c),[]).append(c)
+big=max(by, key=lambda k: len(by[k])); cli=by[big][-n:]
+srv=[c for c in s if c not in cli]
+rc, bc = (cli[:r], cli[r:]) if 0 < r < n else (cli, cli)
+f=lambda v: ','.join(map(str,v))
+print(f(srv), f(cli), f(rc), f(bc))")
+if [ "$DRY" != 1 ]; then   # jsrv53: client-CPU load: /proc/stat lines of the client CPUs, and per process (router / bench) utime+stime, 1 s
+  ( pat="^cpu(${CLI//,/|}) "; while :; do echo "t $(date +%s.%N)"; grep -E "$pat" /proc/stat
+      for q in $(pgrep -u $USER -f "sglang_router.launch_router|sglang.bench_serving"); do
+        k=router; tr '\0' ' ' < /proc/$q/cmdline 2>/dev/null | grep -q bench_serving && k=bench
+        echo "p $k $q $(cut -d' ' -f14,15 /proc/$q/stat 2>/dev/null) $(ls /proc/$q/task 2>/dev/null | wc -l)"; done
+      sleep 1; done ) > $OUT/clicpu.txt 2>&1 &
   CCPU=$!
 fi
-echo "   cpus: server $SRV | client $CLI ; triton $($PY -c 'import triton; print(triton.__version__)' 2>/dev/null)"
+echo "   cpus: server $SRV | client $CLI (router $RCLI, bench $BCLI) ; triton $($PY -c 'import triton; print(triton.__version__)' 2>/dev/null)"
 printf 'sm_group_num: 3\nmanual_divisions:\n  - [68, 64, 0]\n' > $OUT/pdmux.yaml
 printf 'sm_group_num: 3\nmanual_divisions:\n  - [92, 40, 0]\n' > $OUT/pdmux40.yaml
 printf 'sm_group_num: 6\nmanual_divisions:\n  - [108, 24, 0]\n  - [92, 40, 0]\n  - [68, 64, 0]\n  - [44, 88, 0]\n' > $OUT/pdmuxdyn.yaml
@@ -195,7 +210,7 @@ if [ "${MAXRUN:-128}" = 256 ]; then MWT="36 71 107 142 178"; else MWT="18 36 53 
 printf "sm_group_num: 8\nmanual_divisions:\n  - [112, 20, 1]\n  - [104, 28, $1]\n  - [96, 36, $2]\n  - [80, 52, $3]\n  - [64, 68, $4]\n  - [56, 76, $5]\nsplit_forward_token_budget: 65536\ndecode_bs_divisor: 36\n" > $OUT/muxwise.yaml
 BASE="--model-path $M --tp-size ${TP:-2} --host 127.0.0.1 --port $PORT --mem-fraction-static 0.80 --context-length ${CTXLEN:-4096} --max-running-requests ${MAXRUN:-128} --disable-radix-cache"
 bench_txt() {  # bench_txt <name> <seed> <nprompts> <rate>: real-text prompts (x3_textset.json, ShareGPT format), output 256
-  timeout ${BTO:-900} taskset -c $CLI $PY -m sglang.bench_serving --backend sglang --host 127.0.0.1 --port $PORT --dataset-name sharegpt \
+  timeout ${BTO:-900} taskset -c $BCLI $PY -m sglang.bench_serving --backend sglang --host 127.0.0.1 --port $PORT --dataset-name sharegpt \
     --dataset-path $VP_DIR/x3/x3_textset.json --sharegpt-output-len $OL --num-prompts $3 --request-rate $4 --seed $2 \
     --tokenizer $M --disable-tqdm --output-file $OUT/$1.json --output-details > $OUT/$1.bench.log 2>&1
   echo "   $1 rc=$? $(date +%T) $(grep -E "Output token throughput|Median TTFT|Median TPOT|P99 ITL" $OUT/$1.bench.log | awk -F: '{gsub(/ /,"",$2); printf "%s=%s ", $1, $2}')"
@@ -263,11 +278,11 @@ bench_run() {  # bench_run <name> <seed> <nprompts> <rate> <mc> <ds> <benv>: run
     if [ -n "$dsf" ]; then
       local n; n=$(dsize $dsf); [ "$n" -ge "$3" ] || echo "DRY MISSING dataset $dsf has $n entries < $3 requested"
     fi
-    echo "   DRY bench $1: $7 taskset -c $CLI $PY -m sglang.bench_serving --backend sglang --host 127.0.0.1 --port $PORT $6 --num-prompts $3 --request-rate $4 $5 --seed $2 ..." | sed "s#$HOME#~#g"
+    echo "   DRY bench $1: $7 taskset -c $BCLI $PY -m sglang.bench_serving --backend sglang --host 127.0.0.1 --port $PORT $6 --num-prompts $3 --request-rate $4 $5 --seed $2 ..." | sed "s#$HOME#~#g"
     return 0
   fi
   local w0 l0 rc; w0=$(date +%s.%N); l0=$(date '+%F %T')
-  timeout ${BTO:-900} $7 taskset -c $CLI $PY -m sglang.bench_serving --backend sglang --host 127.0.0.1 --port $PORT $6 \
+  timeout ${BTO:-900} $7 taskset -c $BCLI $PY -m sglang.bench_serving --backend sglang --host 127.0.0.1 --port $PORT $6 \
     --num-prompts $3 --request-rate $4 $5 --seed $2 \
     --tokenizer $M --disable-tqdm --output-file $OUT/$1.json --output-details > $OUT/$1.bench.log 2>&1
   rc=$?
@@ -331,12 +346,12 @@ launch_jsrv53() {  # jsrv53: x2 / xpd launch (and DRYRUN printing for every arm)
       env $ek CUDA_VISIBLE_DEVICES=$gk timeout ${SRV_TO:-1700} taskset -c $cpk $NSL $PY -m sglang.launch_server $bk $extra > $OUT/$arm.i$k.server.log 2>&1 &
       XPIDS="$XPIDS $!"
     done
-    echo "   router: launch_router --worker-urls$urls --host 127.0.0.1 --port $PORT --prometheus-port $((PORT + 4)) $ROUTER_FLAGS (taskset -c $CLI) > $arm.router.log"
+    echo "   router: launch_router --worker-urls$urls --host 127.0.0.1 --port $PORT --prometheus-port $((PORT + 4)) $ROUTER_FLAGS (taskset -c $RCLI) > $arm.router.log"
     [ "$DRY" = 1 ] && return 0
     set -- $XPIDS
     wait_health $((PORT + 1)) $1 "instance 0" || return 1
     wait_health $((PORT + 2)) $2 "instance 1" || return 1
-    timeout ${SRV_TO:-1700} taskset -c $CLI $PY -m sglang_router.launch_router --worker-urls$urls --host 127.0.0.1 --port $PORT \
+    timeout ${SRV_TO:-1700} taskset -c $RCLI $PY -m sglang_router.launch_router --worker-urls$urls --host 127.0.0.1 --port $PORT \
       --prometheus-port $((PORT + 4)) $ROUTER_FLAGS > $OUT/$arm.router.log 2>&1 &
     LSP=$!
     return 0
@@ -351,7 +366,7 @@ launch_jsrv53() {  # jsrv53: x2 / xpd launch (and DRYRUN printing for every arm)
     dargs="$(echo "$BASE" | sed "s/--port $PORT /--port $PDp /; s/--mem-fraction-static 0.80/--mem-fraction-static ${XPD_MEM_D:-0.80}/; s/--max-running-requests [0-9]*/--max-running-requests $dmr/") $extra --base-gpu-id $tp --disaggregation-mode decode --disaggregation-transfer-backend ${XPD_BACKEND:-nixl} --cuda-graph-max-bs $dmr"
     echo "   xpd prefill: env CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES $ux $ep  args: $pargs  (taskset -c $SA) > $arm.prefill.log" | sed "s#$HOME#~#g"
     echo "   xpd decode : env CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES $ux $ed  args: $dargs  (taskset -c $SB) > $arm.decode.log" | sed "s#$HOME#~#g"
-    echo "   router: launch_router --pd-disaggregation --prefill http://127.0.0.1:$PP $PB --decode http://127.0.0.1:$PDp --host 127.0.0.1 --port $PORT --prometheus-port $((PORT + 4)) $ROUTER_FLAGS (taskset -c $CLI) > $arm.router.log"
+    echo "   router: launch_router --pd-disaggregation --prefill http://127.0.0.1:$PP $PB --decode http://127.0.0.1:$PDp --host 127.0.0.1 --port $PORT --prometheus-port $((PORT + 4)) $ROUTER_FLAGS (taskset -c $RCLI) > $arm.router.log"
     [ "$DRY" = 1 ] && { dry_exists "$ep $pargs"; return 0; }
     env $ep $ux CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES timeout ${SRV_TO:-1700} taskset -c $SA $PY -m sglang.launch_server $pargs > $OUT/$arm.prefill.log 2>&1 &
     XPIDS=$!
@@ -359,7 +374,7 @@ launch_jsrv53() {  # jsrv53: x2 / xpd launch (and DRYRUN printing for every arm)
     env $ed $ux CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES timeout ${SRV_TO:-1700} taskset -c $SB $PY -m sglang.launch_server $dargs > $OUT/$arm.decode.log 2>&1 &
     XPIDS="$XPIDS $!"
     wait_health $PDp $! "decode" || return 1
-    timeout ${SRV_TO:-1700} taskset -c $CLI $PY -m sglang_router.launch_router --pd-disaggregation --prefill http://127.0.0.1:$PP $PB \
+    timeout ${SRV_TO:-1700} taskset -c $RCLI $PY -m sglang_router.launch_router --pd-disaggregation --prefill http://127.0.0.1:$PP $PB \
       --decode http://127.0.0.1:$PDp --host 127.0.0.1 --port $PORT --prometheus-port $((PORT + 4)) $ROUTER_FLAGS > $OUT/$arm.router.log 2>&1 &
     LSP=$!
     return 0

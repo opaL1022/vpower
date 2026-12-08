@@ -38,7 +38,8 @@ ARM = {   # ladder label -> (arm string, hook, BWA?)
     "GC40":  ("pdspread40_p256_v3", "pyhook41", False),
     "L3c":   (f"{PD}_kL_kI_kV4096_kX4_kC", "pyhook41", False),   # (d) only: adaptive chunk without short-first
 }
-FREE = {1: "M2048", 2: "M1024", 3: "MUX"}   # the L2 slot on (a)(b)(c), where L2 == L3 (pd/LADDER_PREREG.md section 3)
+FREE = {1: "M2048", 2: "M1024", 3: "MUX"}
+REP1_S = {"a": "GC40", "b": "GC40", "c": "GC40", "d": "M2048"}   # amendment A1   # the L2 slot on (a)(b)(c), where L2 == L3 (pd/LADDER_PREREG.md section 3)
 
 
 def line(wl, lab, tag, extra=""):
@@ -60,6 +61,8 @@ ORDER = ["B0", "B0+S", "L1", "L2", "L3", "L3+S", "L4", "L4+S"]
 for rep in (1, 2, 3):
     for wl in "abcd":
         labs = [FREE[rep] if (x == "L2" and wl != "d") else x for x in ORDER]
+        if rep == 1:   # amendment 12-09 A1: L4+S (BWA not wired for EAGLE3, smoke 996936) -> architecture arm in rep 1
+            labs = [REP1_S[wl] if x == "L4+S" else x for x in labs]
         s = 3 * (rep - 1); labs = labs[s:] + labs[:s]
         write(f"pack_lad_{wl}{rep}.lst", [line(wl, x, f"lad{wl}{rep}") for x in labs])
 write("pack_lad_x1.lst", [line(wl, x, f"ladx1{wl}") for wl in "abc" for x in ("SEMI", "GC40")] +

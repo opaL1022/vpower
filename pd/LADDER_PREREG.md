@@ -204,3 +204,31 @@
   - pyhook41/sitecustomize.py 的 md5 e7bfc4843ed3d60c27ce1eb92fb0d285，和 pyhook45/ph41y.py 的生成來源相同。
 - dry-run：在 nano4 上 grep stage 好的 smoke／a1／c1／b1／d1 pack，每臂的 ARMS／HOOK／JSRV／RATES／BWA_SLO_REF（檔案存在）／BWA_FIXED 都和 §1、§2、§6 相符。
 - 事件：一開始把 L1 base 寫成 `jsrv46`，蓋掉了既有的 P2 版 jsrv46（本機與遠端都蓋到，約 2 分鐘）。已從 git HEAD 還原（遠端 md5 7f76c287…），ladder 改名為 jsrv54。若遠端 jsrv46 原本有未 commit 的改動，已無法還原。
+
+## 修正 A1（2026-12-09 07:40，協調者決定；smoke 996936 之後、rep1 送出之前）
+
+- **原因**：smoke 996936 的 L4+S 不通過。BWA 控制器在 EAGLE3 下沒有啟動（見 `pd/LADDER_RESULTS.md`）。L1 通過。
+- **rep1 不跑 L4+S**。它的槽位改跑架構表的臂：
+  - (a)(b)(c) 改跑 GC40（`pdspread40_p256_v3`，green ctx 固定切分）；
+  - (d) 改跑 mixed2048。
+  - 其餘 7 臂、網格、計分、錨點完全不變。
+  - pack 由 `mk_ladder_packs.py` 的 `REP1_S` 產生，新的 md5 見下方 stage 紀錄。
+- **並行移植**：把 BWA 的啟動／yield／計時 hook 接到 EAGLE3 路徑。
+  - 放在**新的 hook 目錄 `src/pyhook55`**，只有 L4+S 臂用。
+  - pyhook41／43／44／45 一律不改（sha256 已登記，三個 rep 都要一樣）。
+  - 先追實際呼叫路徑，再改。
+- **re-smoke 通過條件**（1 卡，只跑 (a)，越省越好）：
+  - 有控制器那一行、window／決策 log、`bwa.jsonl`；
+  - 固定 Y1 那臂的 yield >0；
+  - lp 探針 8／8；
+  - accept length 2.40–2.70。
+  - 只有 ≤2 卡、在不同節點時才可以和 serving job 並行；否則排在當前 serving job 之後。
+- **如果 rep2 開始前 re-smoke 通過**：
+  - rep2、rep3 把 L4+S 放回去（用 pyhook55）。
+  - 原本在那個槽位的架構臂移到 X job。
+  - 每個 workload 再補一趟 L4+S 的 rep1，在最後用最省的排法跑。這是不同 job、不同時間，在 LADDER_RESULTS 註明。
+- **如果不通過或來不及**：
+  - 三個 rep 都不跑 L4+S，表上標「BWA not wired for EAGLE3」；
+  - rep2、rep3 的那個槽位照 rep1 的做法改跑架構臂；
+  - ladder 不等這件事。
+- X1／X2 的內容等 L4+S 的去留定了再重排（只是把架構臂搬位置，不新增臂）。

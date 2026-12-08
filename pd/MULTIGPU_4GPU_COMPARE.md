@@ -581,3 +581,49 @@ python -m sglang_router.launch_router --pd-disaggregation \
     - 多 client 的到達期間是確定的 [t0, t0＋duration]，改用這個窗後重算為 PASS（`mg_cmp4.v2.txt`；原版 `mg_cmp4.txt` 保留）。
   - 另修：每個 client 的檔名 `<arm>.r48.cl.c0.json` 會被 mg_cmp4／score_multi 的 `.r*.json` glob 抓到 ⇒ 改放 `cl/` 子目錄。991140 的檔案事後搬過去再重算。
 - **J2 991222**：照 §4.4 的 pre-registration 完整重跑（重新校準 B，C＝0.7×J1 (c) M），只換 client（N=4）；`--time` 放寬到 2:10（每個 rate 點多約 45 秒 client 啟動，計費照實際時間）。結果見 §9.6。
+
+### 9.6 J2 991222（1 小時 20 分，billing 24 ⇒ 約 160 SU）：**CMP4 VALIDITY FAIL 3**（同一個原因：M 臂少 1 筆）
+- **rate**：C＝8.547 req/s（0.7×J1 (c) M）；B 重新校準（4 client，b1k 8..64×1,000，每點 1000／1000、送出延遲 max ≤18.7 ms）⇒ v1@90 33.8 ⇒ **B＝23.66 req/s**。
+  - trace 11,595 筆，6 段（C 1026／B 2839 交替），名目 720 秒。
+- **client gate 三臂都過**：
+  - 單一 bench 行程尖峰 0.47／0.65／0.60 核（M／S／D）；
+  - client CPU 最忙那顆尖峰 50%／66%／62%；
+  - router 尖峰 0.33–0.37 核。
+  - 送出延遲 p99 ≤1.7 ms；D 的 max 220–397 ms（只報不判；D 同時開著幾千條等待中的串流，event loop 偶有停頓），M／S ≤2.8 ms。
+- **FAIL 的原因：M 臂 1 筆 request 從未送到 server**（11594／11595；gate2 的 i0／i1 兩行是同一件事重複報）：
+  - 是第 10713 筆（第 6 段 B 中段，client 1 的第 2678 筆，512 輸入），結果是 `Internal Server Error ... call_upstream_request_error ... error sending request for url (http://127.0.0.1:<instance 1>/generate)`。
+  - router log 只有這一對 ERROR（15:09:35，`Failed to send typed request worker_url=<instance 1>`，status 500，latency 783 ms）。
+  - instance 1 那段時間正常：running 140–143、queue 0、15:09:31 的 /health 200；整個 log 沒有 error／abort／Traceback。
+  - **server 確實沒收到**：M 的 i0＋i1 收到的 `POST /generate` 共 5866＋5865＝11,731；S 的兩個 instance 是 5866＋5866＝11,732（warm 64＋solo 64＋trace 11,595＋探針）。M 正好少 1。
+  - ⇒ 不是 client 漏送、不是 merge 錯（merge 照實把它記成失敗）、不是 server abort、不是逾時：是 **router→instance 那一跳的連線層錯誤**，加上我們事前定的 `--disable-retries`，所以沒有重送。
+  - 機制【推論，未證實】：最常見的是 keep-alive 競態：router 的連線池重用一條閒置連線，同時 uvicorn 以預設 `timeout_keep_alive=5`（`SGLANG_TIMEOUT_KEEP_ALIVE`）把它關掉。783 ms 的 latency 不完全符合這個說法（競態通常立刻失敗），所以只當最可能的解釋。
+  - S、D 臂的 router log 0 個 ERROR。
+- **結果**（整條 trace 在登記 rate 下的達標率；四張卡全用，三臂卡數相同）：
+
+| 臂 | TTFT p50／p90 ms | TPOT p50 ms | v1 達標 | k=3 達標 | P 對／D 對 util（D）或 g0+1／g2+3 |
+|--|--:|--:|--:|--:|--|
+| M（**依 gate 作廢，只報不判**） | 41.3／127.7 | 10.8 | 1.000 | 0.637 | 92%／92% |
+| S | 51.8／147.4 | 10.0 | 1.000 | 0.953 | 92%／92% |
+| D | 3,104.6／16,644.7 | 17.0 | 0.325 | 0.229 | 44%／88% |
+
+  - 分段（k=3）：
+    - S 各段 0.90–1.00；
+    - M 的 B 段一段比一段差（0.81 → 0.41 → 0.32），C 段 0.93–1.00；
+    - D 的 C 段 0.67–0.94、**B 段 0.02–0.03**（v1 0.14–0.19）。
+  - D 的 B 段遙測：**P 對 util 25%（240 W）、D 對 97%（約 607 W）**；C 段 P 對 73–74%、D 對 98–99%。
+- **事前判讀（§4.4／§4.5），兩種讀法並列，不事後放寬 gate**：
+  - **job 層級**：CMP4 VALIDITY FAIL（3 行，同一原因）。照 job 層級讀，這次 J2 不能當成完整的換相結果。
+  - **臂層級**（§4.4 的寫法是「任一不成立**該臂**作廢」）：M 臂作廢；S、D 的有效條件全過。主比較 S 對 D 不用到 M：
+    - 條件一（S 的 k=3 高 D 超過 2%，在 (a)、(c)、換相三者至少兩者成立）：**換相成立**（0.953 對 0.229）；加上 J1 的 (a) +2.8%、(c) +18% ⇒ 三者都成立。
+    - 條件二（D 輸的負載裡，非瓶頸那對 <60%、瓶頸那對 >85%）：**換相的 B 相成立**（P 對 25%、D 對 97%）；C 相不成立（P 對 73–74%）；J1 的 (a)、(c) 不成立（§9.3）。
+      - 若條件二只要求「D 輸的那個負載（或那一相）」有一處成立 ⇒ **支持**「同卡 PD 比跨卡分離少浪費」。
+      - 若要求 D 輸的每個負載都成立 ⇒ 仍是「**部分**」。
+      - §4.5 的文字沒有寫死是哪一種，這裡兩種都記，交協調者裁定，不自己挑。
+    - v1 與 k=3 方向一致（D 兩者都輸），沒有 §4.5 說的方向衝突。
+  - **次比較 S 對 M**：M 作廢 ⇒ 換相這一項不判。只報不判的數字：v1 兩者 1.000，k=3 S 0.953 對 M 0.637。
+- **需不需要重跑**：
+  - 這不是 harness 的 bug（client、split、merge、計分都照實記了這一筆），是 router 連線層的偶發錯誤，被事前定的「0 個 5xx、0 retry」gate 抓到。
+  - 主比較 S 對 D 在臂層級讀法下不需要重跑。
+  - 要讓換相的次比較（S 對 M）與 job 層級 gate 成立，需要**只重跑 M**：用同一個 trace 目錄（同 RC／RB／ph_times.json，不重新校準），約 25 分、約 50 SU。
+    - 但 M 會和 S、D 不在同一個 job（節點可能不同）。
+  - 可選的緩解：server 的 keep-alive 拉長（例如 `SGLANG_TIMEOUT_KEEP_ALIVE=300`，比 router 連線池的閒置時間長），只影響連線重用、不碰計算。但它和 S、D 跑的環境不同，要用就應該三臂都用。**尚未改、尚未投遞**，等協調者決定。

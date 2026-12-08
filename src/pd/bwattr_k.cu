@@ -38,7 +38,7 @@ __global__ void k_pace_s(const volatile unsigned long long* cfg, const unsigned 
 __global__ void k_marker(int* sink) { if (threadIdx.x == 0 && blockIdx.x == 0) sink[0] += 1; }
 // byte twin: grid-stride over this launch's [base16, base16 + n16) (mod mask16+1) in 16-B units; each warp owns contiguous 2 KB rounds
 __global__ void __launch_bounds__(512) k_bt(const uint4* __restrict__ buf, unsigned long long n16, unsigned long long base16,
-                                           unsigned long long mask16, unsigned long long q_ns, unsigned* sink) {
+                                           unsigned long long mask16, unsigned long long q_ns, unsigned* sink, int noload) {
     extern __shared__ unsigned char smem_reserved[];
     const int lane = threadIdx.x & 31;
     const unsigned long long warp = (unsigned long long)blockIdx.x * (blockDim.x >> 5) + (threadIdx.x >> 5);
@@ -53,6 +53,7 @@ __global__ void __launch_bounds__(512) k_bt(const uint4* __restrict__ buf, unsig
             while (now < due) { unsigned long long d = due - now; __nanosleep((unsigned)(d < 20000ull ? d : 20000ull)); now = gt(); }
             due += q_ns; if (now > due + q_ns) due = now - q_ns;    // catch up at most one quantum
         }
+        if (noload) { acc += (unsigned)r; continue; }      // 12-08 control: same grid / smem / pacing / block life, no memory traffic
         const unsigned long long b = base16 + r * 128ull + lane;
         uint4 v0 = __ldcg(buf + ((b) & mask16)), v1 = __ldcg(buf + ((b + 32) & mask16));
         uint4 v2 = __ldcg(buf + ((b + 64) & mask16)), v3 = __ldcg(buf + ((b + 96) & mask16));
@@ -77,8 +78,8 @@ int ba_marker(void* s, int uid, void* sink) { k_marker<<<uid, 32, 0, (cudaStream
 int ba_bt_setup(int smem) { return (int)cudaFuncSetAttribute(k_bt, cudaFuncAttributeMaxDynamicSharedMemorySize, smem); }
 int ba_bt_occ(int threads, int smem) { int n = 0; cudaOccupancyMaxActiveBlocksPerMultiprocessor(&n, k_bt, threads, smem); return n; }
 int ba_bt(void* s, int grid, int threads, int smem, const void* buf, unsigned long long n16, unsigned long long base16,
-          unsigned long long mask16, unsigned long long q_ns, void* sink) {
-    k_bt<<<grid, threads, smem, (cudaStream_t)s>>>((const uint4*)buf, n16, base16, mask16, q_ns, (unsigned*)sink); return (int)cudaGetLastError();
+          unsigned long long mask16, unsigned long long q_ns, void* sink, int noload) {
+    k_bt<<<grid, threads, smem, (cudaStream_t)s>>>((const uint4*)buf, n16, base16, mask16, q_ns, (unsigned*)sink, noload); return (int)cudaGetLastError();
 }
 int ba_hostmapped(int n, void** host, void** dev) {
     cudaError_t e = cudaHostAlloc(host, sizeof(unsigned long long) * n, cudaHostAllocMapped);

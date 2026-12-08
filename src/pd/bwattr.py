@@ -243,11 +243,12 @@ def bt_segments(unit, scale=1.0, unpaced=False, min_ns=20_000):
         q = 0 if unpaced or rate <= 0 else int(2048 * BT_RES * (BT_THR // 32) / rate)
         out.append(dict(n16=n16, grid=waves * BT_RES, q=q, bytes=n16 * 16, ns=d / scale))
     return out
-def bt_fn(segs):
+def bt_fn(segs, noload=0):
     def f():
         s = torch.cuda.current_stream()
         for g in segs:
-            ck(lib.ba_bt(sp(s), g["grid"], BT_THR, BT_SMEM, tp(BTBUF), U64(g["n16"]), U64(BT_OFF[0]), U64(BT_MASK16), U64(g["q"]), tp(sink)), "bt")
+            ck(lib.ba_bt(sp(s), g["grid"], BT_THR, BT_SMEM, tp(BTBUF), U64(g["n16"]), U64(BT_OFF[0]), U64(BT_MASK16), U64(g["q"]), tp(sink),
+                         ctypes.c_int(noload)), "bt")
             BT_OFF[0] = (BT_OFF[0] + g["n16"] + 4096) & BT_MASK16
     return f
 UNITS = {}   # name -> dict(g, s, bytes, kind, T)
@@ -258,7 +259,7 @@ for T in TS:
     add_unit(f"P{T}", prefill_layer(T), S_PRE, NCU[f"P{T}"]["bytes"], T, "P")
     add_unit(f"LB{T}", prefill_layer(T, lb=True), S_PRE, NCU[f"LB{T}"]["bytes"], T, "LB")
     for gnm, gc in GCS.items():
-        if SMOKE and gnm != "P40": continue
+        if (SMOKE and gnm != "P40") or os.environ.get("BA_ARMSET") == "z": continue
         if DG is not None: DG.set_num_sms(gc["nsm"])
         add_unit(f"P{T}@{gnm}", prefill_layer(T, sm_margin=NSM - gc["nsm"]), gc["s"], NCU[f"P{T}"]["bytes"], T, "SM", gc["nsm"])
         if DG is not None: DG.set_num_sms(NSM)
@@ -285,6 +286,10 @@ for T in TS:
 if not SMOKE:
     for nm, sc, unp in (("BTc05", 0.5 * BTSCALE[2048], False), ("BTinf", BTSCALE[2048], True)):
         segs = bt_segments("P2048", sc, unp); add_unit(nm, bt_fn(segs), S_PRE, sum(x["bytes"] for x in segs), 2048, "BT")
+ARMSET = os.environ.get("BA_ARMSET", "")
+if ARMSET == "z":   # 12-08 no-load control (docs section 5.3): byte twins with identical grid / smem / pacing / block life, no loads
+    for nm, T, sc in (("BTZ2048", 2048, BTSCALE[2048]), ("BTZc05", 2048, 0.5 * BTSCALE[2048]), ("BTZ8192", 8192, BTSCALE[8192])):
+        segs = bt_segments(f"P{T}", sc); add_unit(nm, bt_fn(segs, 1), S_PRE, 0.0, T, "BTZ")
 for nm, u in UNITS.items():
     u["alone_ms"] = unit_alone_ms(u); u["gbs_alone"] = u["bytes"] / (u["alone_ms"] * 1e6)
     print(f"unit {nm}: alone {u['alone_ms']:.3f} ms/layer, {u['gbs_alone']:.0f} GB/s", flush=True)
@@ -383,7 +388,18 @@ def run_arm(label, bs, unit, mode=0, val=0, rep=0, secs=None, nvtx=False):
     d = dict(kind="arm", label=label, rep=rep, bs=bs, unit=unit, mode=mode, val=val, stamps=n, err=err, **res, **smi_window(h0 + 0.15 * secs, h1))
     emit(d); return d
 
+def arm_list_z(rep):
+    us = ["P2048", "LB2048", "BT2048", "BTZ2048", "BTc05", "BTZc05", "P8192", "BT8192", "BTZ8192"]
+    arms = [(f"{u}|d1.00|bs{bs}", bs, u, 0, 0) for bs in BSS for u in us]
+    arms += [(f"{u}|d0.55|bs{bs}", bs, u, 0, round((1 / 0.55 - 1) * 65536)) for bs in BSS for u in ("P2048", "BT2048", "BTZ2048")]
+    allr = arms + [(f"{u}|alone", None, u, 0, 0) for u in us]; random.Random(2000 + rep).shuffle(allr)
+    out = []; refs = [(f"D|bs{bs}", bs, None, 0, 0) for bs in BSS]
+    for i, x in enumerate(allr):
+        if i % 8 == 0: out += refs
+        out.append(x)
+    return out + refs
 def arm_list(rep):
+    if ARMSET == "z": return arm_list_z(rep)
     arms = []
     for bs in BSS:
         for T in TS:

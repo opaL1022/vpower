@@ -1961,3 +1961,34 @@ prio 模式（D probe 延遲 p50，單獨約 29–30 µs）：
 - 判讀：
   - (c) 中 BWA 在 @90 比 PRIO 高約 +7%，方向符合預期（yield 階讓 P 推進）；@99 持平。
   - (a) 要等 §51 的結構修法才有有效的 BWA 數據。
+
+### §51.1 結果：990023（25a-hgpn003，2 小時 15 分，約 112 SU）——**GATE5 VALIDITY PASS，0 HANG**
+- 【已證】hang：第 1 部分兩個 PD arm 在 (a)(c) 共 28 次負載，加第 2 部分 r28／r32 壓力 12 次，**全部 rc=0，0 HANG**。
+  - 參考：989904 未修的 BWA 在 (a) r16 掛住；歷來未修的 PRIO 在 r28／r32 4/4 掛住（cluster-4 時期）。
+- 【已證】修法生效，每個 PD arm 的 log（6 個 server，兩 rank）都有：
+  - `CA v2 grids capped: 1shot_push 108 | 1shot_pull/2shot_pull 64`；
+  - `NCCL_MAX_CTAS set by environment to 24`；
+  - `prefill group custom all-reduce disabled`；
+  - probe 表中 P group 的 all-reduce 只有 `_all_reduce_in_place`（NCCL），沒有 ca。
+- 【已證】gate5 全過：(a)(c) PRIO 與 BWA 的 gate2、S1、S2、D probe，以及 BWA 的一致性檢查。
+- 【已證】BWA 換階：(a) 6 次（3→2→1→0→1→2，含 Y1）、(c) 4 次，兩 rank 都一致。
+- 主指標（n=1，同一組 GPU）：
+
+| | v1 @90 | v1 @99 | k=3 @90 | k=3 @99 |
+|---|--:|--:|--:|--:|
+| (a) PRIO+fix 對 mixed | −13.1% | −31.3% | +13.2% | +20.9% |
+| (a) BWA+fix 對 mixed | −3.6% | −16.2% | +12.4% | +20.8% |
+| (a) **BWA 對 PRIO** | **+11.0%** | **+21.9%** | −0.7% | −0.1% |
+| (c) PRIO+fix 對 mixed | +6.3% | +0.4% | +14.9% | +1.7% |
+| (c) BWA+fix 對 mixed | +11.3% | 0.0% | +22.6% | +2.3% |
+| (c) **BWA 對 PRIO** | **+4.7%** | −0.4% | +6.6% | +0.6% |
+
+- E5：PRIO +3.7～3.9 µs，BWA +3.5～3.9 µs，與修法前（989904：+3.5～3.9）相同。
+- `_pn` 的代價（跨 job，989904 PRIO+cg1 對本 job PRIO+fix，節點不同，只當參考）：
+  - (a) v1 @90 −1.6%、@99 −6.4%；(c) @90 +1.7%、@99 +0.2%。
+  - 在 n=1 的跨節點雜訊範圍內看不出明確代價；microbench 推估每次 prefill +5～8%。【推論】
+- 判讀：
+  - 結構修法下 12 次壓力趟與 28 次 gate 趟都沒有掛住。
+  - BWA 在 (a) 補回 PRIO 對 mixed 的大部分 v1 落差：@90 從 −13.1% 縮到 −3.6%。在 (c) 的 @90 再多 +4.7%。@99 與 k=3 大致持平或更好。
+  - 但 (a) v1 @99 仍落後 mixed −16%。
+- mixed 在本 job 的 (a) k=3 @99 是 10.11，989904 是 12.00（相差 −16%）。跨 job 的 mixed 本身變動很大，所以只比同 job 內的數字。

@@ -31,7 +31,7 @@ fi
 echo "== phase rates: C $RC req/s, B $RB req/s"
 PHD=$VP_DIR/cmp4ph_trace_$J; ( umask 077; mkdir -p $PHD )
 $PY $VP_DIR/pd/mk_phase_trace.py $PHD $VP_DIR/x3 $M $RC $RB 120 6 128 1024 9216 || { echo "FATAL: trace build failed"; exit 4; }
-WL=ph PH_DIR=$PHD BTO=2400 TAG=cmp4ph ARMS="$ARM_M $ARM_S $ARM_D" taskset -c $CPUS bash $VP_DIR/jsrv53.job.sh
+WL=ph PH_DIR=$PHD BTO=2400 TAG=cmp4ph ARMS="$ARM_M $ARM_S $ARM_D" BWA_SLO_TPOT=27.2 BWA_SLO_TTFT=831 BWA_SLO_REF=$VP_DIR/cmp4ph_$J/$ARM_M.solo.json taskset -c $CPUS bash $VP_DIR/jsrv53.job.sh
 echo "== J2 phase rc=$? $(date +%T)"
 [ "${DRYRUN:-0}" = 1 ] && { rm -rf $PHD; exit 0; }
 cp $PHD/ph_meta.json $PHD/ph_sched.json $VP_DIR/cmp4ph_$J/

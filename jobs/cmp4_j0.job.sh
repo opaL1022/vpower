@@ -14,7 +14,7 @@
 # No set -e / -u (HPC rule).
 source "$(dirname "$0")/cmp4_env.sh" 2>/dev/null || source /work/$USER/vp/cmp4_env.sh || exit 1
 CPUS=$(taskset -cp $$ | sed 's/.*: //')
-WL=a RATES="32" NREQ=1000 TAG=cmp4s ARMS="$ARM_D $ARM_M $ARM_S" taskset -c $CPUS bash $VP_DIR/jsrv53.job.sh
+WL=a RATES="32" NREQ=1000 TAG=cmp4s ARMS="$ARM_D $ARM_M $ARM_S" BWA_SLO_TPOT=26.1 BWA_SLO_TTFT=245 BWA_SLO_REF=$VP_DIR/cmp4s_${SLURM_JOB_ID}/$ARM_M.solo.json taskset -c $CPUS bash $VP_DIR/jsrv53.job.sh
 echo "== J0 jsrv53 rc=$? $(date +%T)"
 [ "${DRYRUN:-0}" = 1 ] && exit 0
 O=$VP_DIR/cmp4s_${SLURM_JOB_ID}

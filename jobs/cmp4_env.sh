@@ -1,4 +1,6 @@
 # cmp4_env.sh -- shared settings of the 4-GPU comparison jobs (pd/MULTIGPU_4GPU_COMPARE.md section 4.1); sourced by cmp4_j{0,1,2}.job.sh.
+# BWA S arms: controller SLO = M's own solo in the same run dir (BWA_SLO_REF, set per call; M runs first); BWA_SLO_TPOT/TTFT
+#   = the 990023 per-workload env fallbacks ((a) 26.1/245, (c) and ph 27.2/831).
 # S_ARM (required): the same-GPU PD shipping config decided by section 51 (job 990023), WITHOUT the x2 prefix.
 # DRYRUN=1: no GPU work anywhere (jsrv53 prints every arm's env / server / router / bench lines and checks referenced files).
 umask 077

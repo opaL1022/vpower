@@ -259,7 +259,7 @@ for T in TS:
     add_unit(f"P{T}", prefill_layer(T), S_PRE, NCU[f"P{T}"]["bytes"], T, "P")
     add_unit(f"LB{T}", prefill_layer(T, lb=True), S_PRE, NCU[f"LB{T}"]["bytes"], T, "LB")
     for gnm, gc in GCS.items():
-        if (SMOKE and gnm != "P40") or os.environ.get("BA_ARMSET") == "z": continue
+        if (SMOKE and gnm != "P40") or os.environ.get("BA_ARMSET") == "z" or (os.environ.get("BA_ARMSET") == "r" and T != 2048): continue
         if DG is not None: DG.set_num_sms(gc["nsm"])
         add_unit(f"P{T}@{gnm}", prefill_layer(T, sm_margin=NSM - gc["nsm"]), gc["s"], NCU[f"P{T}"]["bytes"], T, "SM", gc["nsm"])
         if DG is not None: DG.set_num_sms(NSM)
@@ -287,7 +287,7 @@ if not SMOKE:
     for nm, sc, unp in (("BTc05", 0.5 * BTSCALE[2048], False), ("BTinf", BTSCALE[2048], True)):
         segs = bt_segments("P2048", sc, unp); add_unit(nm, bt_fn(segs), S_PRE, sum(x["bytes"] for x in segs), 2048, "BT")
 ARMSET = os.environ.get("BA_ARMSET", "")
-if ARMSET == "z":   # 12-08 no-load control (docs section 5.3): byte twins with identical grid / smem / pacing / block life, no loads
+if ARMSET in ("z", "r"):   # 12-08 no-load control (docs section 5.3): byte twins with identical grid / smem / pacing / block life, no loads
     for nm, T, sc in (("BTZ2048", 2048, BTSCALE[2048]), ("BTZc05", 2048, 0.5 * BTSCALE[2048]), ("BTZ8192", 8192, BTSCALE[8192])):
         segs = bt_segments(f"P{T}", sc); add_unit(nm, bt_fn(segs, 1), S_PRE, 0.0, T, "BTZ")
 for nm, u in UNITS.items():
@@ -354,6 +354,8 @@ def analyze(n):
         else: ov = np.zeros_like(dur)
         on, off = ov >= 0.9, ov <= 0.1
         q = lambda x: dict(n=int(len(x)), mean=float(x.mean() / 1e3), med=float(np.median(x) / 1e3)) if len(x) else dict(n=0, mean=None, med=None)
+        li = dg[:-1][ok][sel]; pc = lambda x: [float(np.percentile(x, k) / 1e3) for k in (10, 25, 50, 75, 90)] if len(x) else None
+        res.update(on_pct=pc(dur[on]), on_by_idx=[float(dur[on & (li == k)].mean() / 1e3) if (on & (li == k)).any() else None for k in range(LD)])
         res.update(dec_n=int(len(dur)), dec_mean_us=float(dur.mean() / 1e3), dec_med_us=float(np.median(dur) / 1e3),
                    dec_p99_us=float(np.percentile(dur, 99) / 1e3), dec_rate=len(dur) / (win / 1e9), exposure=float((ov * dur).sum() / dur.sum()),
                    on=q(dur[on]), off=q(dur[off]), mid=q(dur[~on & ~off]))
@@ -398,8 +400,23 @@ def arm_list_z(rep):
         if i % 8 == 0: out += refs
         out.append(x)
     return out + refs
+def arm_list_r(rep):   # 12-08 rerun of the T=2048 duty / SM-cap cells (docs section 5.4), 5 reps
+    arms = []
+    for bs in BSS:
+        arms += [(f"P2048|d{dd:.2f}|bs{bs}", bs, "P2048", 0, 0 if dd >= 1 else round((1 / dd - 1) * 65536)) for dd in DUTIES]
+        arms += [(f"P2048@{g}|d1.00|bs{bs}", bs, f"P2048@{g}", 0, 0) for g in GCS if f"P2048@{g}" in UNITS]
+        arms += [(f"{u}|d1.00|bs{bs}", bs, u, 0, 0) for u in ("LB2048", "BT2048", "BTZ2048", "P8192")]
+    alone = [(f"P2048|d{dd:.2f}|alone", None, "P2048", 0, 0 if dd >= 1 else round((1 / dd - 1) * 65536)) for dd in DUTIES]
+    alone += [(f"{u}|alone", None, u, 0, 0) for u in UNITS if u.startswith("P2048@") or u in ("LB2048", "BT2048", "BTZ2048", "P8192")]
+    allr = arms + alone; random.Random(3000 + rep).shuffle(allr)
+    out = []; refs = [(f"D|bs{bs}", bs, None, 0, 0) for bs in BSS]
+    for i, x in enumerate(allr):
+        if i % 8 == 0: out += refs
+        out.append(x)
+    return out + refs
 def arm_list(rep):
     if ARMSET == "z": return arm_list_z(rep)
+    if ARMSET == "r": return arm_list_r(rep)
     arms = []
     for bs in BSS:
         for T in TS:

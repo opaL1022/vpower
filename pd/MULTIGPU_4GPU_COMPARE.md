@@ -629,7 +629,7 @@ python -m sglang_router.launch_router --pd-disaggregation \
   - **使用者裁定：不重跑 M**。換相的 S 對 M 維持只報不判；這條線不再投遞（未改 keep-alive）。
 
 ## 10. 4 卡比較總結（2026-12-08，定案）
-- **問題**：同樣 4 張 H100 NVL、同模型（Qwen3-30B-A3B FP8）、每個 instance 都是 TP2。比三種用法：
+- **問題**：同樣 4 張 H200、同模型（Qwen3-30B-A3B FP8）、每個 instance 都是 TP2。比三種用法：
   - **M**：2 個 mixed instance（colocate）；
   - **S**：2 個同卡 PD instance（BWA＋fix，`pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC_kdM2b_pn_dcap_cg1`）；
   - **D**：SGLang 跨卡 disagg 1P1D（P、D 各 TP2，nixl／cuda_ipc）。

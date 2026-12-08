@@ -30,6 +30,7 @@ ARM = {   # ladder label -> (arm string, hook, BWA?)
     "L3+S": (f"{PD}_kQ3_kL_kI_kV4096_kO_kX4_kC", "pyhook41", False),
     "L4":   (f"{PD}_kL_kI_kV4096_kO_kX4_kC_kcM2b", "pyhook45", True),
     "L4+S": (f"{PD}_kQ3_kL_kI_kV4096_kO_kX4_kC_kcM2b", "pyhook45", True),
+    "L4+S55": (f"{PD}_kQ3_kL_kI_kV4096_kO_kX4_kC_kcM2b", "pyhook55", True),   # amendment A1: BWA wired for EAGLE3
     # architecture-table arms (n=1)
     "M2048": ("mixed2048_p256_v3", "pyhook41", False),
     "M1024": ("mixed1024_p256_v3", "pyhook41", False),
@@ -77,3 +78,7 @@ for lab, ex in (("L1", ""), ("L4+S", ""), ("L4+S", "BWA_FIXED=Y1")):
         l = l.replace(" ARMS=", f" {ex} ARMS=")
     sm.append(l)
 write("pack_lad_smoke.lst", sm)
+# amendment A1 re-smoke (a), 2 GPUs: L4+S on pyhook55 at r8 / r14 / r16 (one N=500 block with misses); pinned Y1 at r14 only (300 req)
+sm2 = [line("a", "L4+S55", "ladsm2").replace(WL["a"]["grid"], SG).replace("KEEPTEXT=0", "KEEPTEXT=1"),
+       line("a", "L4+S55", "ladsm2").replace(WL["a"]["grid"], 'LRATES="" LNREQ=300 RATES_a="14" NREQ=300').replace(" ARMS=", " BWA_FIXED=Y1 ARMS=")]
+write("pack_lad_sm2.lst", sm2)

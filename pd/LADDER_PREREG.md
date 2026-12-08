@@ -232,3 +232,15 @@
   - rep2、rep3 的那個槽位照 rep1 的做法改跑架構臂；
   - ladder 不等這件事。
 - X1／X2 的內容等 L4+S 的去留定了再重排（只是把架構臂搬位置，不新增臂）。
+- **A1 移植內容（re-smoke 送出前寫定，12-09 08:0x）**：
+  - 追到的呼叫路徑：
+    - EAGLE3 的 PD prefill 由 pyhook41 的 prefill worker thread 呼叫 `model_worker.target_worker.forward_batch_generation(b, FULL)`，mode＝EXTEND（`src/pyhook41/sitecustomize.py:547`）。
+    - pyhook45 只掛在 `forward_batch_split_prefill`，所以控制器沒啟動。
+    - decode 的 verify 走 target 的 `decode_cuda_graph_runner.execute`，它就是 `DecodeCudaGraphRunner` 的實例（SGLang `eagle_worker_v2.py` 約 1400 行）。pyhook45 的 decode 計時本來就會涵蓋到。
+  - pyhook55＝pyhook45＋一個 wrapper：當 `TpModelWorker.forward_batch_generation` 從非 main thread 被呼叫、而且是 EXTEND 時，套用和 pyhook45 完全相同的 `forward_batch_split_prefill` 邏輯（啟動控制器、rung stream＋rung prefill graph runner、完成計時）。
+  - 其他呼叫都不動。沒有改任何常數。
+  - sha256（ph41y.py＋sitecustomize.py 串接，前 16 碼）：pyhook55 55dce88cff221355。
+  - pyhook45 仍是 a7726bdf8ba6b193（未改）。
+  - re-smoke 的 pack：`pack_lad_sm2.lst`（md5 41775f6d…），2 卡，排除 rep1 (a) 所在的 hgpn032。
+    - g0：L4+S，r8／14／16，各 1,000 筆。
+    - g1：L4+S 固定 Y1，只跑 r14，300 筆。

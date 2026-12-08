@@ -4,7 +4,7 @@ problem: vm-final-per-sm-dvfs
 kind: research
 updated: 2026-12-08
 confidence: medium
-confidence_note: "負載定義與 Nexus 資料集數字是讀來源檔；對 scheduler 的影響是依旋鈕定義的推論，沒有實測；E9 尚未跑。"
+confidence_note: "負載定義與 Nexus 資料集數字是讀來源檔；第 2 節是依旋鈕定義的推論；第 4 節 E9 是 2026-12-08 實測（單次、同 job 同節點）。"
 ---
 
 # 負載缺口：H200 的四種負載長度都是固定的（2026-12-08）
@@ -42,6 +42,36 @@ confidence_note: "負載定義與 Nexus 資料集數字是讀來源檔；對 sch
 
 由 Nexus Table 1 的 P50／P95 擬合 log-normal（Table 1 數字見 vpower repo `docs/same-gpu-pd-eval-settings.md:143-160`）。
 
-臂：mixed4096、pd_prio_go（FINAL v3）、拿掉 SJF 與 adaptive chunk 的消融。
+臂：mixed4096、pd_prio_go（FINAL v3）、拿掉 SJF 與 adaptive chunk 的消融（實際行為＝FIFO＋永遠切 4096，`VP_PD_PIPE` 也一起拿掉）。
 
-**結果：待補。**
+## 4. E9 結果（2026-12-08，nano4 job 990971，三臂同 job 同節點，單次）
+
+合併後實測長度（16,000 筆）：輸入 mean 2533／P50 681／P95 7774；輸出 mean 122／P50 95／P95 344。輸出長度靠 ignore EOS 精確遵守，三條線所有請求都驗過（完成 100%、長度與池一致）。網格：solo 160；rate 2、3、4（各 300 req）＋6、8、10、11、12、13、14、16（各 600 req）。計分 SCOREBOARD v1，參考＝同 job mixed4096 的 solo（TPOT_solo 3.54 ms；連續長度的 TTFT_solo 用每 8 個 solo 一箱分段內插，E3 四張表用新版重算逐字相同）。
+
+| SLO 家族 | 欄 | mixed4096 | pd_prio_go | 拿掉 SJF＋adaptive |
+|--|--|--:|--:|--:|
+| v1 tight | @90% | 8.58 | 8.16 (−4.9%) | 6.23 (−27.4%) |
+| v1 tight | @99% | 4.00 | 6.00 (+50.0%) | 2.40 (−40.0%) |
+| joint | @90% | 2.10 | 6.18 (+194.3%) | 6.03 (+187.1%) |
+| sarathi m=5 | @99% | 2.50 | 7.00 (+180.0%) | 7.00 (+180.0%) |
+| deadline k=3 | @90% | 6.06 | 6.53 (+7.8%) | 6.00 (−1.0%) |
+| deadline k=3 | @99% | 3.25 | 4.15 (+27.7%) | 2.50 (−23.1%) |
+
+按 prompt 長度拆開的 TTFT 中位數（ms）與全 token ITL p99（ms）：
+
+| rate | 臂 | 短（≤2048） | 長（>4096） | ITL p99 |
+|--|--|--:|--:|--:|
+| 10 | mixed4096 | 46 | 156 | 71.2 |
+| 10 | pd_prio_go | 105 | 503 | 35.1 |
+| 10 | 消融 | 265 | 461 | 30.2 |
+| 12 | mixed4096 | 70 | 175 | 77.6 |
+| 12 | pd_prio_go | 140 | 842 | 40.0 |
+| 12 | 消融 | 626 | 742 | 35.4 |
+
+- 【已證】adaptive chunk 在這個負載真的有在動作（smoke 的 pd 臂 378 次決策中 360 次切 chunk），第 2 節「只在 (d) 驗證過」的缺口補上了。
+- 【已證】SJF＋adaptive 的效果落在短 prompt 的 TTFT（10 req/s：265→105 ms；12 req/s：626→140 ms），長 prompt 付一點代價（461→503、742→842 ms）；拿掉後 v1 @90% 從 −4.9% 掉到 −27.4%。
+- 【已證】出字尾延遲仍是 PD 的強項：ITL p99 約是 mixed4096 的一半；尾延遲類 SLO（v1 @99%、joint、deadline k=3）PD 都贏。
+- 【已證】mixed4096 的 TTFT 在各長度都最低，PD 在 v1 @90% 的 −4.9% 來自 TTFT。
+- 【推論】PD 在這個負載的 v1 @90% 差距比 E3 的 (a) −15.5%、(d) −9.9% 小，可能因為平均輸出只有 122 token；沒有另外拆。
+- 限制：單次量測；消融同時拿掉 SJF、adaptive、PIPE；沒有 EAGLE3 臂（工作區沒有 drafter 權重）；ShareGPT 型輸出 P99 678（Nexus 474），log-normal 尾巴所致。
+- 花費：smoke 16.1＋正式 65.1＝81.2 SU（授權 200）。

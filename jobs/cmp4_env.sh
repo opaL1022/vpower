@@ -15,6 +15,9 @@ export TEXT=1 TEXTPOOL=1 VP_DG_SMS_TABLE=1 MAXRUN=256 MOECFG=/work/$USER/vp/moec
 export HWAIT=1500 SRV_TO=${SRV_TO:-3600} BTO=${BTO:-900} LPCHECK=0 NSOLO=64 KEEPTEXT=1 GPU_LMS=200
 export SRV_XARGS="--enforce-disable-flashinfer-allreduce-fusion"
 export VP_TP2_CHECK_EXIT=1 VP_TP2_HANG_EXIT=1 VP_TP2_REPORT_S=20 VP_TP2_HANG_DIAG=$VP_DIR/g3/hang_diag.sh
+# J0 decision (990156 / 990277): UCX default picked rc_mlx5 (no cuda_ipc rows); the registered fallback gives cuda_ipc zero-copy
+# GPU0->2 / GPU1->3 with the same r32 result (TTFT p50 98.9 vs 102.8 ms, v1 0.97 / k=3 0.99 both) -> fallback for the D arm from J1 on.
+export XPD_UCX_TLS=${XPD_UCX_TLS:-cuda_ipc,cuda_copy,sm,self,tcp}
 export ROUTER_FLAGS="--policy round_robin --disable-retries --disable-circuit-breaker"
 ARM_M=x2mixed4096_p256; ARM_S=x2$S_ARM; ARM_D=xpd_p256; ARM_MP=x2mixed4096_p256_s2
 echo "== $(hostname) $(date -Is) CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES DRYRUN=${DRYRUN:-0} arms M=$ARM_M S=$ARM_S D=$ARM_D"

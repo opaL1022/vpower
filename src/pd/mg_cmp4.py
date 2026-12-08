@@ -10,7 +10,8 @@ Validity (FAIL lines; exit 1 if any):
   x2 balance: per rate phase, |n0 - n1| / mean <= 5% (sum of '#new-seq' of TP0 'Prefill batch' lines inside the phase window).
   D: NIXL UCX backend initialised in both logs; UCX protocol info shows cuda_ipc; 0 KV-transfer error lines; hook inert under
     disagg (no '[vp_tp2 rX] router installed' / '[vp_pdmux]' lines); server_info base_gpu_id P 0 / D = TP.
-Client CPUs (jsrv53 clicpu.txt): busiest client CPU's busy share per bench window; FAIL if its 1-s peak reaches 95%.
+Client CPUs (jsrv53 clicpu.txt): busiest client CPU's busy share over the arrival period (last `duration` s of the bench
+  window before a 3 s tail); FAIL if its 1-s peak reaches 95%.
 Report: score_multi v1 / deadline k=3 per arm (SLO = M's solo), the same per GPU (/ ngpu); tails per rate (TTFT p50/p90, TPOT
   p50, P99 ITL); per phase and per GPU pair: mean utilization.gpu, mean power, energy, J per v1-good output token.
   kind ph: attainment (v1, k=3) of the whole trace, per segment and per segment second half (by request index), with per-segment
@@ -329,7 +330,9 @@ else:
             tl = tele(LT(w[0][3]), LT(w[0][4])) if w and PAIRS else {}
             good = sum(o for v, _, o in fl if v)
             ej = sum(v[2] for v in tl.values())
-            cc = clicpu(w[0][1], w[0][2]) if w else None
+            # the bench window also holds the client's start-up (dataset tokenisation, ~15-20 s at 100% of one CPU) and its
+            # post-processing; the arrival period is the last `duration` seconds before a ~3 s tail (J0 990156)
+            cc = clicpu(w[0][2] - 3 - j.get("duration", 0), w[0][2] - 3) if (w and j.get("duration")) else None
             if cc:
                 ck(cc[1] < 95, f"[{r}] {ph}: client CPU busiest mean {cc[0]:.0f}% max {cc[1]:.0f}% (< 95% at peak; else the client limits the arrival process)")
             rows.append((r, ph, j.get("median_ttft_ms"), j.get("p90_ttft_ms"), j.get("median_tpot_ms"), j.get("p99_itl_ms"),

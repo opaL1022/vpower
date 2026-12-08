@@ -6,6 +6,7 @@ Writes into <out dir>:
                  (bench_serving takes the output length from the completion when --sharegpt-output-len is not given)
   ph_sched.json  [[count, rate], ...] for clienthook53 VP_RATE_SCHEDULE
   ph_solo.json   warm / solo set: 32 C + 32 B prompts in C B B C order (each round-robin instance gets 16 + 16), same output lengths (SLO reference covers both lengths)
+  ph_times.json  arrival offsets (s) of every trace request (seed PH_TSEED, default 1000)
   ph_meta.json   segments (phase, first index, count, rate), parameters, prompt sources
 No prompt is reused (abort if a pool runs out; the registered rate range needs at most C 4,064 / B 16,160).
 Every entry is checked: prompt tokens + output tokens <= CTXLEN (else bench_serving would drop it and shift the schedule) and the
@@ -62,8 +63,17 @@ for i in range(32):   # C B B C C B B C ...: with round robin (even -> instance 
 os.makedirs(od, exist_ok=True)
 json.dump(trace, open(f"{od}/ph_trace.json", "w")); json.dump(sched, open(f"{od}/ph_sched.json", "w"))
 json.dump(solo, open(f"{od}/ph_solo.json", "w"))
+# ph_times.json: the trace's arrival times, built once (multi-client replay deals these to the clients, section 9.5). Gap before
+# request j+1 ~ Exp(1 / rate of the segment holding j+1) -- the same rule clienthook53's VP_RATE_SCHEDULE applied -- seed TSEED.
+import numpy as _np
+_rs = _np.random.RandomState(int(os.environ.get("PH_TSEED", "1000"))); _t = [0.0]; _rate_of = []
+for n_, r_ in sched:
+    _rate_of += [r_] * n_
+for j in range(1, len(trace)):
+    _t.append(_t[-1] + _rs.exponential(1.0 / _rate_of[j]))
+json.dump([round(x, 6) for x in _t], open(f"{od}/ph_times.json", "w"))
 json.dump({"segments": segs, "rate_c": rc, "rate_b": rb, "seg_s": seg_s, "out_c": out_c, "out_b": out_b, "ctxlen": ctx,
-           "sources": {"C": "x3_pool_c.json", "B": "x3_pool2_b_k0..8.json"}, "fillers": {k: v[:8] for k, v in fill.items()}},
+           "times_seed": int(os.environ.get("PH_TSEED", "1000")), "sources": {"C": "x3_pool_c.json", "B": "x3_pool2_b_k0..8.json"}, "fillers": {k: v[:8] for k, v in fill.items()}},
           open(f"{od}/ph_meta.json", "w"), indent=1)
 dur = sum(n / r for n, r in sched)
 print(f"trace {len(trace)} requests, {nseg} segments {[(x['phase'], x['count'], x['rate']) for x in segs]}, nominal {dur:.0f} s; "

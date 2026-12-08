@@ -20,7 +20,7 @@ export VP_TP2_CHECK_EXIT=1 VP_TP2_HANG_EXIT=1 VP_TP2_REPORT_S=20 VP_TP2_HANG_DIA
 export XPD_UCX_TLS=${XPD_UCX_TLS:-cuda_ipc,cuda_copy,sm,self,tcp}
 # client CPUs (after J2 990764: router + bench on 2 shared CPUs hit 100% with 1024-token streams): 6 client CPUs = router 4 +
 # bench_serving 2, on the NUMA node holding most of the job's CPUs; jobs ask for 24 CPUs so the servers keep their 18.
-export CLI_N=${CLI_N:-6} RTR_N=${RTR_N:-4}
+export CLI_N=${CLI_N:-7} RTR_N=${RTR_N:-3} NCLI=${NCLI:-4}   # 9.5: router 3 CPUs + 4 bench clients on 4 CPUs (one arrival process dealt round robin)
 export ROUTER_FLAGS="--policy round_robin --disable-retries --disable-circuit-breaker"
 ARM_M=x2mixed4096_p256; ARM_S=x2$S_ARM; ARM_D=xpd_p256; ARM_MP=x2mixed4096_p256_s2
 echo "== $(hostname) $(date -Is) CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES DRYRUN=${DRYRUN:-0} arms M=$ARM_M S=$ARM_S D=$ARM_D"

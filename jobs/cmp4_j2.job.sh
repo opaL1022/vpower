@@ -6,7 +6,7 @@
 #SBATCH --cpus-per-task=24
 #SBATCH --mem=400G
 #SBATCH --exclude=25a-hgpn004,25a-hgpn006,25a-hgpn007,25a-hgpn008,25a-hgpn009,25a-hgpn010,25a-hgpn016,25a-hgpn036,25a-hgpn[101-177]
-#SBATCH --time=01:50:00
+#SBATCH --time=02:10:00
 #SBATCH --no-requeue
 # 4-GPU comparison J2 phase-shift (pd/MULTIGPU_4GPU_COMPARE.md section 3.1): registered rate rule = 0.7 x M's 4-GPU v1 @90%:
 #   C phase from J1's (c) run of M (J1_DIR = $VP_DIR/cmp4c_<J1 job>), B phase from an M-only calibration ladder here (b1k: in 512 /

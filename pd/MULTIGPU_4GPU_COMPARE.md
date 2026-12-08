@@ -538,3 +538,46 @@ python -m sglang_router.launch_router --pd-disaggregation \
   - client CPU 取樣新增每個 process 的 utime＋stime，mg_cmp4 依窗報 router／bench 各用幾顆核。
   - gate 照舊：client CPU 最忙那顆的尖峰 <95%。
   - 先跑 J2d（M-only，b1k r48／r64×1,000，約 10 分）確認 client 撐得住，再重跑完整的 J2（含重新校準 B）。
+
+### 9.5 J2d 991054 → 多 client 重設計（協調者核准）→ J2d 991140
+- **J2d 991054**（M-only，b1k r48／r64×1,000，6 分 55 秒，約 14 SU）：
+  - bench_serving **單一行程**就頂在一顆核：平均 0.79／0.82 核，1 秒尖峰 0.97／0.98 核；最忙那顆 CPU 尖峰 100%。
+  - bench_serving 是單執行緒 asyncio，再多給 CPU 也沒用 ⇒ client 本身就是到達過程的上限。
+  - router 讀到 0.00／0.00 核是**量測錯誤**：`launch_router` 一啟動就 `setproctitle("sglang::router")`，cmdline 被改寫，`pgrep -f sglang_router.launch_router` 抓不到 router 本體（Rust router 跑在同一個行程裡）。
+    - 修正：樣式加上 `sglang::router`，並跳過 `timeout`／`taskset`／`env`／`bash` 這幾個包裝行程。
+- **重設計**（協調者核准；gate 不改）：
+  - 一個相位只建**一個**到達過程，依序把請求發給 N=4 個平行的 bench_serving（請求 j → client j mod 4，round robin），每個請求保留它的絕對到達時間。
+    - Poisson rate 點：`pd/split_clients.py` 用 `RandomState(seed)` 抽 Exp(1/rate) 間隔累加，再分給 4 個 client。
+      - 不是各自以 rate/4 抽：結果同樣是 Poisson(rate)，但這樣合起來的到達序列在 job 之前就固定、可重現。
+    - 換相 trace：`mk_phase_trace.py` 另寫 `ph_times.json`（全部 trace 請求的到達時間，seed `PH_TSEED`=1000，規則與舊的 `VP_RATE_SCHEDULE` 相同：j+1 之前的間隔 ~ Exp(1／j+1 所在段的 rate)）。
+      - 只建一次，不為每個 client 重抽 ⇒ 4 個 client 合起來**就是**登記的那條 trace。
+  - `clienthook53` 新增 `VP_ARRIVALS`：換掉 `sglang.benchmark.serving.get_request`，照牆鐘睡到 t0＋offset[k] 再送第 k 筆。
+    - 共同起點 t0 用檔案 barrier：每個 client 載完 tokenizer／資料後寫 ready 時間，t0＝最後一個 ready＋1 秒。
+      - 先試過固定提前量（現在＋25 秒），離線測試 4 個 client 光載入就要約 44 秒，全部遲到 ⇒ 改 barrier。
+    - 每個 client 結束時寫 `hook.json`：起點、送出筆數、送出延遲（實送−目標）p50／p99／max。
+  - `pd/merge_clients.py` 依原順序（client i 的第 k 筆＝請求 i＋4k）合併 4 份輸出成一份 bench_serving 格式的 json（mg_cmp4／score_multi 不用改）。
+    - 任何 client 的結果數或送出數 ≠ 分到的筆數 ⇒ exit 1（請求遺失或重複）。
+    - duration＝最晚結束的 client − t0。
+  - warm／solo（rate=inf 或 max-concurrency 1）仍用單一 client。
+  - **CPU**：client 7 顆＝router 3＋bench 4（`CLI_N=7 RTR_N=3 NCLI=4`）。
+    - 兩個 instance 一律各拿同一個 NUMA node 上的 CPU：選「兩個 node 各給 h 顆」與「都放在最大的 node」中 h 較大的那個（h≥4），其餘全給 client。
+      - DRY 時 0-11,56-67 的配置原本會讓 node 0 只剩 3 顆 server CPU ⇒ 跨 node，已修。
+  - **gate**（照舊＋逐行程）：
+    - client CPU 最忙那顆的 1 秒尖峰 <95%；
+    - **每個** bench client 行程自己的 1 秒尖峰 <0.95 核；
+    - 每個 client 在第一個到達時間之前就已就緒（late start ≤0）。
+    - 送出延遲 max 只報不判。
+- **離線驗證**（登入節點，假的 /generate 串流 server，0 SU）：
+  - r40×400，4 個 client：400／400 完成，合併後 duration 9.88 秒（到達跨度 9.8 秒），送出延遲 max 2.4 ms，4 個 client t0 相同、都提前約 1 秒就緒。
+- **J2d 991140**（M-only，b1k r48／r64×1,000，NCLI=4；7 分 5 秒，約 14 SU）：**CMP4 VALIDITY PASS**。
+  - router 讀數修好：平均 0.37／0.39 核，1 秒尖峰 0.52／0.55 核（r48／r64）。
+  - bench：4 個 client 合計平均 1.07／1.16 核；**單一 client 行程尖峰 0.38／0.42 核**（gate <0.95）。
+  - client CPU 最忙那顆：平均 30%／32%，尖峰 42%／44%（gate <95%）。
+  - 送出延遲 max 1.8／2.0 ms；每個 client 都在第一個到達時間前約 0.96 秒就緒。
+  - 1,000／1,000 完成；solo 奇偶 TPOT 3.45／3.45；balance 0.0%／0.2%。
+  - 量到的 server 行為跟單 client 時完全不同：r48 TTFT p50／p90 64.9／5,038 ms、r64 68.7／7,737 ms，輸出 28.0k／29.9k tok/s。
+    - 991054 的 TTFT 中位數停在約 46 ms 是因為 client 送不出去，server 其實沒被推到。r48 已經超過 M 的容量 ⇒ B 校準的 v1@90 會比 990764 的 37.8 低。
+  - **計分窗修正**（只改窗的定義，不改 gate）：第一版計分用舊規則「bench 結束前 3 秒往回推 duration」，r48 的窗包進了最後一個請求結束後 4 個 client 同時做輸出重新 tokenize 的那 2 秒（每個 0.98 核，不屬於到達過程），判成 FAIL。
+    - 多 client 的到達期間是確定的 [t0, t0＋duration]，改用這個窗後重算為 PASS（`mg_cmp4.v2.txt`；原版 `mg_cmp4.txt` 保留）。
+  - 另修：每個 client 的檔名 `<arm>.r48.cl.c0.json` 會被 mg_cmp4／score_multi 的 `.r*.json` glob 抓到 ⇒ 改放 `cl/` 子目錄。991140 的檔案事後搬過去再重算。
+- **J2 991222**：照 §4.4 的 pre-registration 完整重跑（重新校準 B，C＝0.7×J1 (c) M），只換 client（N=4）；`--time` 放寬到 2:10（每個 rate 點多約 45 秒 client 啟動，計費照實際時間）。結果見 §9.6。

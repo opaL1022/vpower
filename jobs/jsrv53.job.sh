@@ -189,12 +189,22 @@ by={}
 for c in s: by.setdefault(node(c),[]).append(c)
 big=max(by, key=lambda k: len(by[k])); cli=by[big][-n:]
 srv=[c for c in s if c not in cli]
-rc, bc = (cli[:r], cli[r:]) if 0 < r < n else (cli, cli)
+# jsrv53 9.5: two instances need node-pure halves. Option 2: h CPUs per instance, one node each (h = min(half, both nodes));
+# option 1: both instances + the client on the biggest node. Take the larger h (>= 4); every CPU not given to an instance goes
+# to the client (router first RTR_N, bench the rest). DRY 0-11,56-67 with CLI_N 7 had left node 0 with 3 server CPUs = straddle.
+if len(by) == 2:
+    a, b = sorted(by, key=lambda k: -len(by[k])); S = len(s) - n
+    h2 = min(S // 2, len(by[a]), len(by[b])); h1 = (len(by[a]) - n) // 2
+    if max(h1, h2) >= 4:
+        srv = by[a][:2 * h1] if h1 >= h2 else by[a][:h2] + by[b][:h2]
+        cli = [c for c in s if c not in srv]
+rc, bc = (cli[:r], cli[r:]) if 0 < r < len(cli) else (cli, cli)
 f=lambda v: ','.join(map(str,v))
 print(f(srv), f(cli), f(rc), f(bc))")
 if [ "$DRY" != 1 ]; then   # jsrv53: client-CPU load: /proc/stat lines of the client CPUs, and per process (router / bench) utime+stime, 1 s
   ( pat="^cpu(${CLI//,/|}) "; while :; do echo "t $(date +%s.%N)"; grep -E "$pat" /proc/stat
-      for q in $(pgrep -u $USER -f "sglang_router.launch_router|sglang.bench_serving"); do
+      for q in $(pgrep -u $USER -f "sglang::router|sglang_router.launch_router|sglang.bench_serving"); do   # the router renames itself sglang::router
+        case "$(cat /proc/$q/comm 2>/dev/null)" in timeout|taskset|env|bash) continue;; esac
         k=router; tr '\0' ' ' < /proc/$q/cmdline 2>/dev/null | grep -q bench_serving && k=bench
         echo "p $k $q $(cut -d' ' -f14,15 /proc/$q/stat 2>/dev/null) $(ls /proc/$q/task 2>/dev/null | wc -l)"; done
       sleep 1; done ) > $OUT/clicpu.txt 2>&1 &
@@ -273,6 +283,9 @@ bench() {  # bench <name> <seed> <nprompts> <rate|inf> [max-concurrency]
   bench_run "$1" "$2" "$3" "$4" "$mc" "$ds" "$benv"
 }
 bench_run() {  # bench_run <name> <seed> <nprompts> <rate> <mc> <ds> <benv>: run (or, DRYRUN, print and check) one bench_serving phase
+  if [ "${NCLI:-1}" -gt 1 ] && [ "$4" != inf ] && [ -z "$5" ]; then   # jsrv53: one arrival process dealt to NCLI parallel clients (9.5)
+    bench_multi "$@"; return
+  fi
   local dsf; dsf=$(echo "$6" | sed -n 's/.*--dataset-path \([^ ]*\).*/\1/p')
   if [ "$DRY" = 1 ]; then
     if [ -n "$dsf" ]; then
@@ -289,11 +302,44 @@ bench_run() {  # bench_run <name> <seed> <nprompts> <rate> <mc> <ds> <benv>: run
   printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$w0" "$(date +%s.%N)" "$l0" "$(date '+%F %T')" >> $OUT/phases.tsv   # jsrv53: phase windows (epoch s + node-local time) for telemetry / balance
   echo "   $1 rc=$rc $(date +%T) $(grep -E "Output token throughput|Median TTFT|Median TPOT|P99 ITL" $OUT/$1.bench.log | awk -F: '{gsub(/ /,"",$2); printf "%s=%s ", $1, $2}')"
 }
+bench_multi() {  # bench_multi <name> <seed> <n> <rate> <mc> <ds> <benv> [times json]: NCLI clients replaying one arrival process
+  # (pd/split_clients.py: Poisson(rate) from seed, or the trace's ph_times.json; request j -> client j mod NCLI, absolute times
+  # from a common start t0 = the last client's ready time + 1 s, a file barrier in clienthook53), then pd/merge_clients.py -> $OUT/<name>.json in the original order.
+  local dsf pre i rc=0 w0 l0 pids="" tsrc
+  dsf=$(echo "$6" | sed -n 's/.*--dataset-path \([^ ]*\).*/\1/p'); pre=$OUT/cl/$1; mkdir -p $OUT/cl   # per-client files in cl/: $OUT/<arm>.r48.cl.c0.json would match the .r*.json globs of mg_cmp4 / score_multi
+  if [ -n "$8" ]; then tsrc="times=$8"; else tsrc="rate=$4 seed=$2"; fi
+  if [ "$DRY" = 1 ]; then
+    echo "   DRY bench $1: $NCLI clients, split of $dsf ($3 requests, $tsrc), each: env PYTHONPATH=$VP_DIR/clienthook53 VP_NO_SHUFFLE=1 VP_ARRIVALS=$pre.c<i>.t.json VP_BARRIER_DIR=$pre.bar (t0 = last ready + 1 s) taskset -c $BCLI $PY -m sglang.bench_serving ... --dataset-path $pre.c<i>.json --num-prompts <n/NCLI> --request-rate $4 --seed <$2+i>" | sed "s#$HOME#~#g"
+    $PY $VP_DIR/pd/split_clients.py $dsf $3 $NCLI $pre $tsrc | sed 's/^/   DRY /' || echo "DRY MISSING split $1"
+    rm -f $pre.*; return 0
+  fi
+  w0=$(date +%s.%N); l0=$(date '+%F %T')
+  $PY $VP_DIR/pd/split_clients.py $dsf $3 $NCLI $pre $tsrc | sed 's/^/   /' || { echo "   $1 split FAILED"; return 1; }
+  local ds0; ds0=$(echo "$6" | sed "s#--dataset-path [^ ]*##")
+  rm -rf $pre.bar; mkdir -p $pre.bar
+  for i in $(seq 0 $((NCLI - 1))); do
+    local ni; ni=$(dsize $pre.c$i.json)
+    timeout ${BTO:-900} env PYTHONPATH=$VP_DIR/clienthook53 VP_NO_SHUFFLE=1 VP_ARRIVALS=$pre.c$i.t.json VP_BARRIER_DIR=$pre.bar VP_NCLI=$NCLI VP_CLIENT_I=$i VP_CLIENT_LOG=$pre.c$i.hook.json \
+      taskset -c $BCLI $PY -m sglang.bench_serving --backend sglang --host 127.0.0.1 --port $PORT $ds0 --dataset-path $pre.c$i.json \
+      --num-prompts $ni --request-rate $4 --seed $(( $2 + i )) --tokenizer $M --disable-tqdm --output-file $pre.c$i.out.json --output-details \
+      > $pre.c$i.bench.log 2>&1 &
+    pids="$pids $!"
+  done
+  for i in $pids; do wait $i || rc=$?; done
+  $PY $VP_DIR/pd/merge_clients.py $pre $OUT/$1.json > /dev/null 2>&1 || { echo "   $1 MERGE FAILED (see $1.bench.log)"; rc=9; }
+  printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$w0" "$(date +%s.%N)" "$l0" "$(date '+%F %T')" >> $OUT/phases.tsv
+  echo "   $1 rc=$rc $(date +%T) $(head -1 $OUT/$1.bench.log) $(grep -E "Output token throughput|Median TTFT|Median TPOT|P99 ITL" $OUT/$1.bench.log | awk -F: '{gsub(/ /,"",$2); printf "%s=%s ", $1, $2}')"
+}
 bench_ph() {  # bench_ph <name> <seed>: jsrv53 phase-shift trace, sent in file order with per-segment Poisson rates (clienthook)
   local n mr
   n=$(dsize $PH_DIR/ph_trace.json)
   mr=$($PY -c "import json,sys; s=json.load(open(sys.argv[1])); print(round(sum(c for c, _ in s) / sum(c / r for c, r in s), 3))" $PH_DIR/ph_sched.json 2>/dev/null || echo 0)
   [ "$DRY" = 1 ] && [ ! -f $PH_DIR/ph_sched.json ] && echo "DRY MISSING $PH_DIR/ph_sched.json"
+  if [ "${NCLI:-1}" -gt 1 ]; then   # jsrv53 9.5: the pre-built trace (ph_times.json) dealt to NCLI clients
+    [ "$DRY" = 1 ] && [ ! -f $PH_DIR/ph_times.json ] && echo "DRY MISSING $PH_DIR/ph_times.json"
+    bench_multi "$1" "$2" "$n" "$mr" "" "--dataset-name sharegpt --dataset-path $PH_DIR/ph_trace.json --sharegpt-context-len ${CTXLEN:-9216}" "" $PH_DIR/ph_times.json
+    return
+  fi
   bench_run "$1" "$2" "$n" "$mr" "" "--dataset-name sharegpt --dataset-path $PH_DIR/ph_trace.json --sharegpt-context-len ${CTXLEN:-9216}" \
     "env PYTHONPATH=$VP_DIR/clienthook53 VP_NO_SHUFFLE=1 VP_RATE_SCHEDULE=$PH_DIR/ph_sched.json"
 }

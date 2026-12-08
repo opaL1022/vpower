@@ -36,6 +36,7 @@ DEF = {"a": "warm=64,solo=64," + ",".join(f"r{r}=2000" for r in (16, 24, 32, 40,
        "c": "warm=64,solo=64," + ",".join(f"r{r}=1200" for r in (4, 6, 8, 10, 12, 14, 16)),
        "smoke": "warm=64,solo=64,r32=1000"}
 META = json.load(open(A["meta"])) if "meta" in A else None
+META_PATH = A.get("meta", "")
 if KIND == "ph":
     DEF["ph"] = "warm=64,solo=64,ph=%d" % sum(s["count"] for s in META["segments"])
 NR = dict(kv.split("=") for kv in A.get("nreq", DEF[KIND]).split(","))
@@ -148,7 +149,7 @@ if os.path.exists(cp_):
         if x[:1] == ["p"] and len(x) >= 5 and t is not None:   # per process: p <router|bench> pid utime stime [threads]
             k, pid, ut = x[1], x[2], int(x[3]) + int(x[4])
             if (k, pid) in PPREV and t > PPREV[(k, pid)][0]:
-                PC.append((t, k, (ut - PPREV[(k, pid)][1]) / 100 / (t - PPREV[(k, pid)][0])))
+                PC.append((t, k, (ut - PPREV[(k, pid)][1]) / 100 / (t - PPREV[(k, pid)][0]), pid))
             PPREV[(k, pid)] = (t, ut); continue
         if t is None or len(x) < 6 or not x[0].startswith("cpu"):
             continue
@@ -163,15 +164,15 @@ if os.path.exists(cp_):
 
 
 def proccpu(t0, t1):
-    """per process kind: (mean, max) cores used in [t0, t1]; the max is the 1-s peak summed over that kind's processes"""
+    """per process kind: (mean, 1-s peak) cores summed over that kind's processes, and the largest 1-s peak of any single process"""
     out = {}
     for k in ("router", "bench"):
-        by = {}
-        for t, kk, c in PC:
+        by, one = {}, 0.0
+        for t, kk, c, pid in PC:
             if kk == k and t0 <= t <= t1:
-                by[round(t)] = by.get(round(t), 0) + c
+                by[round(t)] = by.get(round(t), 0) + c; one = max(one, c)
         if by:
-            out[k] = (st.mean(by.values()), max(by.values()))
+            out[k] = (st.mean(by.values()), max(by.values()), one)
     return out
 
 
@@ -363,10 +364,21 @@ else:
             ej = sum(v[2] for v in tl.values())
             # the bench window also holds the client's start-up (dataset tokenisation, ~15-20 s at 100% of one CPU) and its
             # post-processing; the arrival period is the last `duration` seconds before a ~3 s tail (J0 990156)
-            cc = clicpu(w[0][2] - 3 - j.get("duration", 0), w[0][2] - 3) if (w and j.get("duration")) else None
-            pcs = proccpu(w[0][2] - 3 - j.get("duration", 0), w[0][2] - 3) if (w and j.get("duration")) else {}
+            # multi-client (merge_clients.py, 9.5): the arrival period is exactly [t0, t0 + duration] (t0 = common start, duration
+            # to the last client's end); the w1 - 3 tail rule would take in the clients' post-run output tokenisation (991140:
+            # 4 clients x 0.98 core in the 2 s after the last request, outside the arrival process)
+            aw = (j["t0"], j["t0"] + j["duration"]) if ("t0" in j and j.get("duration")) else \
+                ((w[0][2] - 3 - j.get("duration", 0), w[0][2] - 3) if (w and j.get("duration")) else None)
+            cc = clicpu(*aw) if aw else None
+            pcs = proccpu(*aw) if aw else {}
             if pcs:
-                print(f"   [{r}] {ph}: cores used (mean / 1-s peak) " + ", ".join(f"{k} {a:.2f} / {b:.2f}" for k, (a, b) in pcs.items()))
+                print(f"   [{r}] {ph}: cores used (mean / 1-s peak / single-process peak) " + ", ".join(f"{k} {a:.2f} / {b:.2f} / {c:.2f}" for k, (a, b, c) in pcs.items()))
+                if "bench" in pcs:   # every bench_serving client is one asyncio thread: its own 1-s peak must stay under one core
+                    ck(pcs["bench"][2] < 0.95, f"[{r}] {ph}: each bench client process peak {pcs['bench'][2]:.2f} core (< 0.95)")
+            if j.get("clients"):
+                print(f"   [{r}] {ph}: {len(j['clients'])} clients, send lateness max {1e3 * j.get('lateness_max_s', 0):.1f} ms, "
+                      f"late start max {1e3 * max((c.get('late_start') or 0) for c in j['clients']):.1f} ms")
+                ck(all((c.get("late_start") or 0) <= 0 for c in j["clients"]), f"[{r}] {ph}: every client ready before its first arrival time")
             if cc:
                 ck(cc[1] < 95, f"[{r}] {ph}: client CPU busiest mean {cc[0]:.0f}% max {cc[1]:.0f}% (< 95% at peak; else the client limits the arrival process)")
             rows.append((r, ph, j.get("median_ttft_ms"), j.get("p90_ttft_ms"), j.get("median_tpot_ms"), j.get("p99_itl_ms"),
@@ -383,16 +395,25 @@ else:
             f = os.path.join(D, f"{A[r]}.ph.json")
             if not os.path.exists(f):
                 continue
-            fl = req_flags(json.load(open(f)), tpot, tts)
+            jph = json.load(open(f))
+            fl = req_flags(jph, tpot, tts)
             w = [p for p in PH if p[0] == f"{A[r]}.ph"]
-            t0 = LT(w[0][3]) if w else None
+            # multi-client replay (merge_clients.py): windows from the common start t0 and the trace's own arrival times;
+            # else (single client) the bench window start + nominal segment lengths
+            tf = os.path.join(os.path.dirname(META_PATH), "ph_times.json") if META_PATH else ""
+            TT = json.load(open(tf)) if ("t0" in jph and os.path.exists(tf)) else None
+            t0 = dt.datetime.fromtimestamp(jph["t0"]) if TT else (LT(w[0][3]) if w else None)
             acc = 0.0
             for sg in META["segments"]:
                 a, n = sg["first"], sg["count"]
                 F = fl[a:a + n]; H = fl[a + n // 2:a + n]
-                s0 = t0 + dt.timedelta(seconds=acc) if t0 else None
-                acc += n / sg["rate"]
-                tl = tele(s0, t0 + dt.timedelta(seconds=acc)) if t0 and PAIRS else {}
+                if TT:
+                    s0, s1 = t0 + dt.timedelta(seconds=TT[a]), t0 + dt.timedelta(seconds=TT[min(a + n, len(TT) - 1)])
+                else:
+                    s0 = t0 + dt.timedelta(seconds=acc) if t0 else None
+                    acc += n / sg["rate"]
+                    s1 = t0 + dt.timedelta(seconds=acc) if t0 else None
+                tl = tele(s0, s1) if t0 and PAIRS else {}
                 print(f"   [{r}] seg {sg['seg']} {sg['phase']} r{sg['rate']:g} n{n}: v1 {sum(v for v, _, _ in F) / n:.3f} (2nd half "
                       f"{sum(v for v, _, _ in H) / max(1, len(H)):.3f}), k=3 {sum(d for _, d, _ in F) / n:.3f} (2nd half "
                       f"{sum(d for _, d, _ in H) / max(1, len(H)):.3f}); " + ", ".join(f"{p} {tl[p][0]:.0f}% {tl[p][1]:.0f} W" for p in tl))

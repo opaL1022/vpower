@@ -85,8 +85,11 @@ def view(arm_list, k):
                 continue
             rest = f[len(arm) + 1:]
             if re.match(r"i\d\.", rest):
-                if rest.startswith(f"i{k}."):
-                    os.symlink(os.path.join(os.path.abspath(D), f), os.path.join(T, f"{arm}.{rest[3:]}"))
+                if rest.startswith(f"i{k}."):   # the instance's own file wins over a shared one of the same name (e.g. slo.json)
+                    dst = os.path.join(T, f"{arm}.{rest[3:]}")
+                    if os.path.lexists(dst):
+                        os.unlink(dst)
+                    os.symlink(os.path.join(os.path.abspath(D), f), dst)
             elif not rest.startswith("router.") and not os.path.exists(os.path.join(T, f)):
                 os.symlink(os.path.join(os.path.abspath(D), f), os.path.join(T, f))
     return T

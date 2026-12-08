@@ -8,6 +8,7 @@
 
 | job | 內容 | 節點 | 時長 | SU | 錨點／判定 |
 |--|--|--|--|--|--|
+| 996959 | re-smoke（2 卡，(a)）：g0 L4+S（pyhook55）r8／14／16、g1 L4+S 固定 Y1 r14 | hgpn005 | 14:38 | 24（billing 20） | **通過** → A2：rep2、rep3 跑 L4+S |
 | 996936 | smoke（3 卡，(a) r8／14／16）：g0 L1、g1 L4+S（M2b）、g2 L4+S 固定 Y1 | hgpn017 | 14:02 | 35（billing 30） | **L1 過；L4+S 不過 → 停** |
 
 ## 附註：jsrv46 誤蓋事件的核對（12-09）
@@ -56,3 +57,19 @@
   - 所以 L4+S 實際上就是 L3+S。v1 14.02 和 FINAL v3 的 PD+E3（14.17）相同，固定 Y1 也一樣（13.50），可以佐證。
 - 這不是要重推常數，而是 BWA 的 hook 還沒接到 EAGLE 路徑上。要讓 L4+S 成立，需要改碼：把啟動與 prefill 的 rung stream／計時掛到 spec prefill 路徑，decode 計時掛到 EAGLE 的 verify／draft runner。改完要重新 smoke。
 - 依停止規則，rep1 沒有送出，等協調者決定。
+
+## re-smoke 996959（pyhook55，12-09 08:0x–08:2x，hgpn005）【已證，`results/lad/sm2_996959/`】
+
+| 條件 | g0 L4+S（M2b） | g1 L4+S 固定 Y1 |
+|--|--|--|
+| 控制器那一行 | `controller M2b (k 2.0, …) origin 3, fixed None` | 同一行，`fixed Y1` |
+| window／決策 log | `windows 6000, observed 6000`；`X2: accepts 1, population 166`；`evidence cleared at the SLO load: 130` | `per-length SLO` 等都有 |
+| bwa.jsonl | 8,179 窗，contended 3,974，rung 分布 pmoe 5,764／Y4 1,175／Y2 666／Y1 574（有移動） | 2,540 窗，全在 Y1 |
+| decode yield 數 | 662 | **185（>0）** |
+| lp 探針 | 8／8 逐位元相同 | 8／8 |
+| accept length | 2.51／2.52／2.51 | 2.53 |
+| Traceback／Errno 98 | 0／0 | 0／0 |
+
+- g0 的 v1 @90 是 ≥16（網格頂在 16），@99 是 8.92；deadline k=3 是 10.27／8.21。
+  - 對照：smoke 996936 裡 BWA 沒啟動的 L4+S 是 14.02／8.61。只有 3 個 rate 點、n＝1，只當方向看。
+- 判定：**通過**。依 A2，L4+S 在 rep2、rep3 用 pyhook55；rep1 的 L4+S 放在 X1 補跑。

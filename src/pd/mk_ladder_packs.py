@@ -62,12 +62,15 @@ ORDER = ["B0", "B0+S", "L1", "L2", "L3", "L3+S", "L4", "L4+S"]
 for rep in (1, 2, 3):
     for wl in "abcd":
         labs = [FREE[rep] if (x == "L2" and wl != "d") else x for x in ORDER]
+        if rep > 1:    # amendment A2: re-smoke 996959 passed -> L4+S on pyhook55 in reps 2-3
+            labs = ["L4+S55" if x == "L4+S" else x for x in labs]
         if rep == 1:   # amendment 12-09 A1: L4+S (BWA not wired for EAGLE3, smoke 996936) -> architecture arm in rep 1
             labs = [REP1_S[wl] if x == "L4+S" else x for x in labs]
         s = 3 * (rep - 1); labs = labs[s:] + labs[:s]
         write(f"pack_lad_{wl}{rep}.lst", [line(wl, x, f"lad{wl}{rep}") for x in labs])
-write("pack_lad_x1.lst", [line(wl, x, f"ladx1{wl}") for wl in "abc" for x in ("SEMI", "GC40")] +
-      [line("d", x, "ladx1d") for x in ("M1024", "M2048")])
+# amendment A2: X1 = semi-PD on (a)(b)(c) + catch-up L4+S rep 1 for all four workloads + (d) mixed1024; X2 = rest of (d)
+write("pack_lad_x1.lst", [line(wl, "SEMI", f"ladx1{wl}") for wl in "abc"] + [line(wl, "L4+S55", f"ladx1{wl}") for wl in "abcd"] +
+      [line("d", "M1024", "ladx1d")])
 write("pack_lad_x2.lst", [line("d", x, "ladx2d") for x in ("MUX", "SEMI", "GC40", "L3c")])
 # smoke (a): L1 at r8 / r14; L4+S at r8 / r14 / r16 (one full N=500 block with misses); L4+S pinned at Y1 (yield mechanics under EAGLE3)
 SG = 'LRATES="" LNREQ=300 RATES_a="8 14 16" NREQ=1000'

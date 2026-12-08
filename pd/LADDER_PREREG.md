@@ -244,3 +244,26 @@
   - re-smoke 的 pack：`pack_lad_sm2.lst`（md5 41775f6d…），2 卡，排除 rep1 (a) 所在的 hgpn032。
     - g0：L4+S，r8／14／16，各 1,000 筆。
     - g1：L4+S 固定 Y1，只跑 r14，300 筆。
+
+## 修正 A2（2026-12-09 08:3x；re-smoke 996959 通過，rep2 開始之前）
+
+- **rep2、rep3 的 L4+S 用 pyhook55**（sha256 55dce88cff221355）。臂字串和其他 7 臂都不變。
+  - pack 在 rep2、rep3 本來就有 L4+S 這個槽位，所以不必再把架構臂移走。
+- **補跑**：每個 workload 補一趟 L4+S（pyhook55）的 rep1，放在 X1。這是**不同 job、不同時間**，和 rep1 其他臂不同 job。報表會註明。
+- **X job 重排**（不新增臂，只搬位置）：
+  - X1（8 卡）：semi-PD（npdmps50）跑 (a)(b)(c)；L4+S 補跑 (a)(b)(c)(d)；(d) mixed1024。
+  - X2（4 卡）：(d) 的 muxwise、semi-PD、GC40、L3c。
+- 架構臂覆蓋：
+  - (a)(b)(c)：mixed2048（rep1）、GC40（rep1）、mixed1024（rep2）、muxwise（rep3）、semi-PD（X1）。
+  - (d)：mixed2048（rep1）、mixed1024（X1）、muxwise／semi-PD／GC40（X2）。
+- 新的 pack md5 見下方 stage 紀錄。
+  - pack_lad_a2.lst a6b03bb9e6f7c0c1ce980ef7ab4a8b30
+  - pack_lad_a3.lst 593f5524bd9fdef20fd9fa3fba73b60f
+  - pack_lad_b2.lst a1a23e6d77bc045b8eb3cb5b23b0835a
+  - pack_lad_b3.lst 45cac5322c6f4e24889595da7c5381d2
+  - pack_lad_c2.lst 99409352eaf755b43912fb2ab46a9f75
+  - pack_lad_c3.lst 37090a5e285644b8a44235ea0fb68a08
+  - pack_lad_d2.lst ac3578a1b3df494ebef6bb47322e5929
+  - pack_lad_d3.lst dc7b21219a4e317dac8f9ebcd9fcdea6
+  - pack_lad_x1.lst 120cccdca04c5b578a353d155d3ff1b7
+  - pack_lad_x2.lst de46fea626545f299ec5f406c6c582d4

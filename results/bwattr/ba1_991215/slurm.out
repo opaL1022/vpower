@@ -1,0 +1,55 @@
+   10a6d5762a89b96c00e57fcb96fd9528  /work/<user>/vp/bwattr/ba1_991215/src/bwattr_k.cu
+   ac5e9fe185577c95ef59d2790497b981  /work/<user>/vp/bwattr/ba1_991215/src/bwattr_nsys.py
+   1cd1af2cce9589059ac61436dfeec610  /work/<user>/vp/bwattr/ba1_991215/src/bwattr.py
+== node 25a-hgpn005 2026-12-08T14:30:15+08:00 smoke 1 reasons 0x0000000000000001
+== ncu 14:30:16
+   rc=0 rows 95
+   Up MoE TMA is enabled (USE_TMA=true in the up-projection config). This requires a config produced by the updated tuning script. 
+   Down MoE TMA is enabled (USE_TMA=true in the down-projection config).
+   bwattr ncu done
+   parse rc=0
+   ncu P2048: 14 kernels, 1197.3 MB (rd 917.1 wr 280.2), 689.9 us serial, 1735 GB/s
+   ncu P8192: 14 kernels, 2692.8 MB (rd 1692.0 wr 1000.9), 2574.2 us serial, 1046 GB/s
+   ncu LB2048: 14 kernels, 566.3 MB (rd 323.0 wr 243.3), 602.3 us serial, 940 GB/s
+   ncu LB8192: 14 kernels, 2139.8 MB (rd 1156.0 wr 983.8), 2509.3 us serial, 853 GB/s
+   ncu D32: 15 kernels, 540.3 MB (rd 521.0 wr 19.3), 203.4 us serial, 2657 GB/s
+   ncu D128: 15 kernels, 1144.9 MB (rd 1110.2 wr 34.6), 355.5 us serial, 3220 GB/s
+== main 14:31:31
+   rc=0 arms 13
+   green context P92: groups [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] -> 92 SM, measured 92
+   green context P64s: groups [0, 1, 2, 3, 4, 5, 6, 7] -> 64 SM, measured 64
+   green context P40: groups [0, 1, 2, 3, 4] -> 40 SM, measured 40
+   Entering DeepGEMM JIT Pre-Compile session. It may take a long time (typically 10-20 mins) if you have not run `sglang.compile_deep_gemm`. It is recommended to run `sglang.compile_deep_gemm` with same args as `sglang.launch_server` for pre-compilation to reduce the overhead if you have not run it bef
+   Entering DeepGEMM JIT Pre-Compile session. It may take a long time (typically 10-20 mins) if you have not run `sglang.compile_deep_gemm`. It is recommended to run `sglang.compile_deep_gemm` with same args as `sglang.launch_server` for pre-compilation to reduce the overhead if you have not run it bef
+   byte twin: 2 blocks/SM x 512 thr, 110 KB smem -> 264 resident blocks
+   22s unit P2048: 1197.3 MB/layer, capture 0.0 s
+   22s unit LB2048: 566.3 MB/layer, capture 0.0 s
+   22s unit BT2048: 1197.3 MB/layer, capture 0.0 s
+   25s unit P2048@P40: 1197.3 MB/layer, capture 3.5 s
+   unit P2048: alone 0.574 ms/layer, 2086 GB/s
+   unit LB2048: alone 0.496 ms/layer, 1141 GB/s
+   unit BT2048: alone 0.773 ms/layer, 1549 GB/s
+   unit P2048@P40: alone 1.566 ms/layer, 765 GB/s
+   res {"kind": "units", "units": {"P2048": {"bytes": 1197286656.0, "T": 2048, "kind": "P", "nsm": 132, "alone_ms": 0.5738293329874674, "gbs_alone": 2086.4856276459277}, "LB2048": {"bytes": 566263040.0, "T": 2048, "kind": "LB", "nsm": 132, "alone_ms": 0.49608532587687176, "gbs_alone": 1141.462991268857
+   25s rep 0: 13 arms
+   smoke: P2048 d0.55 realised duty 0.5446676558318844
+== nsys xcheck 14:32:03
+   rc=0
+   Generated:
+   	/work/<user>/vp/bwattr/ba1_991215/xcheck.qdstrm
+   	/work/<user>/vp/bwattr/ba1_991215/xcheck.nsys-rep
+   export rc=0
+9 arm ranges, 88 metrics, 34467312 samples
+| arm | Active SM Unused Warp Slots [Throughput %] | Idle SM Unused Warp Slots [Throughput %] | L2 Bandwidth [Throughput %] | L2 Bandwidth from FBP [Throughput %] | L2 Bandwidth from GCC [Throughput %] | L2 Bandwidth from GPC [Throughput %] | L2 Bandwidth from HUB [Throughput %] | L2 Bandwidth from TEX [Throughput %] | L2 Bandwidth to Device Memory [Throughput %] | L2 Bandwidth to System/Peer Memo
+|--|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| D|bs128 | 51.2 | 20.8 | 33.0 | 10.5 | 0.8 | 33.7 | 0.0 | 33.6 | 49.5 | 0.9 | 4.4 | 4.5 | 88.1 | 1.4 | 28.5 | 0.8 | 59.9 | 0.3 | 59.6 | 61.1 | 16.2 | 13.1 | 0.0 | 0.0 | 13.1 | 0.8 | 18.0 | 28.0 | 9.6 | 0.9 | 79.2 |
+| P2048|alone | 55.0 | 14.4 | 44.6 | 9.1 | 0.7 | 53.3 | 0.1 | 53.2 | 66.9 | 1.0 | 32.4 | 33.2 | 95.0 | 1.3 | 19.0 | 0.7 | 76.2 | 0.3 | 76.0 | 79.1 | 30.0 | 32.4 | 0.0 | 0.0 | 32.4 | 0.9 | 21.0 | 30.7 | 10.2 | 1.0 | 85.6 |
+| BT2048|alone | 9.2 | 11.9 | 14.2 | 4.8 | 0.0 | 14.2 | 0.0 | 14.2 | 21.3 | 0.9 | 1.1 | 0.9 | 94.7 | 1.1 | 31.7 | 0.0 | 63.1 | 0.2 | 62.7 | 39.5 | 5.5 | 0.0 | 0.0 | 0.0 | 0.0 | 0.9 | 39.5 | 79.1 | 6.4 | 0.9 | 88.3 |
+| LB2048|alone | 53.7 | 16.4 | 41.6 | 5.3 | 0.8 | 54.4 | 0.1 | 54.3 | 62.4 | 0.9 | 40.6 | 41.2 | 94.0 | 1.5 | 12.8 | 0.8 | 81.6 | 0.3 | 81.3 | 76.5 | 28.9 | 30.8 | 0.0 | 0.0 | 30.8 | 0.9 | 21.9 | 29.9 | 11.2 | 1.0 | 83.6 |
+| P2048|d1.00|bs128 | 60.5 | 5.8 | 41.9 | 11.5 | 0.9 | 45.6 | 0.1 | 45.4 | 62.9 | 1.0 | 14.4 | 15.4 | 99.0 | 1.1 | 27.5 | 0.9 | 71.5 | 0.1 | 71.2 | 77.9 | 25.6 | 23.5 | 0.0 | 0.0 | 23.5 | 1.0 | 22.1 | 34.0 | 10.7 | 1.0 | 94.5 |
+| P2048|d0.55|bs128 | 52.6 | 18.3 | 37.0 | 10.3 | 0.8 | 39.9 | 0.1 | 39.8 | 55.4 | 0.9 | 12.7 | 12.7 | 89.0 | 2.3 | 26.5 | 0.8 | 63.7 | 0.3 | 63.4 | 66.8 | 20.2 | 18.3 | 0.0 | 0.0 | 18.3 | 0.9 | 19.2 | 29.4 | 9.8 | 0.9 | 81.9 |
+| BT2048|d1.00|bs128 | 38.4 | 6.9 | 30.0 | 9.6 | 0.7 | 30.5 | 0.0 | 30.4 | 44.9 | 1.0 | 4.4 | 4.6 | 96.9 | 1.2 | 31.1 | 0.7 | 65.8 | 0.2 | 65.4 | 59.4 | 13.8 | 9.0 | 0.0 | 0.0 | 9.0 | 0.9 | 31.0 | 55.2 | 9.6 | 1.0 | 93.7 |
+| LB2048|d1.00|bs128 | 59.1 | 8.0 | 40.1 | 10.1 | 0.9 | 45.1 | 0.1 | 44.9 | 60.2 | 1.0 | 17.3 | 18.4 | 97.3 | 1.2 | 25.1 | 0.9 | 72.3 | 0.1 | 72.0 | 75.8 | 24.4 | 22.3 | 0.0 | 0.0 | 22.3 | 0.9 | 21.9 | 33.1 | 10.9 | 1.0 | 92.2 |
+| P2048@P40|d1.00|bs128 | 53.5 | 17.7 | 37.5 | 11.1 | 0.8 | 39.6 | 0.1 | 39.4 | 56.2 | 1.0 | 12.6 | 13.6 | 99.8 | 1.0 | 28.7 | 0.8 | 71.1 | 0.1 | 70.8 | 65.2 | 19.5 | 16.7 | 0.0 | 0.0 | 16.7 | 0.9 | 17.9 | 28.8 | 9.1 | 1.0 | 82.4 |
+== done 2026-12-08T14:33:54+08:00
+27M	/work/<user>/vp/bwattr/ba1_991215

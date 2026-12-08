@@ -58,47 +58,51 @@ for lab in sorted(by, key=lambda s: (s.split("|")[-1], s)):
     print(f"| {lab} | {f(M(lab, 'T_v'))} | {f(M(lab, 'L'))} | {f(M(lab, 'L_on'))} | {f(M(lab, 'L_off'))} | {f(M(lab, 'e'), 2)} | "
           f"{f(M(lab, 'n_on'), 0)}/{f(M(lab, 'n_off'), 0)} | {f(M(lab, 'p99r'), 2)} | {f(M(lab, 'T_l'))} | {f(M(lab, 'duty'), 3)} | {f(M(lab, 'gbs'), 0)} | {f(M(lab, 'clkr'))} |")
 DU = ["1.00", "0.85", "0.70", "0.55", "0.40"]
-print("\n## Q1 exposure vs intensity (P family)")
-for bs in (32, 128):
-    for T in (2048, 8192):
-        l1 = M(f"P{T}|d1.00|bs{bs}", "L_on")
-        if l1 is None: continue
-        rs = [(d, M(f"P{T}|d{d}|bs{bs}", "L_on"), M(f"P{T}|d{d}|bs{bs}", "L_off"), M(f"P{T}|d{d}|bs{bs}", "e"), M(f"P{T}|d{d}|bs{bs}", "L"),
-               M(f"P{T}|d{d}|bs{bs}", "Lm_on"), M(f"P{T}|d{d}|bs{bs}", "Lm_off")) for d in DU]
-        rs = [r for r in rs if r[1] is not None]
-        rel = [r[1] / l1 for r in rs]; offs = [r[2] for r in rs if r[2] is not None]
-        exp_only = all(0.85 <= x <= 1.15 for x in rel) and all(x <= 0.05 for x in offs)
-        mono = all(rs[i + 1][1] <= rs[i][1] + 1e-9 for i in range(len(rs) - 1))
-        inten = mono and rs[-1][1] < 0.85 * l1 and rs[-1][0] == "0.40"
-        v = "exposure only" if exp_only else "intensity too" if inten else "no verdict"
-        lm1 = M(f"P{T}|d1.00|bs{bs}", "Lm_on")
-        model = [(r[0], r[4], r[3] * lm1 + (1 - r[3]) * (r[6] or 0.0)) for r in rs if r[3] is not None and lm1 is not None]
-        print(f"bs{bs} P{T}: L_on(d)/L_on(1) " + ", ".join(f"{r[0]}:{x:.2f}" for r, x in zip(rs, rel)) + "; L_off " + ", ".join(f"{r[0]}:{f(r[2])}" for r in rs)
-              + f" -> {v}; exposure model L vs e*Lm_on(1)+(1-e)*Lm_off: " + ", ".join(f"{d}:{l:.3f}/{p:.3f}" for d, l, p in model)
-              + (" -> holds" if model and all(abs(l - p) <= 0.03 for _, l, p in model) else " -> fails"))
-print("\n## Q2 channel at d = 1 (r = L_on(twin) / L_on(P))")
-for bs in (32, 128):
-    for T in (2048, 8192):
-        for d in DU:
-            lp, lb, lt = (M(f"{x}{T}|d{d}|bs{bs}", "L_on") for x in ("P", "LB", "BT"))
-            if lp is None or lb is None or lt is None: continue
-            rB, rL = lt / lp if lp else None, lb / lp if lp else None
-            v = ("bandwidth" if rB >= 0.7 and rL <= 0.3 else "compute/residency" if rL >= 0.7 and rB <= 0.3 else "mixed" if rB >= 0.3 and rL >= 0.3
-                 else "neither" if rB < 0.3 and rL < 0.3 else "no verdict")
-            mm = next((m for m in manip if m["T"] == T), None)
-            ok = mm and mm["lb_byte_ratio"] <= 0.5 and 0.8 <= mm["bt_time_ratio"] <= 1.25
-            gp, gb = M(f"P{T}|d{d}|bs{bs}", "gbs"), M(f"BT{T}|d{d}|bs{bs}", "gbs")
-            cl = [M(f"{x}{T}|d{d}|bs{bs}", "clkr") for x in ("P", "LB", "BT")]
-            print(f"{'**' if d == '1.00' else ''}bs{bs} T{T} d{d}{'**' if d == '1.00' else ''}: L_on P {lp:.3f} LB {lb:.3f} BT {lt:.3f}; r_BT {rB:.2f} r_LB {rL:.2f} -> {v}"
-                  f"{'' if ok else ' [manipulation insufficient]'}; in-arm GB/s P {f(gp, 0)} BT {f(gb, 0)}; clk/ref P/LB/BT {'/'.join(f(c) for c in cl)}"
-                  f"{' [clock confound]' if any(c is not None and c < 0.97 for c in cl) else ''}")
-print("\n## Q3 across chunks (d = 1)")
-for bs in (32, 128):
-    a2, a8 = M(f"P2048|d1.00|bs{bs}", "L_on"), M(f"P8192|d1.00|bs{bs}", "L_on"); g2, g8 = M(f"P2048|d1.00|bs{bs}", "gbs"), M(f"P8192|d1.00|bs{bs}", "gbs")
-    if None in (a2, a8, g2, g8): continue
-    r, gr = a8 / a2, g8 / g2
-    v = "bandwidth (tracks GB/s)" if abs(r / gr - 1) <= 0.25 else "compute (>= P2048)" if a8 >= a2 else "no verdict"
-    print(f"bs{bs}: L_on P8192/P2048 {r:.2f}, in-arm GB/s ratio {gr:.2f} -> {v}")
+# pre-registered statistic = median-based L_on; the mean-based Lm_on is a post-hoc addition (decode layer times are bimodal,
+# so the median flips between the two modes; docs section 5)
+for KEY in ("L_on", "Lm_on"):
+    print(f"\n########## statistic {KEY} ##########")
+    print("\n## Q1 exposure vs intensity (P family)")
+    for bs in (32, 128):
+        for T in (2048, 8192):
+            l1 = M(f"P{T}|d1.00|bs{bs}", KEY)
+            if l1 is None: continue
+            rs = [(d, M(f"P{T}|d{d}|bs{bs}", KEY), M(f"P{T}|d{d}|bs{bs}", "L_off"), M(f"P{T}|d{d}|bs{bs}", "e"), M(f"P{T}|d{d}|bs{bs}", "L"),
+                   M(f"P{T}|d{d}|bs{bs}", "Lm_on"), M(f"P{T}|d{d}|bs{bs}", "Lm_off")) for d in DU]
+            rs = [r for r in rs if r[1] is not None]
+            rel = [r[1] / l1 for r in rs]; offs = [r[2] for r in rs if r[2] is not None]
+            exp_only = all(0.85 <= x <= 1.15 for x in rel) and all(x <= 0.05 for x in offs)
+            mono = all(rs[i + 1][1] <= rs[i][1] + 1e-9 for i in range(len(rs) - 1))
+            inten = mono and rs[-1][1] < 0.85 * l1 and rs[-1][0] == "0.40"
+            v = "exposure only" if exp_only else "intensity too" if inten else "no verdict"
+            lm1 = M(f"P{T}|d1.00|bs{bs}", "Lm_on")
+            model = [(r[0], r[4], r[3] * lm1 + (1 - r[3]) * (r[6] or 0.0)) for r in rs if r[3] is not None and lm1 is not None]
+            print(f"bs{bs} P{T}: L_on(d)/L_on(1) " + ", ".join(f"{r[0]}:{x:.2f}" for r, x in zip(rs, rel)) + "; L_off " + ", ".join(f"{r[0]}:{f(r[2])}" for r in rs)
+                  + f" -> {v}; exposure model L vs e*Lm_on(1)+(1-e)*Lm_off: " + ", ".join(f"{d}:{l:.3f}/{p:.3f}" for d, l, p in model)
+                  + (" -> holds" if model and all(abs(l - p) <= 0.03 for _, l, p in model) else " -> fails"))
+    print("\n## Q2 channel at d = 1 (r = L_on(twin) / L_on(P))")
+    for bs in (32, 128):
+        for T in (2048, 8192):
+            for d in DU:
+                lp, lb, lt = (M(f"{x}{T}|d{d}|bs{bs}", KEY) for x in ("P", "LB", "BT"))
+                if lp is None or lb is None or lt is None: continue
+                rB, rL = lt / lp if lp else None, lb / lp if lp else None
+                v = ("bandwidth" if rB >= 0.7 and rL <= 0.3 else "compute/residency" if rL >= 0.7 and rB <= 0.3 else "mixed" if rB >= 0.3 and rL >= 0.3
+                     else "neither" if rB < 0.3 and rL < 0.3 else "no verdict")
+                mm = next((m for m in manip if m["T"] == T), None)
+                ok = mm and mm["lb_byte_ratio"] <= 0.5 and 0.8 <= mm["bt_time_ratio"] <= 1.25
+                gp, gb = M(f"P{T}|d{d}|bs{bs}", "gbs"), M(f"BT{T}|d{d}|bs{bs}", "gbs")
+                cl = [M(f"{x}{T}|d{d}|bs{bs}", "clkr") for x in ("P", "LB", "BT")]
+                print(f"{'**' if d == '1.00' else ''}bs{bs} T{T} d{d}{'**' if d == '1.00' else ''}: L_on P {lp:.3f} LB {lb:.3f} BT {lt:.3f}; r_BT {rB:.2f} r_LB {rL:.2f} -> {v}"
+                      f"{'' if ok else ' [manipulation insufficient]'}; in-arm GB/s P {f(gp, 0)} BT {f(gb, 0)}; clk/ref P/LB/BT {'/'.join(f(c) for c in cl)}"
+                      f"{' [clock confound]' if any(c is not None and c < 0.97 for c in cl) else ''}")
+    print("\n## Q3 across chunks (d = 1)")
+    for bs in (32, 128):
+        a2, a8 = M(f"P2048|d1.00|bs{bs}", KEY), M(f"P8192|d1.00|bs{bs}", KEY); g2, g8 = M(f"P2048|d1.00|bs{bs}", "gbs"), M(f"P8192|d1.00|bs{bs}", "gbs")
+        if None in (a2, a8, g2, g8): continue
+        r, gr = a8 / a2, g8 / g2
+        v = "bandwidth (tracks GB/s)" if abs(r / gr - 1) <= 0.25 else "compute (>= P2048)" if a8 >= a2 else "no verdict"
+        print(f"bs{bs}: L_on P8192/P2048 {r:.2f}, in-arm GB/s ratio {gr:.2f} -> {v}")
 print("\n## L_on vs in-arm prefill GB/s (all arms with decode; median over reps)")
 for bs in (32, 128):
     pts = sorted(((M(l, "gbs"), M(l, "L_on"), l) for l in by if l.endswith(f"bs{bs}") and M(l, "gbs") is not None and M(l, "L_on") is not None), key=lambda x: x[0])

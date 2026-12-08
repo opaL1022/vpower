@@ -379,7 +379,7 @@
   - 和現有 duty 階的排序交給控制器依實測決定，這是 M2b 的原則。
   - 對稱性：同一個 green-context 機制也能反過來給 decode 保留 SM 下限，和 Y 階對稱。這一點本次沒量。
   - 不要依 microbench 的 J 去挑「最佳」SM 數（避免過擬合）。
-- **需要 serving 驗證才能採用**。下面是預先登記的草案，**沒有送出，待使用者核可**：
+- **需要 serving 驗證才能採用**。microbench 的證據是「不比 duty 差、4／12 格較好」，不足以保證 serving 收益，所以這是值得一試、不是確定的增強。下面是預先登記的草案，**沒有送出，待使用者核可**：
   - 組態：M2b v2 不改規則，只把梯子的限 prefill 側改成 pmoe、pm85、pm70、pm55、pm40、pm@92、pm@64s、pm@40；每個 SM 階各 capture 一份 prefill graph，共用 pool。
   - 負載：(a)＋(c) 兩場景，同 job 放固定 M2b v2 對照（現行梯子）。
   - 主指標：v1 goodput @90%／@99%。

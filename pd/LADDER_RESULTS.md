@@ -8,6 +8,7 @@
 
 | job | 內容 | 節點 | 時長 | SU | 錨點／判定 |
 |--|--|--|--|--|--|
+| 996936 | smoke（3 卡，(a) r8／14／16）：g0 L1、g1 L4+S（M2b）、g2 L4+S 固定 Y1 | hgpn017 | 14:02 | 35（billing 30） | **L1 過；L4+S 不過 → 停** |
 
 ## 附註：jsrv46 誤蓋事件的核對（12-09）
 
@@ -20,3 +21,38 @@
   - 它和 HEAD 的 jsrv46 比，只差 jsrv47 自己標註的三處（`_pn`、`_fuse` 與 SRV_XARGS 的接法）。
   - 所以當時遠端的 jsrv46 內容＝HEAD。之後沒有任何 job 再用 jsrv46。
 - 遠端已用 HEAD 版還原（md5 7f76c28759882e50ce00ce76f6fbf730）。
+
+## smoke 996936（12-09 07:08–07:23，hgpn017）【已證，`results/lad/smoke_996936/`】
+
+- 計分：固定 ref 972794，TBT=step；n＝1，只有 3 個 rate 點，數字只當方向。
+
+| 臂 | v1 @90／@99 | deadline k=3 @90／@99 | r14 TTFT P50／P99 | r14 TBT P50／P99 | accept len r8／r14／r16 |
+|--|--|--|--|--|--|
+| L1（eager PD） | 10.00／8.00 | <8／<8 | 218／491 ms | 16.9／26.3 ms | — |
+| L4+S（M2b） | 14.02／8.61 | 9.95／8.16 | 171／353 ms | 17.6／28.5 ms | 2.51／2.52／2.50 |
+| L4+S 固定 Y1 | 13.50／8.55 | 9.79／8.16 | 172／363 ms | 17.9／28.9 ms | 2.52／2.52／2.47 |
+
+**L1：通過**
+- server log：0 個 Traceback、0 個 Errno 98。
+- 0 行 `[vp_pgraph]`，表示確實是 eager prefill。
+- `decoupled loop WITH decode-side overlap` 有出現。
+- bench rc 全為 0，重用計數 0。
+- lp 探針 8／8 逐位元相同（對 975988 g0 mixed4096）。
+- solo 的 TTFT p50 是 91 ms（graph 版 pdgo 約 36–46 ms）。
+- pk 檔裡的 Traceback 來自 bench 後的比較小工具 `x3_srv_cmp.py`：它讀到 `lp.json` 這個 list 時出錯。975988 的每個 pk 檔都有同一行。這不是 server 的錯誤。
+
+**L4+S：不通過（BWA 在 EAGLE3 下沒有啟動）**
+- 通過的部分：
+  - lp 探針 8／8 逐位元相同；
+  - accept length 2.47–2.52，在登記的 2.40–2.70 內；
+  - 沒有 Traceback。
+- 不通過的部分：
+  - 控制器從沒啟動。g1、g2 都沒有 `pacing at … controller M2b` 這行，沒有 `windows …`／`per-length SLO`／`evidence cleared` 的 log，也沒有 `bwa.jsonl`。
+  - g2 固定 Y1 的 `decode yields 0`。
+  - 對照：975988 g2（無 spec 的 M2b）以上這些都有。
+- 機制：
+  - pyhook45 的控制器由 `_start()` 啟動，而 `_start()` 只掛在 `TpModelWorker.forward_batch_split_prefill`（`src/pyhook45/sitecustomize.py:416-421`）。
+  - EAGLE3 的 PD prefill 走 spec worker 的路徑（pyhook27 起），這個掛點從沒被呼叫【已證：控制器沒有出現；推論：路徑本身沒有逐行追】。
+  - 所以 L4+S 實際上就是 L3+S。v1 14.02 和 FINAL v3 的 PD+E3（14.17）相同，固定 Y1 也一樣（13.50），可以佐證。
+- 這不是要重推常數，而是 BWA 的 hook 還沒接到 EAGLE 路徑上。要讓 L4+S 成立，需要改碼：把啟動與 prefill 的 rung stream／計時掛到 spec prefill 路徑，decode 計時掛到 EAGLE 的 verify／draft runner。改完要重新 smoke。
+- 依停止規則，rep1 沒有送出，等協調者決定。

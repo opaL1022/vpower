@@ -1,4 +1,4 @@
-"""bwattr_nsys.py -- cross-check of bwattr.py --mode xcheck under nsys (-t nvtx, --gpu-metrics-set gh100-ct, 10 kHz).
+"""bwattr_nsys.py -- cross-check of bwattr.py --mode xcheck under nsys (-t nvtx, --gpu-metrics-set gh100, 10 kHz; gh100-ct has no DRAM metric, smoke 991215).
 GPU metrics are whole-GPU PM samples (not per stream): for every NVTX range "arm/<label>" print the mean of every metric over the
 middle 80 % of the range. Units are whatever nsys reports (mostly % of peak); DRAM read / write bandwidth % x peak gives GB/s.
 usage: python3 bwattr_nsys.py <file>.sqlite  (python sqlite3 only)"""
@@ -17,7 +17,7 @@ R = sorted((s, e, t) for s, e, t in R if t and t.startswith("arm/"))
 M = dict(q("select distinct metricId, metricName from TARGET_INFO_GPU_METRICS"))
 rows = q("select timestamp, metricId, value from GPU_METRICS order by timestamp")
 print(f"{len(R)} arm ranges, {len(M)} metrics, {len(rows)} samples")
-want = [m for m in sorted(set(M.values())) if any(k in m for k in ("DRAM", "SMs Active", "SM Issue", "Tensor", "Warp", "L2", "Unallocated", "GPC", "SYS"))]
+want = [m for m in sorted(set(M.values())) if any(k in m for k in ("DRAM", "SMs Active", "SM Issue", "Tensor Active", "Warps Active", "L2 Sector Hit", "to Device"))]
 print("| arm | " + " | ".join(want) + " |"); print("|--|" + "--:|" * len(want))
 import bisect
 ts = [r[0] for r in rows]

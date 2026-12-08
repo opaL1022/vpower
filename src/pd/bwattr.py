@@ -257,16 +257,11 @@ def add_unit(name, fn, s, nbytes, T, kind, nsm=NSM):
 for T in TS:
     add_unit(f"P{T}", prefill_layer(T), S_PRE, NCU[f"P{T}"]["bytes"], T, "P")
     add_unit(f"LB{T}", prefill_layer(T, lb=True), S_PRE, NCU[f"LB{T}"]["bytes"], T, "LB")
-    segs = bt_segments(f"P{T}"); add_unit(f"BT{T}", bt_fn(segs), S_PRE, sum(x["bytes"] for x in segs), T, "BT")
-    emit(dict(kind="btsegs", unit=f"BT{T}", segs=segs))
     for gnm, gc in GCS.items():
         if SMOKE and gnm != "P40": continue
         if DG is not None: DG.set_num_sms(gc["nsm"])
         add_unit(f"P{T}@{gnm}", prefill_layer(T, sm_margin=NSM - gc["nsm"]), gc["s"], NCU[f"P{T}"]["bytes"], T, "SM", gc["nsm"])
         if DG is not None: DG.set_num_sms(NSM)
-if not SMOKE:
-    for nm, sc, unp in (("BTc05", 0.5, False), ("BTinf", 1.0, True)):
-        segs = bt_segments("P2048", sc, unp); add_unit(nm, bt_fn(segs), S_PRE, sum(x["bytes"] for x in segs), 2048, "BT")
 # alone layer time of each unit (eager loop of graph replays; sanity + byte-budget periods)
 def unit_alone_ms(u, n=12):
     s = u["s"]
@@ -276,6 +271,20 @@ def unit_alone_ms(u, n=12):
         for _ in range(n): u["g"].replay()
         e1.record(s)
     e1.synchronize(); return e0.elapsed_time(e1) / n
+# byte twins: the ncu timeline is slower than the graph replay (smoke 991215: BT / P alone time 1.35), so the segment rates are scaled
+# until the twin's alone layer time matches the real layer's (damped fixed point, <= 4 steps, target +-5 %; steps logged).
+BTSCALE = {}
+for T in TS:
+    pa = unit_alone_ms(UNITS[f"P{T}"]); sc = NCU[f"P{T}"]["dur_ns"] / (pa * 1e6); steps = []
+    for it in range(4):
+        segs = bt_segments(f"P{T}", sc); add_unit(f"BT{T}", bt_fn(segs), S_PRE, sum(x["bytes"] for x in segs), T, "BT")
+        r = unit_alone_ms(UNITS[f"BT{T}"]) / pa; steps.append(dict(scale=sc, ratio=r))
+        if abs(r - 1) <= 0.05: break
+        sc *= r ** 0.8
+    BTSCALE[T] = sc; emit(dict(kind="btsegs", unit=f"BT{T}", segs=segs, calib=steps))
+if not SMOKE:
+    for nm, sc, unp in (("BTc05", 0.5 * BTSCALE[2048], False), ("BTinf", BTSCALE[2048], True)):
+        segs = bt_segments("P2048", sc, unp); add_unit(nm, bt_fn(segs), S_PRE, sum(x["bytes"] for x in segs), 2048, "BT")
 for nm, u in UNITS.items():
     u["alone_ms"] = unit_alone_ms(u); u["gbs_alone"] = u["bytes"] / (u["alone_ms"] * 1e6)
     print(f"unit {nm}: alone {u['alone_ms']:.3f} ms/layer, {u['gbs_alone']:.0f} GB/s", flush=True)

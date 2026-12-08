@@ -41,7 +41,7 @@ RC=$?; echo "   rc=$RC arms $(grep -c '"kind": "arm"' $OUT/ba_main.jsonl 2>/dev/
 grep -E "^STOP|unit |green context|byte twin|deep_gemm|rep [0-9]|budget|smoke:|Traceback|Error" $OUT/main.log | cut -c1-300 | sed 's/^/   /' | head -60
 [ $RC -ne 0 ] && { tail -30 $OUT/main.log | cut -c1-300; exit 6; }
 echo "== nsys xcheck $(date +%T)"
-timeout 300 nsys profile -t nvtx --gpu-metrics-devices=cuda-visible --gpu-metrics-set=gh100-ct --gpu-metrics-frequency=10000 \
+timeout 300 nsys profile -t nvtx --gpu-metrics-devices=cuda-visible --gpu-metrics-set=gh100 --gpu-metrics-frequency=10000 \
   -o $OUT/xcheck --force-overwrite true $PY bwattr.py --mode xcheck --out $OUT > $OUT/xcheck.log 2>&1
 echo "   rc=$?"; tail -3 $OUT/xcheck.log | cut -c1-300 | sed 's/^/   /'
 timeout 120 nsys export --type sqlite -o $OUT/xcheck.sqlite --force-overwrite true $OUT/xcheck.nsys-rep > $OUT/export.log 2>&1; echo "   export rc=$?"

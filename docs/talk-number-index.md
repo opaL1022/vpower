@@ -16,7 +16,7 @@
 | **V1@90／V1@99** | SCOREBOARD v1 tight goodput（req/s） | 逐 request：`TTFT ≤ 7.5·TTFT_solo(L_in)` **且** `mean(ITL) ≤ 7.5·TPOT_solo` 才算達標。<br>`TTFT_solo(L)`：參考 solo 各輸入長度 TTFT 中位數的線性內插。<br>`TPOT_solo`：參考 solo 每個 request 平均 ITL 的 p50。<br>goodput：達標率 ≥90%（或 99%）的最大 rate，在相鄰網格點之間線性內插；超出網格時寫 `<x`／`≥x`。<br>`V1_K` 環境變數只改這個 7.5。 |
 | **DL3@90／DL3@99** | deadline k=3（ConfluxServe 型逐 token 期限） | `T_iter = TPOT_solo`。<br>第 0 個 token（首 token）的期限是 `7.5·TTFT_solo(L)`。這個 7.5 **寫死**，不跟 `V1_K`。<br>第 i 個後續 token（i=1,2,…）的期限是 `7.5·TTFT_solo(L) + i·3·T_iter`。<br>到達時間＝TTFT＋累加 ITL。一個 request 有 `len(itls)+1` 個 token，≥95% 準時才算達標。<br>goodput 同上，取 ≥90%／≥99%。 |
 | JOINT | joint | 整點判定：該 rate 點全部 token 的 P99 TBT > 5·T_iter 時，達成率記為 0；否則等於 TTFT tight 的達標比例。 |
-| SAR5 | Sarathi m=5 | 整點判定：`P99 TBT ≤ 5·T_iter`，且 `median(TTFT − TTFT_solo) < 2 s`。報最大的通過 rate。 |
+| SAR5-p99／SAR5-p90 | Sarathi m=5（計分器同時印兩欄） | 整點判定：該 rate 點全部 token 的 `P99`（或 `P90`）`TBT ≤ 5·T_iter`，且 `median(TTFT − TTFT_solo) < 2 s`。報最大的通過 rate。<br>FINAL v3 勝者表的「Sarathi P99 TBT ≤5T_iter」是 p99 欄；E3 頁的「Sarathi m=5 @90%」是 **p90 欄**（數值與計分器 p90 欄一致，例：FINAL v3 (a) mixed 的 p90 欄是 11.00、p99 欄是 1.75） |
 | good tok/s | v1 @90 換算 | `V1@90 × 輸出長度`（(a)(c)(d) 256、(b) 512），例：15.49×256＝3,965 |
 | TBT 模式 | `TBT=token`（預設）或 `step` | step 會把一次送多個 token 的 chunk 併回一次交付。只影響 spec decoding（EAGLE3）臂的 TBT 類家族。FINAL v3 的 SCENARIOS 用 step 當主要模式；BWA 的 `score_v1.txt` 用 token。mixed／pdgo 兩種模式結果相同【重算】 |
 
@@ -76,9 +76,9 @@ TTFT 上限是依長度內插的；表上是中位數 ×7.5 的近似值。E3 �
 | F-d2 | mixed+EAGLE3 8.24／1.00（−0.8%／0.0%） | V1 | mixed | 883051 | 同上 | | |
 | F-d3 | pdgo 7.85／4.17（−5.5%／**+317%**） | V1 | mixed | 883051 | 同上 | | **+317% 不要引用** |
 | F-d4 | pdgo+EAGLE3 7.69／4.00（−7.5%／+300%） | V1 | mixed | 883051 | 同上 | | 同上 |
-| F-w1 | joint 勝者 pdgo：+57%／+52%／+95%／+48%（大綱 p8「+48～95%」） | JOINT @90，勝者對第二名 | 第二名的臂依負載不同 | 同上四個 | — | | 【文件】SCENARIOS，`TBT=step`。(a) 的第二名是 pdgo+EAGLE3；在 token 模式下 pdgo+EAGLE3 是 8.60、比 pdgo 8.30 還高，所以這組 % 依賴 step 模式 |
-| F-w2 | Sarathi 勝者 pdgo：+46%／+39%／+84%／+40%（「+39～84%」） | SAR5，勝者對第二名 | 同上 | 同上 | — | | 【文件】step 模式，整點判定有門檻效應 |
-| F-w3 | DL3 勝者 pdgo+EAGLE3：+16.5%／+4.9%／+14.4%／+26.2% | DL3@90，勝者對第二名 | mixed+EAGLE3 | 同上 | — | | 【文件】step 模式 |
+| F-w1 | joint 勝者 pdgo：+56.6%／+51.6%／+94.5%／+48.3%（大綱 p8「+48～95%」）。pdgo 8.30／14.40／1.07／3.10；第二名 5.30（pdgo+EAGLE3）／9.50（mixed）／0.55（mixed）／2.09（mixed） | JOINT @90，勝者對第二名 | 第二名 | 同上四個 | — | | 【重算，`TBT=step`】<br>這組 % **依賴 step 模式**：token 模式下 (a) pdgo+EAGLE3 是 8.60，比 pdgo 8.30 還高。(c) pdgo 用同 job ref 時，token 模式是 1.88、step 模式是 1.07 |
+| F-w2 | Sarathi 勝者 pdgo：+46.2%／+39.1%／+84%／+40%（「+39～84%」）。pdgo 9.50／16.00／1.38／3.50；第二名 6.50／11.50／0.75／2.50 | SAR5-p99，勝者對第二名 | 第二名 | 同上 | — | | 【重算，`TBT=step`】整點判定，有門檻效應 |
+| F-w3 | DL3 勝者 pdgo+EAGLE3：+16.5%／+4.9%／+14.4%／+26.2%。pdgo+EAGLE3 10.61／15.94／2.46／6.69；mixed+EAGLE3 9.11／15.20／2.15／5.30 | DL3@90，勝者對第二名 | mixed+EAGLE3 | 同上 | — | | 【重算，`TBT=step`】 |
 | F-dl | pdgo DL3@90：8.32／9.57／2.06／4.58；mixed 7.14／9.85／1.89／4.38 | DL3 | — | 同上 | — | | 【重算】token 模式 |
 
 ### 3.2 E3：MuxWise 同 job 重跑（`docs/wiki-notes/result/2026-12-01-same-job-rerun-confirms-muxwise-*.md` §2）【文件】
@@ -93,7 +93,7 @@ TTFT 上限是依長度內插的；表上是中位數 ×7.5 的近似值。E3 �
 | E3-c | mixed 3.27／3.03；pdgo 3.36（+2.8%）／2.71（−10.6%）；MuxWise 2.68（−18.0%）／2.29 | V1 | 同上 | 902076（hgpn075） | | 網格「2.5–4.5 稠密」 |
 | E3-d | mixed 8.41／3.12；pdgo 7.58（−9.9%）／4.00（+28.2%）；MuxWise 3.46（−58.9%）／<1 | V1 | 同上 | 902655（hgpn075） | | |
 | E3-j | joint @90：mixed 1.15／9.50／0.55／2.09；pdgo 8.30／14.40／1.07／4.09 | JOINT | 同上 | 同上 | | TBT 模式未記錄 |
-| E3-s | Sarathi m=5 @90：mixed 11.00／18.00／2.75／7.25；pdgo 11.50／19.00／2.12／5.75 | SAR5 | 同上 | 同上 | | |
+| E3-s | Sarathi m=5「@90%」：mixed 11.00／18.00／2.75／7.25；pdgo 11.50／19.00／2.12／5.75 | **SAR5-p90**（P90 TBT ≤5·T_iter），不是 F-w2 的 p99 版 | 同上 | 同上 | | 不要和 FINAL v3 的「Sarathi +39～84%」（p99 版）放在同一個比較裡 |
 | E3-mw | 「MuxWise 四種負載都最差，−18～−69%」（大綱 p8） | V1@90 | 同上 | 同上 | | 同 E3-a～d |
 | E3-dl | MuxWise DL3：2.79／<2／1.82／1.72 | DL3@90 | 該 job 的 mixed | **857572／857630（round C）**，不是 E3 | | `single-gpu-cumulative-gains.md` ※1：E3 本身沒有報 DL3 |
 
@@ -116,6 +116,8 @@ TTFT 上限是依長度內插的；表上是中位數 ×7.5 的近似值。E3 �
 ## 4. 累積效益（`docs/single-gpu-cumulative-gains.md`）
 
 - 表 1（錨點）與一行版全部是 §3.2（E3）與 §3.3（BWA）的數字重排，**不是新量測**。下表只列表 2 裡 §3 沒涵蓋、可能上投影片的步驟。
+- 表 2 其他步驟的去處：#1 → §5 M-LOOP；#3 的 96.5→44.7 → §5 M-TTFT2；#10 → §3.1；#13 → §3.3。
+- **沒列進本索引的步驟**（需要時回 `single-gpu-cumulative-gains.md` 表 2 查）：#0（沒有 goodput）、#2、#2″、#2′、#3‴、#3′、#5、#5′、#6、#7、#8、#11、#12、#12″。
 - 這些步驟只核對了它們在 repo 文件裡的出處，原始 JSON 沒有重算【文件】。
 
 | ID | 數字 | 指標 | 相對 | job | 出處 | 簡報頁 | 備註 |
@@ -137,10 +139,10 @@ TTFT 上限是依長度內插的；表上是中位數 ×7.5 的近似值。E3 �
 | M-TTFT1 | solo TTFT：mixed 35.88、pd graph 36.70、**pd eager 86.54 ms** | 64 個 solo request 的中位數（不開 nsys） | 同 job 三臂 | 903951（hgpn021） | 隊友私有工作區 | 30B，2048 輸入，H-E3 | 64 | | 【文件】E3 頁 §4、§5 |
 | M-TTFT2 | solo TTFT **96.5 → 44.7 ms**（pd_prio → pd_prio_g） | solo 64 個 request 的 TTFT 中位數 | 同 smoke 的 pd_prio（eager） | smoke 849018、849056 | 本機 `results/a0/a0gid_849018_g0`、`a0gid_849056_g0` | 舊版（pyhook7 ASYNC 時期）、(a) 2048 輸入、prefill graph 26 個檔位、**logits buffer 共用問題修正前** | 64 | | `pd/A0.md:536`；`pd/REPORT.md` §3 也引用（同一批）。舊組態，比 M-TTFT1 早 |
 | M-E8 | graph 省下的 solo TTFT：8B 2048 輸入 +2.65 ms（+6.8%）；8B 512 輸入 +21.70 ms（+129%）；30B 2048 輸入 +49.84 ms（+136%） | solo TTFT 中位數，eager − graph | 同模型同輸入的 graph 臂 | 8B：902157、902920、903395、904455；30B：903951 | 隊友私有工作區 | Qwen3-8B-FP8／30B，H-E3 | 64 | | 【文件】E3 頁 §5；大綱 p7「8B 只省 2.7 ms，MoE 省約 50 ms」 |
-| M-82 | 「eager prefill 每次約 82 ms CPU」 | — | — | **找不到** | — | — | — | | `pd/REPORT.md` §3 與 TODO 頁 D3（「約 80 ms」）都沒附 job。最接近的有出處數字是 S7 641006 的「`run_batch` 佔 scheduler 約 68 ms」 |
+| M-82 | 「eager prefill 每次約 82 ms CPU，與 token 數無關」 | 每次 prefill 呼叫的 CPU 時間 | — | **沒有單一 job**：出自 A0 主比較（2026-11-24 02:54～04:00，9 個 job，「只用現有 log」） | — | 舊組態（pd_prio，eager prefill） | — | | 出處 `README.md:1189`（A0 主比較節）；`pd/REPORT.md` §3、TODO 頁 D3（寫「約 80 ms」）也引用。沒寫是哪個 job、哪段 log。有明確 job 的同類數字是 S7 641006 的「`run_batch` 約 68 ms」 |
 | M-S7 | 鎖步迴圈：ITL p50 12.68、p90 72.6、p99 75.0 ms（default）；`run_batch` 約 68 ms／次 | bench_serving ITL 百分位；pyhook3 計時 | 無 pdmux：p99 235.8 | 641006（hgpn001） | 本機 `results/641006/`（`default_r0.json`、`s7.out`） | 30B FP8，512/512，320 req @10 req/s，pdmux 預設 budget，eager prefill，鎖步迴圈 | 1 | | 【文件】README S7 |
 | **M-LOOP** | **ITL p99 73.7 → 19.3 ms（−74%）** | bench_serving 的 P99 ITL（逐 token 平攤） | 同 job 的 sync（鎖步）臂 | 642022（hgpn015；641994 失敗） | 本機 `results/642022/s8b_head.out`、`s8b_tail.out` | 30B FP8，512/512，320 req @10 req/s，ABBA（sync r0、async r0、async r1、sync r1），eager prefill，沒有 graph、沒有 spec | 每臂 2 | | 【log】sync 73.00／74.28（平均 **73.64**，四捨五入是 73.6，不是文件寫的 73.7）；async 19.32／19.32。−73.8%。吞吐 +1.5%，TTFT p50 +18 ms。大綱 p6「約 73 ms → 19 ms」 |
-| **M-SPIKE** | **「3.8 → 74 ms」TBT 尖峰** | — | — | **找不到** | — | — | — | | 全 repo、team wiki、Obsidian 都搜過，沒有這組字。可能的拼法（未證實）：solo TPOT／T_iter 約 3.5–3.8 ms，對上鎖步時的 ITL p99 74.3（642022 sync r1）或 75.0（641006）。來源確認前不要用 |
+| **M-SPIKE** | **「3.8 → 74 ms」TBT 尖峰** | — | — | **找不到** | — | — | — | | 搜尋範圍：vpower repo 目前的 `docs/`、`pd/`、`README.md`、`pd/README.md`、`mini/`；vpower 全部分支、全部歷史的 `*.md`（`git log --all -S`、逐 commit `git grep`）；大綱頁的 git 歷史（只有一個版本，不含此數字）；team wiki 的 `wiki/`、`domains/`；Obsidian vault。都沒有「3.8」接「74」的寫法。可能的拼法（未證實）：solo TPOT／T_iter 約 3.5–3.8 ms，對上鎖步時的 ITL p99 74.3（642022 sync r1）或 75.0（641006）。來源確認前不要用 |
 
 ## 6. 多卡
 
@@ -198,7 +200,7 @@ TTFT 上限是依長度內插的；表上是中位數 ×7.5 的近似值。E3 �
 ## 9. 找不到或有問題的數字
 
 1. **「3.8 → 74 ms」TBT 尖峰**：找不到原始 run 與條件（§5 M-SPIKE）。
-2. **「eager prefill 約 82 ms CPU」**：沒有 job（§5 M-82）。有出處的是 S7 的約 68 ms（641006）。
+2. **「eager prefill 約 82 ms CPU」**：出自 `README.md:1189`（A0 主比較，9 個 job），沒寫是哪個 job（§5 M-82）。有明確 job 的是 S7 的約 68 ms（641006）。
 3. **73.7 ms**：642022 的兩個 sync 臂平均是 73.64 ms，應寫 73.6（或寫兩次的 73.0／74.3）。
 4. **E3／E7／E8 的原始資料**：在隊友私有工作區，本帳號讀不到。數字只能引用文件，計分條件（例如參考 solo 的門檻）無法核對。
 5. **4 卡文件寫「H100 NVL」**：節點是 H200（`scontrol`），應該是筆誤。

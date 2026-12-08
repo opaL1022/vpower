@@ -120,7 +120,7 @@ def pace(s): ck(lib.ba_pace(sp(s), cfg_d, tp(marks), 0, tp(ring), tp(ctr), U64(N
 
 # ---------------- model pieces
 from sglang.srt.server_args import ServerArgs, set_global_server_args_for_scheduler
-set_global_server_args_for_scheduler(ServerArgs(model_path=os.environ.get("X2_MODEL", "/work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8")))
+set_global_server_args_for_scheduler(ServerArgs(model_path=os.environ.get("X2_MODEL", f"/work/{os.environ.get('USER')}/models/Qwen3-30B-A3B-Instruct-2507-FP8")))
 from sglang.srt.layers.moe.moe_runner import MoeRunnerConfig
 from sglang.srt.layers.moe.moe_runner.triton_utils.fused_moe import fused_moe
 from sglang.srt.layers.moe.topk import StandardTopKOutput
@@ -170,7 +170,7 @@ def prefill_layer(T, lb=False, sm_margin=0):
         xm.copy_(xm0); fused_moe(xm, WP[0], WP[1], rp, moe_runner_config=mcfg, use_fp8_w8a8=True, w1_scale=WP[2], w2_scale=WP[3], block_shape=[128, 128])
     return f
 CTX = 2048
-tk_dump = torch.load(os.environ.get("VP_X4_TOPK", "/work/<user>/vp/pqf_846929/topk/topk_ids_layer3_idx0.pt")).to(dev).to(torch.int32)
+tk_dump = torch.load(os.environ.get("VP_X4_TOPK", f"/work/{os.environ.get('USER')}/vp/pqf_846929/topk/topk_ids_layer3_idx0.pt")).to(dev).to(torch.int32)
 def decode_layer(bs):
     rd = StandardTopKOutput(topk_weights=torch.full((bs, TOP), 1 / TOP, device=dev), topk_ids=tk_dump[:bs].contiguous(),
                             router_logits=torch.zeros(bs, E, device=dev))

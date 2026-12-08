@@ -221,6 +221,15 @@ for r in ROLES:
         ck(not bad, f"[{r}] router 5xx lines: {len(bad)} {bad[:2]}")
         rt = [l for l in rl.splitlines() if re.search(r"(?i)retry|retrying|circuit", l) and not re.search(r"(?i)disable", l)]
         print(f"   [{r}] router retry/circuit lines (report): {len(rt)} {rt[:2]}")
+    if is_x2(arm) and os.path.exists(os.path.join(D, f"{arm}.solo.json")):
+        # round robin + concurrency 1: even solo requests on one instance, odd on the other; the two bs1 decodes must agree
+        # (J1 990290: a CPU set straddling NUMA nodes made instance 1 25% slower, TPOT 4.4 vs 3.52 ms)
+        js = json.load(open(os.path.join(D, f"{arm}.solo.json")))
+        tp = [st.mean(l) * 1e3 if l else None for l in js["itls"]]
+        e = [x for x in tp[0::2] if x]; o = [x for x in tp[1::2] if x]
+        if e and o:
+            a, b = st.median(e), st.median(o)
+            ck(abs(a - b) / min(a, b) <= 0.05, f"[{r}] solo bs1 TPOT per instance (even / odd requests) {a:.2f} / {b:.2f} ms within 5%")
 
 # x2 pairs: mg_gate2 / mg_snap per instance
 x2arms = [A[r] for r in ROLES if is_x2(A[r])]

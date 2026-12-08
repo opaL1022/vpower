@@ -304,6 +304,15 @@ launch_jsrv53() {  # jsrv53: x2 / xpd launch (and DRYRUN printing for every arm)
   gl=(${CUDA_VISIBLE_DEVICES//,/ }); ng=${#gl[@]}; nh=$((ng / 2))
   sl=(${SRV//,/ }); ns=${#sl[@]}
   SA=$(echo "${sl[@]:0:$((ns / 2))}" | tr ' ' ','); SB=$(echo "${sl[@]:$((ns / 2))}" | tr ' ' ',')
+  # NUMA: an allocation spanning two NUMA nodes is split by node (each instance / P / D on one node), never half-and-half:
+  # J1 990290 got 0-9 + 56-65; the plain halves gave instance 1 cpu 9 + 56-63 and a 25% slower bs1 decode (TPOT 4.4 vs 3.52 ms)
+  local nA="" nB="" c nd n0=""
+  for c in "${sl[@]}"; do
+    nd=$(ls -d /sys/devices/system/cpu/cpu$c/node* 2>/dev/null | head -1); nd=${nd##*node}
+    [ -z "$n0" ] && n0=$nd
+    if [ "$nd" = "$n0" ]; then nA="$nA,$c"; else nB="$nB,$c"; fi
+  done
+  if [ -n "$nB" ] && [ $(echo ${nA//,/ } | wc -w) -ge 4 ] && [ $(echo ${nB//,/ } | wc -w) -ge 4 ]; then SA=${nA#,}; SB=${nB#,}; echo "   NUMA split: instance 0 / P cpus $SA (node $n0) | instance 1 / D cpus $SB"; fi
   XPIDS=""; LSP=""
   if [ $x2 = 1 ]; then
     { [ $ng -ge 2 ] && [ $((ng % 2)) = 0 ]; } || { echo "FATAL: x2 arm needs an even GPU count, CUDA_VISIBLE_DEVICES=$CUDA_VISIBLE_DEVICES"; return 1; }

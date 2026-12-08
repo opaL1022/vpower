@@ -105,6 +105,20 @@ if a.mode in ("main", "xcheck"):
         ids = (ctypes.c_int * 256)(); k = gclib.vp_gc_smids(ctypes.c_ulonglong(o[0]), ids, 256)
         GCS[nm] = dict(s=ExternalStream(stream_ptr=o[0], device=dev), nsm=int(n[0]), ids=sorted(ids[i] for i in range(min(k, 256))))
         print(f"green context {nm}: groups {groups} -> {n[0]} SM, measured {len(GCS[nm]['ids'])}", flush=True)
+    if os.environ.get("BA_ARMSET") == "f":   # 12-08 SM floors (docs 5.5): decode contexts = exact complements of P92 / P64s / P40
+        DGCS = {}
+        for nm, groups, dummy in (("D40", list(range(5)), 14), ("D68", list(range(8, 16)), 0), ("D92", list(range(5, 16)), 0)):
+            A_ = (ctypes.c_int * len(groups))(*groups); B_ = (ctypes.c_int * 1)(dummy); o = (ctypes.c_ulonglong * 2)(); n = (ctypes.c_int * 2)()
+            rc = gclib.vp_gc_streams(A_, len(groups), B_, 1, o, n)
+            if rc != 0: stop(f"green context {nm} rc {rc}", 9)
+            ids = (ctypes.c_int * 256)(); k = gclib.vp_gc_smids(ctypes.c_ulonglong(o[0]), ids, 256)
+            DGCS[nm] = dict(s=ExternalStream(stream_ptr=o[0], device=dev), nsm=int(n[0]), ids=sorted(ids[i] for i in range(min(k, 256))))
+            print(f"decode green context {nm}: groups {groups} -> {n[0]} SM, measured {len(DGCS[nm]['ids'])}", flush=True)
+        for pn, dn in (("P92", "D40"), ("P64s", "D68"), ("P40", "D92")):
+            ov = set(GCS[pn]["ids"]) & set(DGCS[dn]["ids"])
+            print(f"complement check {pn} / {dn}: {len(GCS[pn]['ids'])} + {len(DGCS[dn]['ids'])} SM, overlap {len(ov)}", flush=True)
+            if ov: stop(f"{pn} and {dn} overlap on {len(ov)} SMs", 9)
+        emit(dict(kind="dgcs", dgcs={k: dict(nsm=v["nsm"], ids=v["ids"]) for k, v in DGCS.items()}))
     emit(dict(kind="gcs", gcs={k: dict(nsm=v["nsm"], ids=v["ids"]) for k, v in GCS.items()}))
 
 # ---------------- ring / pacing state
@@ -171,7 +185,7 @@ def prefill_layer(T, lb=False, sm_margin=0):
     return f
 CTX = 2048
 tk_dump = torch.load(os.environ.get("VP_X4_TOPK", f"/work/{os.environ.get('USER')}/vp/pqf_846929/topk/topk_ids_layer3_idx0.pt")).to(dev).to(torch.int32)
-def decode_layer(bs):
+def decode_layer(bs, sm_margin=0):
     rd = StandardTopKOutput(topk_weights=torch.full((bs, TOP), 1 / TOP, device=dev), topk_ids=tk_dump[:bs].contiguous(),
                             router_logits=torch.zeros(bs, E, device=dev))
     kc = torch.randn(bs * CTX + 8, 1, HK, D, device=dev, dtype=torch.bfloat16); vc = torch.randn_like(kc)
@@ -182,7 +196,7 @@ def decode_layer(bs):
     KEEP.append((rd, kc, vc, pt, qd, sl, x, ob, xm0, xm))
     def f():
         GD[0](x)
-        flash_attn_with_kvcache(q=qd, k_cache=kc, v_cache=vc, page_table=pt, cache_seqlens=sl, max_seqlen_q=1, softmax_scale=D ** -0.5, causal=True)
+        flash_attn_with_kvcache(q=qd, k_cache=kc, v_cache=vc, page_table=pt, cache_seqlens=sl, max_seqlen_q=1, softmax_scale=D ** -0.5, causal=True, sm_margin=sm_margin)
         GD[1](ob)
         xm.copy_(xm0); fused_moe(xm, WD[0], WD[1], rd, moe_runner_config=mcfg, use_fp8_w8a8=True, w1_scale=WD[2], w2_scale=WD[3], block_shape=[128, 128])
     return f
@@ -222,7 +236,28 @@ for bs in BSS:
         for i in range(LD): stamp(s, i); f()
         stamp(s, LD)
     DEC[bs] = capture(dgraph, S_DEC)
-print(f"{el()} decode graphs {list(DEC)} ({time.time() - t0:.1f} s)", flush=True)
+DECG = {}   # (bs, decode context) -> graph captured on that context's stream (set f)
+if os.environ.get("BA_ARMSET") == "f":
+    for bs in BSS:
+        for dn, gc in DGCS.items():
+            f = decode_layer(bs, sm_margin=NSM - gc["nsm"])
+            def dgraph(f=f):
+                s = torch.cuda.current_stream()
+                for i in range(LD): stamp(s, i); f()
+                stamp(s, LD)
+            if DG is not None: DG.set_num_sms(gc["nsm"])
+            DECG[(bs, dn)] = capture(dgraph, gc["s"])
+            if DG is not None: DG.set_num_sms(NSM)
+print(f"{el()} decode graphs {list(DEC)} + {list(DECG)} ({time.time() - t0:.1f} s)", flush=True)
+# decode graph alone time (one graph = LD layers): the Y-rung yield length (one decode step of this microbench)
+def dec_alone_ns(bs, n=20):
+    with torch.cuda.stream(S_DEC):
+        for _ in range(3): DEC[bs].replay()
+        e0 = torch.cuda.Event(enable_timing=True); e1 = torch.cuda.Event(enable_timing=True); e0.record(S_DEC)
+        for _ in range(n): DEC[bs].replay()
+        e1.record(S_DEC)
+    e1.synchronize(); return int(e0.elapsed_time(e1) / n * 1e6)
+DEC_NS = {bs: dec_alone_ns(bs) for bs in BSS}; print(f"decode graph alone ns {DEC_NS}", flush=True)
 # byte-twin kernel geometry
 BT_SMEM, BT_THR = 110 * 1024, 512
 ck(lib.ba_bt_setup(BT_SMEM), "bt setup"); BT_OCC = lib.ba_bt_occ(BT_THR, BT_SMEM); BT_RES = BT_OCC * NSM
@@ -360,16 +395,20 @@ def analyze(n):
                    dec_p99_us=float(np.percentile(dur, 99) / 1e3), dec_rate=len(dur) / (win / 1e9), exposure=float((ov * dur).sum() / dur.sum()),
                    on=q(dur[on]), off=q(dur[off]), mid=q(dur[~on & ~off]))
     return res
-def run_arm(label, bs, unit, mode=0, val=0, rep=0, secs=None, nvtx=False):
+def run_arm(label, bs, unit, mode=0, val=0, rep=0, secs=None, nvtx=False, dvar=None):
     secs = secs or SECS
     torch.cuda.synchronize(); ctr.zero_(); torch.cuda.synchronize(); set_rung(mode, val)
     stop_ev = threading.Event(); err = []
     def dec_loop():
         try:
-            q = collections.deque(); g = DEC[bs]
-            with torch.cuda.stream(S_DEC):
+            q = collections.deque(); g = DEC[bs]; sd = S_DEC; yk = 0; nrep = 0
+            if dvar and dvar.startswith("D"): g = DECG[(bs, dvar)]; sd = DGCS[dvar]["s"]
+            elif dvar and dvar.startswith("Y"): yk = int(dvar[1:])
+            with torch.cuda.stream(sd):
                 while not stop_ev.is_set():
-                    g.replay(); e = torch.cuda.Event(); e.record(S_DEC); q.append(e)
+                    g.replay(); nrep += 1
+                    if yk and nrep % yk == 0: ck(lib.ba_sleep(sp(sd), U64(DEC_NS[bs])), "sleep")   # yield one decode step after every yk
+                    e = torch.cuda.Event(); e.record(sd); q.append(e)
                     if len(q) > 2: q.popleft().synchronize()
         except Exception as ex: err.append(repr(ex))
     def pre_loop():
@@ -387,7 +426,7 @@ def run_arm(label, bs, unit, mode=0, val=0, rep=0, secs=None, nvtx=False):
     torch.cuda.synchronize()
     if nvtx: torch.cuda.nvtx.range_pop()
     n = int(ctr.item()); res = analyze(n)
-    d = dict(kind="arm", label=label, rep=rep, bs=bs, unit=unit, mode=mode, val=val, stamps=n, err=err, **res, **smi_window(h0 + 0.15 * secs, h1))
+    d = dict(kind="arm", label=label, rep=rep, bs=bs, unit=unit, mode=mode, val=val, dvar=dvar, stamps=n, err=err, **res, **smi_window(h0 + 0.15 * secs, h1))
     emit(d); return d
 
 def arm_list_z(rep):
@@ -414,7 +453,27 @@ def arm_list_r(rep):   # 12-08 rerun of the T=2048 duty / SM-cap cells (docs sec
         if i % 8 == 0: out += refs
         out.append(x)
     return out + refs
+def arm_list_f(rep):   # 12-08 SM floors (docs section 5.5)
+    arms = []
+    for bs in BSS:
+        for T in TS:
+            arms += [(f"P{T}|d{dd:.2f}|bs{bs}", bs, f"P{T}", 0, 0 if dd >= 1 else round((1 / dd - 1) * 65536)) for dd in DUTIES]
+            for pn, dn in (("P92", "D40"), ("P64s", "D68"), ("P40", "D92")):
+                arms.append((f"P{T}@{pn}|dfull|bs{bs}", bs, f"P{T}@{pn}", 0, 0))             # decode floor, decode whole card
+                arms.append((f"P{T}@{pn}|{dn}|bs{bs}", bs, f"P{T}@{pn}", 0, 0, dn))          # decode floor, hard partition
+                arms.append((f"P{T}|{dn}|bs{bs}", bs, f"P{T}", 0, 0, dn))                    # prefill floor: decode confined, prefill whole card
+            arms += [(f"P{T}|Y{k}|bs{bs}", bs, f"P{T}", 0, 0, f"Y{k}") for k in (1, 2, 4)]
+    alone = [(f"P{T}|d{dd:.2f}|alone", None, f"P{T}", 0, 0 if dd >= 1 else round((1 / dd - 1) * 65536)) for T in TS for dd in DUTIES]
+    alone += [(f"P{T}@{pn}|alone", None, f"P{T}@{pn}", 0, 0) for T in TS for pn in ("P92", "P64s", "P40")]
+    alone += [(f"Dc|bs{bs}|{dn}", bs, None, 0, 0, dn) for bs in BSS for dn in ("D40", "D68", "D92")]
+    allr = arms + alone; random.Random(4000 + rep).shuffle(allr)
+    out = []; refs = [(f"D|bs{bs}", bs, None, 0, 0) for bs in BSS]
+    for i, x in enumerate(allr):
+        if i % 8 == 0: out += refs
+        out.append(x)
+    return out + refs
 def arm_list(rep):
+    if ARMSET == "f": return arm_list_f(rep)
     if ARMSET == "z": return arm_list_z(rep)
     if ARMSET == "r": return arm_list_r(rep)
     arms = []
@@ -457,7 +516,7 @@ for rep in range(REPS):
     L = arm_list(rep); print(f"{el()} rep {rep}: {len(L)} arms", flush=True)
     for x in L:
         if time.time() - T_START > BUDGET: print(f"{el()} budget reached, stop at rep {rep}", flush=True); break
-        d = run_arm(*x, rep=rep)
+        d = run_arm(*x[:5], rep=rep, dvar=x[5] if len(x) > 5 else None)
         if d["err"]: stop(f"arm {x[0]} error {d['err']}")
         if x[1] and not d.get("dec_n"): stop(f"arm {x[0]}: no decode layers")
         if x[2] and not d.get("pre_layers"): stop(f"arm {x[0]}: no prefill layers")

@@ -7,6 +7,11 @@
 
 ---
 
+## 適用範圍
+
+- 本文件的結論（pacing＝暴露控制；重疊時的傷害主要是 SM 駐留＋時脈，頻寬是次要通道）**只適用於不分區的共置模式**：PRIO／BWA，也就是 prefill 和 decode 都能用整張卡、靠 stream 優先權與 pacing 分配。
+- 在 green context **分區**模式下（prefill 和 decode 各自關在不重疊的 SM 集合），「搶駐留槽」這條通道在結構上就不存在：兩邊的 block 不會落在同一顆 SM。剩下的共用資源是 L2、DRAM 頻寬、功耗／時脈。所以在分區模式下，頻寬與時脈的相對份量會變大，本文件的比例不能直接搬過去。5.5 的硬分區臂是這個模式的第一個量測。
+
 ## 0. 既有證據（引用，不重跑）
 
 | 問題 | 結論 | 出處 |
@@ -423,6 +428,42 @@ T＝2048 重測（991320 r，5 rep，照原登記統計，Lm_on）：
   - duty 和 SM 上限都**輸給不限流**：P2048 最佳 duty J 是 d1.00（bs32 1.092、bs128 1.054）；SM 上限 1.03～1.08。
   - 也就是說，在這個狀態下，只看等權重吞吐，限 prefill（不論哪條軸）都沒有好處。BWA 的好處要靠 SLO 權重（serving 裡 decode 側有尾延遲壓力時）。
 
+### 5.5 SM 保底：decode 保底與 prefill 保底（預先登記，送 job 前 commit；`jobs/bwattr_f.job.sh`，`BA_ARMSET=f`）
+
+- 起因（12-08 使用者決定）：取消限 prefill 側的 SM 階 serving 試跑（理由見 §7），改量「保底」型 SM 分配。
+- **方向更正**（12-08 自我更正）：我前一版報告說「decode 保底是 Y 階的對稱面」，這是錯的。
+  - 「decode 保底」＝prefill 碰不到某些 SM＝限 prefill。和 pm 階、P{K} 同一個方向（P92 加 decode 整卡，本來就是 decode 保底 40 SM）。
+  - 和 Y 階（decode 讓路、幫 prefill）同一個方向的，是「**prefill 保底**」：decode 被關在一個 green context 裡，prefill 整卡。
+  - 兩個都量。只有 prefill 保底對到 M2b v2 實際會走的那一側。
+- **SM 集合**：不新選，沿用 P92／P64s／P40（16 個 SM 組的固定切法：P64s＝組 0～7，也就是一個 L2 側；P40＝組 0～4；P92＝組 5～15），decode 用它們的**精確補集** D40（組 0～4）、D68（組 8～15）、D92（組 5～15）。job 會檢查每對 smid 不重疊，重疊就停。
+- **臂**（T＝2048／8192 × bs 32／128，每格）：
+
+| 臂 | 意義 | 比較對象 |
+|--|--|--|
+| P{T} d∈{1, .85, .70, .55, .40} | duty pacing（限 prefill 的參考曲線） | — |
+| P{T}@P{K}，decode 整卡 | decode 保底 132−K（軟：decode 仍可用 prefill 的 SM） | duty 曲線 |
+| P{T}@P{K}，decode 在補集 | decode 保底 132−K（硬分區） | duty 曲線 |
+| P{T} 整卡，decode 在 D{K} | prefill 保底 132−K | Y 曲線 |
+| P{T}，Y1／Y2／Y4 | decode 每 k 個 step 讓一個 step（microbench 的 step＝8 層 graph；讓路長度＝graph 單跑時間；用 1-thread sleep kernel 放在 decode stream） | — |
+
+  - 另量：P{T}@P{K} 單跑、P{T} 各 duty 單跑、decode 在 D{K} 單跑（關起來的代價）。
+  - 3 個 rep；每 8 臂插一次整卡 decode 參考。
+- **指標**：
+  - T_v＝臂內 decode 層速率（含讓路時間，所以用速率不用層時間）÷ 同 rep 整卡 decode 單跑速率；
+  - T_l＝prefill 層速率 ÷ 同 rep 的 P{T} 整卡單跑速率；
+  - J0＝不限流（d1）的 T_v＋T_l。
+- **比較（等保護量）**：
+  - decode 保底：在臂的 T_v 處內插 duty 曲線的 T_l，差＝T_l(保底)−T_l(duty)。
+  - prefill 保底：在臂的 T_l 處內插 Y 曲線（d1、Y4、Y2、Y1）的 T_v，差＝T_v(保底)−T_v(Y)。
+  - 超出曲線範圍時：只有在兩個指標都不輸曲線端點時算「較好（支配）」，否則記「超出範圍」。
+  - 每格：3 個 rep 都 > 0.02 記「較好」，都 < −0.02 記「較差」，其餘「相當」。
+- **什麼結果才值得跑 serving**（每個保底大小各自判）：
+  - **prefill 保底**：4 格中 ≥ 3 格「較好」、0 格「較差」。理由：M2b v2 真的會走 Y 階，同樣的 prefill 收益能少傷 decode 就直接有用。
+  - **decode 保底**（軟或硬）：4 格中 ≥ 3 格「較好」、0 格「較差」，**而且** ≥ 3 格的 J−J0 > 0.02。理由：M2b v2 從沒走到限 prefill 那一側，只贏 duty 不夠，還要贏不限流。
+  - 達標也**不送** serving，只在報告裡登記草案，等使用者決定。
+- **已知差異**：green context 的 stream 是預設（最低）優先權，所以 decode 被關進 D{K} 時失去 PRIO 模式的高優先權。這是「關起來」本身的一部分，照實記。
+- **SU**：`--time 00:16:00`，billing 2，最壞 2.7 SU，預期約 1.3 SU。
+
 ## 6. 分析
 
 1. **BWA 的 pm 階是「暴露控制」，不是頻寬控制。**【已證，P8192 兩格；P2048 bs128 暴露模型成立】
@@ -462,14 +503,14 @@ T＝2048 重測（991320 r，5 rep，照原登記統計，Lm_on）：
   - coloring：961938 已判否。
   - 時脈／功耗旋鈕：沒有 root，而且是全卡。
   - 這些都不取代 duty pacing。
-- **SM 軸：不建議加階，serving 試跑（pilot）建議取消。**（12-08 更新；原草案保留在下面當稽核軌跡）
+- **SM 軸：不加限 prefill 側的階；serving 試跑（pilot）已取消（12-08 使用者決定）。**原草案保留在下面當稽核軌跡。
   - B1 重測後，SM 上限只是「不比 duty 差」（2／12 較好、0 較差），沒有可量的優勢。
   - **M2b v2 的梯子早就有 SM 階**：`c*` 臂一律 `VP_BWA_SMAXIS=1`，梯子是 [Y1, Y2, Y4, pmoe, pm85, pm70, pm55, pm40, pm@40]（pyhook44／45）；pm@92 就是 972208 的「part」，當時已判定和 pm85 分不出來而拿掉。
   - **M2b v2 在四個場景都沒有走到限 prefill 那一側**（975988 (a)(c)、976076 (b)(d) 的 M2b 臂，bwa／steplog 裡的階只有 pmoe、Y1、Y2、Y4；pm85～pm40、pm@40 的次數是 0）。
   - 所以在限 prefill 那一側多加 pm@92／pm@64s，控制器幾乎確定不會去用，試跑會是可預期的零結果（約 48 SU）。
-  - 如果要用 SM 軸，對的地方是**控制器真的會去的那一側**：decode 側的 SM 保底（和 Y 階對稱）。先做下面的 microbench，有效再登記 serving。
+  - 如果要用 SM 軸，對的地方是**控制器真的會去的那一側**，也就是 Y 階那一側＝**prefill 保底**（decode 關在 green context 裡）。原本這裡寫「decode 保底」是方向寫反了（見 5.5 的方向更正）。兩者都在 5.5 量。
 
-> [!superseded] 被上面 12-08 的更新取代：SM 軸已在梯子上而且沒被走到，B1 重測後沒有優勢。原草案保留。
+> [!superseded] 12-08 使用者決定取消：SM 階（pm@40）早已在 M2b v2 梯子上，四個場景都沒被走到；pm@92＝972208 的 part，已判與 pm85 分不出；B1 重測後 SM 上限沒有優勢。試跑會是可預期的零結果。原草案保留。
 
 - **建議增強**：把 SM 軸做成梯子上連續的階（P92、P64s、P40）。
   - SM 數由硬體導出：8-SM 組、每 GPC 一組的分散擺放（sm_place），不是手挑常數。

@@ -35,6 +35,12 @@ __global__ void k_pace_s(const volatile unsigned long long* cfg, const unsigned 
     while (now - t0 < ns) { unsigned long long d = ns - (now - t0); __nanosleep((unsigned)(d < 20000ull ? d : 20000ull)); now = gt(); }
     put(ring, ctr, mask, now, 102ull);
 }
+// 12-08 decode-side yield (Y rungs, docs section 5.5): a 1-thread sleep of ns on the decode stream between decode graphs
+__global__ void k_sleep(unsigned long long ns) {
+    if (threadIdx.x != 0) return;
+    unsigned long long t0 = gt(), now = t0;
+    while (now - t0 < ns) { unsigned long long d = ns - (now - t0); __nanosleep((unsigned)(d < 20000ull ? d : 20000ull)); now = gt(); }
+}
 __global__ void k_marker(int* sink) { if (threadIdx.x == 0 && blockIdx.x == 0) sink[0] += 1; }
 // byte twin: grid-stride over this launch's [base16, base16 + n16) (mod mask16+1) in 16-B units; each warp owns contiguous 2 KB rounds
 __global__ void __launch_bounds__(512) k_bt(const uint4* __restrict__ buf, unsigned long long n16, unsigned long long base16,
@@ -74,6 +80,7 @@ int ba_pace(void* s, const void* cfg, const void* marks, int slot, void* ring, v
                                             (unsigned long long*)ring, (unsigned long long*)ctr, mask);
     return (int)cudaGetLastError();
 }
+int ba_sleep(void* s, unsigned long long ns) { k_sleep<<<1, 32, 0, (cudaStream_t)s>>>(ns); return (int)cudaGetLastError(); }
 int ba_marker(void* s, int uid, void* sink) { k_marker<<<uid, 32, 0, (cudaStream_t)s>>>((int*)sink); return (int)cudaGetLastError(); }
 int ba_bt_setup(int smem) { return (int)cudaFuncSetAttribute(k_bt, cudaFuncAttributeMaxDynamicSharedMemorySize, smem); }
 int ba_bt_occ(int threads, int smem) { int n = 0; cudaOccupancyMaxActiveBlocksPerMultiprocessor(&n, k_bt, threads, smem); return n; }

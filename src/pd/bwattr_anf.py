@@ -2,7 +2,6 @@
 T_v = decode layer rate in the arm / whole-card decode alone rate (same rep; yields included, so dec_rate not layer time);
 T_l = prefill layer rate / P<T> whole-card alone rate (same rep)."""
 import json, sys, statistics as st, collections
-import numpy as np
 d = sys.argv[1]
 A = [r for r in map(json.loads, open(f"{d}/ba_main.jsonl")) if r.get("kind") == "arm"]
 REF = collections.defaultdict(list); PAL = collections.defaultdict(list)
@@ -18,9 +17,12 @@ for a in A:
         T = a["unit"][1:].split("@")[0]; TL[k] = a["pre_rate"] / PAL[(a["rep"], f"P{T}")]
 reps = sorted({a["rep"] for a in A})
 med = lambda x: st.median(x) if x else float("nan")
-def interp(xs, ys, x):
-    o = np.argsort(xs); xs, ys = np.array(xs)[o], np.array(ys)[o]
-    return float(np.interp(x, xs, ys)) if xs[0] <= x <= xs[-1] else None
+def interp(xs, ys, x):   # piecewise-linear on the curve sorted by xs; None outside its range
+    p = sorted(zip(xs, ys))
+    if not p or x < p[0][0] or x > p[-1][0]: return None
+    for (x0, y0), (x1, y1) in zip(p, p[1:]):
+        if x0 <= x <= x1: return y0 if x1 == x0 else y0 + (y1 - y0) * (x - x0) / (x1 - x0)
+    return p[0][1]
 def verdict(ds):
     if any(v is None for v in ds): return "out of range"
     return "better" if all(v > 0.02 for v in ds) else "worse" if all(v < -0.02 for v in ds) else "similar"

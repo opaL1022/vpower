@@ -78,6 +78,33 @@ confidence_note: "計分規則是凍結的設計文件（sha256 在 repo）；�
 
 > 重算腳本與輸出：vPower repo 的 `src/rescore_s12.py` → `results/643531/rescore_paper_slo.txt`（2026-11-23 補進 repo）。
 
+### 3a. 逐臂重算表與腳本定義（2026-11-23 晚，vPower repo commit `9d7d55c`；2026-12-08 從 wiki 改寫前的歷史補回）
+
+重算腳本和輸出已經補進 repo：`src/rescore_s12.py`（讀 SGLang `bench_serving --output-details` 的 JSON）→ `results/643531/rescore_paper_slo.txt`。下表數字是我從該輸出檔讀出來的。
+
+腳本的定義（讀碼）：
+- 每臂 n=320，**丟掉前後各 10%**，只算中間 256 個 request。
+- 每 request 平均 TPOT＝該 request 所有 ITL 的平均。
+- `att(T, P)`＝TTFT ≤ T **且**平均 TPOT ≤ P 的比例（DistServe／semi-PD 的寫法）。
+- `deadline(T, P)`＝每個 token 都在 TTFT 期限＋(i−1)·P 之前到達的比例（逐 token 期限）。
+- 門檻是寫死的絕對值（2 s／1 s、25／30／50 ms），**不是** SCOREBOARD v1 的 k·solo。
+
+| arm | TPOT p50／p99 ms | TTFT p50／p90 ms | 全 token TBT p99 ms | att(2s,25ms) | att(2s,30ms) | att(1s,25ms) | deadline(2s,50ms) | deadline(2s,25ms) |
+|---|---|---|---|---|---|---|---|---|
+| chunk4k | 29.9／31.4 | 874／1737 | 258.4 | 0.19 | 0.52 | 0.06 | 0.82 | 0.59 |
+| chunk8k | 29.5／31.0 | 755／1713 | 250.0 | 0.20 | 0.62 | 0.08 | 0.88 | 0.62 |
+| pd_spread（分區） | 25.4／27.7 | 1393／1739 | 40.6 | 0.45 | 1.00 | 0.25 | 1.00 | 0.67 |
+| pd_prio | 21.5／21.7 | 1214／1603 | 33.5 | **1.00** | 1.00 | 0.32 | 1.00 | **1.00** |
+
+讀法：
+- 下方「pd_prio 100%、chunk8k 20%」對應 `att(2s,25ms)`，與輸出一致，**原本「未查證」的數字現在已有一手出處**。
+- pd_prio 的 TTFT 中位數（1214 ms）比 chunked（755～874 ms）**差**，贏在 TPOT 和 TBT 尾端。TTFT 門檻收到 1 s 時，pd_prio 也只剩 32%。
+- 仍然只有**單一 rate（20 req/s）、n=1**，不是 goodput，不能當 SCOREBOARD 的計分數字。
+
+
+
+### 3b. 摘要版
+
 S12（job 643531，Qwen3-30B-A3B FP8，in 2048／out 256，20 req/s，**單一 rate、n=1**）照論文的每 request 平均 TPOT 重算：
 
 | arm | 每 request 平均 TPOT | 達標比例 |

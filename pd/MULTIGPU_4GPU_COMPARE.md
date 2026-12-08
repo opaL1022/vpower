@@ -327,3 +327,71 @@ python -m sglang_router.launch_router --pd-disaggregation \
 - **router 開銷**：三臂都有 router，所以對稱。另用 M 的 2r 對 988825 的 r 做合理性檢查。
 - **(b) 與 S 的死結修法**：修法只在 (a)(c) 驗過，(b) 放到 J3，前面要先有 S 在 (b) 不卡的證據。
 - **計算節點的 RDMA／peermem 狀態未驗**：只影響 mooncake 敏感度臂；主用的 nixl 走 cuda_ipc。
+
+## 8. 0 SU 實作與 dry-run 結果（2026-12-08，協調者核准 §4 草案後；**未投遞**）
+
+協調者裁定：照草案做（M、S、D、M′；J0→J1→J2；判讀規則照寫，含「colocate 勝」的結果）；**MuxWise 臂先不做**；S 的臂名等 §51（job 990023）結果，投 J0 前由協調者通知。
+
+### 8.1 新檔（都是新檔；`jsrv52`、`pyhook47`、`MULTIGPU_P2_DESIGN.md`、`src/clienthook` 都沒動）
+
+| 檔 | 內容 |
+|---|---|
+| `jobs/jsrv53.job.sh` | jsrv52 的複本，加上下列功能（開頭註解有完整說明）。 |
+| `jobs/cmp4_env.sh`＋`jobs/cmp4_j{0,1,2}.job.sh` | 共用設定與三個 job。`S_ARM` 必填（§51 決定，不含 `x2` 前綴）。 |
+| `src/clienthook53/sitecustomize.py` | client 端 hook，只在設了 env 時生效。另開新目錄，不改舊的 `clienthook`。 |
+| `src/pd/x3_pool2.py` | 建 `x3_pool2_a_k0..8`（每片 2,000）與 `x3_pool2_c_k0..8`（每片 1,200）。 |
+| `src/pd/mk_phase_trace.py`＋`src/pd/ph_rate.py` | 換相 trace 的產生器，以及「0.7×v1@90」的 rate 規則。 |
+| `src/pd/mg_cmp4.py` | 計分與有效條件（§2.3、§4.4）。 |
+
+`jsrv53` 相對 jsrv52 加的東西：
+- 臂型 `x2<base>`：兩個 instance 加 router。
+- 臂型 `xpd*`：跨卡分離。
+- 每個 instance 各自的檔案前綴（`.i<k>`、`.P`、`.D`）。
+- `ROUTER_FLAGS`、`NOHOOK`。
+- `WL=b1k`（512／1024）與 `WL=ph`（換相 trace）。
+- `POOLPFX`。
+- `gpu.csv` 加 `index,utilization.gpu`，200 ms 取樣。
+- `phases.tsv`：每個 bench 的起訖時間，epoch 與節點本地時間都記。
+- `DRYRUN=1`：不碰 GPU，印出每臂實際的 env、server／router／bench 指令，並檢查引用的檔案存在、資料集筆數足夠（`DRY MISSING`）。
+
+### 8.2 和 §1–§5 草案的差異（照實記）
+- **J2 的 B 相校準**：M-only，`b1k` 8..64 × 1,000，用既有的 `x3_pool_b` 片。
+  - C 相 rate 由 J1 的 M (c) 結果算（`J1_DIR`）。
+  - 任一 rate 落在網格外 ⇒ 停，不外插（`ph_rate.py` 回傳 exit 2）。
+- **換相 trace**：每相的 request 數＝round(120 s × rate)。
+  - C 相用 `x3_pool_c`（8192），out 128；B 相用 `x3_pool_b`（512），out 1024；C 開頭，共 6 段。
+  - 輸出長度由 completion 文字決定，「 ok」×n 重新編碼剛好 n 個 token，已驗證。
+  - 每筆都檢查 prompt＋out ≤ 9216，否則 bench_serving 會丟掉那筆，排程就會錯位。
+  - 每段的遙測用名目窗（trace 起點＋累計 count／rate），不是實際的到達時間。
+- **M′ 的臂名**是 `x2mixed4096_p256_s2`，在 J1 的最後單獨跑一趟 (a)，結果目錄 `cmp4a_<job>_mp`。
+- **負載平衡**：每個 rate 點，用該窗內 TP0 `Prefill batch` 行的 `#new-seq` 加總。chunked 請求可能被重複計數，但兩個 instance 的組態相同，所以比例仍然可比。
+- **router log 的 5xx 樣式**是猜的（Rust router 的 log 格式沒實看過），J0 要確認 regex 抓得到東西，或確認真的沒有錯誤。
+
+### 8.3 驗證（0 SU）【已證】
+- **prompt 池**（nano4 登入節點，33 秒）：
+  - passage 集合與 12k 那次相同（943 段、640,267 token）；
+  - 抽查的舊索引重新生成後逐字相同（a 10／10；c 8／8，另 2 個抽查點超出 c 的 10,800 範圍）；
+  - a 新增 6,000 條，重新編碼長度 2044–2047。
+- **`mg_cmp4.py` 離線回歸**：用 988825 的資料組成 x2 形式（同一份資料放兩個 instance）。
+  - v1 與 k=3 goodput 和 `mg_gate4.txt` 逐值相同：M 24.83／24.08、12.41／9.21；S 21.51／15.33、13.02／12.09。
+  - 每個 instance 的 mg_gate2 0 failed，S1 PASS。
+  - 平衡與遙測的程式路徑在合成窗上跑得通；換相的分段計分在合成 meta 上跑得通。
+- **clienthook53**（登入節點，真的 sharegpt loader＋tokenizer）：
+  - `VP_NO_SHUFFLE` 下順序與檔案一致，C／B 交替，輸出 128／1024；
+  - 分段 rate 的平均間隔與 1/rate 相差 ≤6%（Poisson 抽樣誤差）。
+- **dry-run（J0／J1／J2 都跑過，讀的是 nano4 上 stage 好的檔，不是本機模板）**：0 個 `DRY MISSING`。
+  - J1：每點的 pool 片、筆數、rate 都對（(a) k2..k8 × 2,000；(c) k2..k8 × 1,200）。
+  - J2：校準 `b1k` 用 out 1024、k0..k9；換相 trace 8,640 筆（dry 用的 rate 是 C 8、B 16），context 9216。
+  - xpd：P、D 都看得到 4 張卡，`--base-gpu-id 0／2`，D 的上限 512、`--cuda-graph-max-bs 512`，P 的 chunk 16384，UCX_PROTO_INFO 有開。
+- **與 §51 job（990023）印出的組態逐項比對**：
+  - S instance 0 的 env＋server args 在去掉路徑、port、`CUDA_VISIBLE_DEVICES` 之後，94 個 token 完全相同；
+  - M 的 25 個 token 完全相同。
+  - ⇒ 兩個臂和 §51 量的組態只差路徑與卡號。
+
+### 8.4 投遞前還要做的事
+- 等協調者通知 §51 結果與 S 的臂名；`S_ARM=<名稱> sbatch cmp4_j0.job.sh`。
+- J0 之後：
+  - 依 UCX protocol 行決定要不要設 `XPD_UCX_TLS`（規則見 §1.4）；
+  - 確認 router 5xx 的 regex；
+  - 確認 hook 在 disagg 下是惰性的；不惰性就 M 與 D 都改 `NOHOOK=1`。
+- J1 之後：`J1_DIR=$VP_DIR/cmp4c_<J1> sbatch cmp4_j2.job.sh`。

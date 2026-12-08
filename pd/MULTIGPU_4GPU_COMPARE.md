@@ -416,3 +416,48 @@ python -m sglang_router.launch_router --pd-disaggregation \
 - 兩個 TP2 instance 同節點、同時起來（記憶體、port、NCCL）。目前只用 dry-run 檢查過檔名與 port。
 - **client 端 CPU**：router 與 bench_serving 共用 2 顆 client CPU，最高 64 req/s（J2 的 trace 一次送 20k 筆）。jsrv53 每秒取樣這 2 顆的 `/proc/stat`（`clicpu.txt`），mg_cmp4 依每個 bench 窗報最忙那顆的平均與尖峰，**尖峰 ≥95% 算 FAIL**（client 會把到達過程拖慢）。只在合成資料上測過，J0 要看實際數字；尖峰超過約 80% 就把 router 移到 server CPU 的尾端，再跑 J1。
 
+
+## 9. 投遞紀錄與 J0 判讀（2026-12-08）
+
+協調者：§51（990023）通過，S＝`pdpriogo_p256_v3_kE_kL_kI_kV4096_kO_kX4_kC_kdM2b_pn_dcap_cg1`（BWA＋fix）。投遞一律走 opsec-submit；一次一個 serving job。
+
+- **BWA S 臂的控制器 SLO**：沿用 990023 的設定——`BWA_SLO_REF`＝同一個 run 目錄裡 M 的 solo（M 先跑），env 的保底值 (a) 26.1／245、(c) 與 ph 27.2／831。每個 instance 各自一份 `.i<k>.slo.json`。
+- **dry-run（投遞前）**：S instance 的 env＋args 與 990023 的 kdM2b 臂逐 token 比對，只多了 per-instance `TMPDIR`（112＋1 個 token）。
+
+### 9.1 J0 990156（hgpn003，18 分，billing 20 ⇒ 30 SU）
+- 三臂都 rc=0；Traceback／HANG／RANK MISMATCH／Errno 98 都是 0；router 沒有 retry 或 5xx。
+- **BWA 兩個 instance**：socket 分開（`tmp/vp53i0.*/vptt.sock`、`tmp/vp53i1.*/vptt.sock`），各自只有 r0 綁 TTFT channel（各 1 行）。控制器的 SLO 檔在 solo 之後寫出：TTFT 259 ms，TPOT 26.4 ms。
+- **S2（solo bs1 PD == mixed）**：兩個 instance 都是 64／64。D 的 solo 文字和 M 也是 64／64 相同。
+- **r32 × 1000 單點**（同一份 M solo 當 SLO）：
+
+  | 臂 | TTFT p50／p90 ms | TPOT p50 ms | P99 ITL ms | v1 att | k=3 att | GPU 對 util %／W |
+  |---|--:|--:|--:|--:|--:|---|
+  | M | 46.7／64.2 | 11.3 | 28.0 | 1.000 | 0.586 | 61／388、61／388 |
+  | S | 78.3／123.9 | 10.1 | 16.0 | 1.000 | 1.000 | 60／399、60／398 |
+  | D | 98.9／216.1 | 10.4 | 19.3 | 0.969 | 0.989 | P 38／330、D 57／350 |
+
+  只有一個 rate 點，不算 goodput，只用來確認 harness 跑得通。
+- **client CPU**：原本的 gate 量整個 bench 窗，把 bench_serving 開頭的資料集 tokenize（約 15–20 s、單核 100%）和結尾的處理都算進去，結果 FAIL。gate 改成只量到達期間（bench 窗最後 `duration` 秒、再扣掉約 3 s 的尾巴）：
+  - 改完後三臂的最忙那顆都是平均 16–18%、尖峰 20–65%；
+  - 到 64 req/s 估計仍在 95% 以下。
+- **hook 在 disagg 下**：pyhook47 在 D 的 P／D 兩邊做的事和 M 一樣，只有 TP2 一致性探針（agree.jsonl）與計數，不改排程：
+  - 探針成本：D 的 decode 46 ms／1,272 步（約 0.3%），M 是 25 ms／1,434 步；mismatch 都是 0。
+  - ⇒ 判定與 M 對等，**不設 `NOHOOK`**。這樣 M 才能和 990023 驗過的 mixed 臂保持同一個組態。
+- **UCX**：
+  - 預設組態下，protocol 表只有 host 來源的列，走 `rc_mlx5`（經 NIC）與 `cuda_copy`。沒有任何 `cuda_ipc`，也沒有 device 來源的列。
+  - ⇒ 依 §1.4 的登記規則改用 fallback 重 smoke。
+
+### 9.2 J0d 990277（D-only，`UCX_TLS=cuda_ipc,cuda_copy,sm,self,tcp`，7 分，約 12 SU）
+- protocol 表出現 `from cuda/GPU0 to cuda/dev[2]`、`GPU1 → dev[3]`，走 `zero-copy cuda_ipc/cuda`。
+- r32 結果和 J0 的 D 一樣：
+
+  | | TTFT p50／p90／p99 ms | TPOT p50 ms | v1 att | k=3 att |
+  |---|--:|--:|--:|--:|
+  | 預設（rc_mlx5） | 98.9／216.1／282.1 | 10.43 | 0.97 | 0.99 |
+  | fallback（cuda_ipc） | 102.8／219.4／289.8 | 10.43 | 0.97 | 0.99 |
+
+- **決定**：
+  - J1／J2 的 D 臂用 fallback（`cmp4_env.sh` 預設 `XPD_UCX_TLS`）。理由是 §4.4 的有效條件要求 cuda_ipc；單點效能和預設路徑相同，所以這個決定不會讓 D 吃虧。
+  - mg_cmp4 只有一個 D 角色時，因為沒有 M 當 SLO 參考會報錯。J0d 改用 J0 的 M solo，以 `score_multi.py` 手算。
+
+### 9.3 J1 990290 已投遞（09:4x）

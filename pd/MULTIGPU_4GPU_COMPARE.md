@@ -516,4 +516,25 @@ python -m sglang_router.launch_router --pd-disaggregation \
   - D 只有一致性探針在動：mismatch 0，成本約 0.3%。
   - 判定與 M 對等、不作廢，在這裡照實記下這個偏離。
 
-### 9.4 J2 990764 已投遞（12:21，C 相 rate＝0.7×12.21＝8.547 req/s）
+### 9.4 J2 990764：**作廢**（hgpn035，1 小時 25 分，約 142 SU）
+- **rate**：C 相＝0.7×12.21＝8.547 req/s（J1 (c) 的 M）；B 相校準（b1k，8..64×1,000）給出 26.481 req/s（0.7×37.8）。
+- trace 共 12,612 筆，三臂都 rc=0。
+- **作廢原因**（照 §4.4 與事前定的 gate，不事後放寬）：
+  1. **client CPU 尖峰 100%**：換相 trace 三臂都撞到 100%；B 校準從 r24 起每個 rate 點也都撞到。
+     - router 和 bench_serving 共用 2 顆 CPU（88、89）。1024-token 輸出的 SSE 事件多：B 校準 r48 時兩顆平均 54–56%（user 約 40%、sys 15%），41 秒裡有 9–10 秒 ≥95%。
+     - B 校準本身也受 client 限制：r40→r64 的輸出吞吐只從 23.3k 爬到 27.7k tok/s，TTFT 中位數卻一直停在約 46 ms（server 沒飽和）。
+     - ⇒ 26.481 req/s 這個 B 相 rate 不可信，重跑要重新校準。
+  2. **solo 奇偶 TPOT 3.68／3.47（差 6%，門檻 5%）**：這是代理指標被混淆，不是 instance 真的有差：
+     - ph_solo 的順序是 C、B、C、B……，router round robin ⇒ 偶數（instance 0）全是 C（8192 prompt），奇數（instance 1）全是 B（512 prompt）；
+     - 依類型分：偶數的輸入長度全是 8186–8191，TPOT 中位數 3.684；奇數全是 511，3.471；
+     - 同一個 job、同樣的 CPU 配置下，B 校準的 solo（全是 512）奇偶是 3.463／3.474；J1 (c)（全是 8192）的 solo 是 3.677／3.679。
+     - ⇒ 6% 就是 8k 與 512 context 的 decode 差，gate 本身不改。
+     - 修正 solo 檔順序為 C B B C……，讓每個 instance 各拿 16 C＋16 B，gate 才真的量到 instance 差。
+- **只報不判的數字**（不能用；照 pre-registration 不計入結論）：
+  - 整條 trace k=3 attainment：S 0.956、M 0.781、D 0.174。
+  - D 在 B 段崩：decode 那對卡 util 98%、prefill 那對 57–64%。
+- **重跑前的修正**：
+  - client 給 6 顆 CPU（router 4＋bench_serving 2）。從 job 配置中 CPU 最多的那個 NUMA node 取，J2 改要 24 顆 CPU，server 照樣是 18 顆。
+  - client CPU 取樣新增每個 process 的 utime＋stime，mg_cmp4 依窗報 router／bench 各用幾顆核。
+  - gate 照舊：client CPU 最忙那顆的尖峰 <95%。
+  - 先跑 J2d（M-only，b1k r48／r64×1,000，約 10 分）確認 client 撐得住，再重跑完整的 J2（含重新校準 B）。

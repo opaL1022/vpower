@@ -16,6 +16,7 @@
 #              ordered trace $PH_DIR/ph_trace.json with per-segment Poisson rates ($PH_DIR/ph_sched.json, clienthook
 #              VP_RATE_SCHEDULE + VP_NO_SHUFFLE, src/clienthook53 staged as $VP_DIR/clienthook53); output lengths from the trace (no --sharegpt-output-len). CTXLEN 9216.
 #   POOLPFX=x3_pool2  prompt-pool family for TEXTPOOL (default x3_pool; x3_pool2_{a,c}_k* = 2000 / 1200 prompts per slice).
+#   clicpu.txt /proc/stat lines of the 2 client CPUs every 1 s ("t <epoch>" then cpuN lines; busy share = 1 - idle+iowait delta)
 #   gpu.csv    now index,timestamp,utilization.gpu,... for every listed GPU every ${GPU_LMS:-200} ms; $OUT/phases.tsv = name, start /
 #              end epoch of every bench phase (per-phase / per-GPU-pair telemetry and per-rate instance balance in mg_cmp4.py).
 #   DRYRUN=1   no GPU work, no server: prints each arm's effective env, server / router / bench command lines and checks that
@@ -180,6 +181,10 @@ s=[]
 for p in sys.stdin.read().strip().split(','):
     a,_,b=p.partition('-'); s+=list(range(int(a),int(b or a)+1))
 print(','.join(map(str,s[:-2])), ','.join(map(str,s[-2:])))")
+if [ "$DRY" != 1 ]; then   # jsrv53: client-CPU load (router + bench_serving share $CLI): /proc/stat lines of those CPUs, 1 s
+  ( pat="^cpu(${CLI//,/|}) "; while :; do echo "t $(date +%s.%N)"; grep -E "$pat" /proc/stat; sleep 1; done ) > $OUT/clicpu.txt 2>&1 &
+  CCPU=$!
+fi
 echo "   cpus: server $SRV | client $CLI ; triton $($PY -c 'import triton; print(triton.__version__)' 2>/dev/null)"
 printf 'sm_group_num: 3\nmanual_divisions:\n  - [68, 64, 0]\n' > $OUT/pdmux.yaml
 printf 'sm_group_num: 3\nmanual_divisions:\n  - [92, 40, 0]\n' > $OUT/pdmux40.yaml
@@ -295,7 +300,7 @@ wait_health() {  # wait_health <port> <pid> <name>: 0 when /health answers while
 }
 launch_jsrv53() {  # jsrv53: x2 / xpd launch (and DRYRUN printing for every arm). Sets LSP = pid whose /health on $PORT gates the
   # benches (router, or the single server), XPIDS = instance / P / D pids, SLOGS = every server-side log of the arm.
-  local gl sl ng nh ns SA SB k gk cpk pk ek bk urls=""
+  local gl sl ng nh ns SA SB k gk cpk pk ek bk tk urls=""
   gl=(${CUDA_VISIBLE_DEVICES//,/ }); ng=${#gl[@]}; nh=$((ng / 2))
   sl=(${SRV//,/ }); ns=${#sl[@]}
   SA=$(echo "${sl[@]:0:$((ns / 2))}" | tr ' ' ','); SB=$(echo "${sl[@]:$((ns / 2))}" | tr ' ' ',')
@@ -306,10 +311,14 @@ launch_jsrv53() {  # jsrv53: x2 / xpd launch (and DRYRUN printing for every arm)
     for k in 0 1; do
       if [ $k = 0 ]; then gk=$(echo "${gl[@]:0:$nh}" | tr ' ' ','); cpk=$SA; else gk=$(echo "${gl[@]:$nh}" | tr ' ' ','); cpk=$SB; fi
       pk=$((PORT + 1 + k)); urls="$urls http://127.0.0.1:$pk"
-      ek=$(echo "$envp" | sed "s#$OUT/$arm\b#$OUT/$arm.i$k#g")
+      ek=$(echo "$envp" | sed "s#$OUT/$arm\b#$OUT/$arm.i$k#g"); tk=""
+      case " $ek " in *" VP_BWA=1 "*)   # pyhook47 bwa_tp2 binds a fixed $TMPDIR/vptt.sock: one private TMPDIR per instance
+        tk=${TMPDIR:-/tmp}/vp53i$k.$$; { ( umask 077; mkdir -p "$tk" ) && [ -O "$tk" ] && [ ! -L "$tk" ]; } || { echo "FATAL: instance TMPDIR $tk"; return 1; }
+        ek="$ek TMPDIR=$tk";;
+      esac
       bk=$(echo "$BASE" | sed "s/--port $PORT /--port $pk /")
       echo "   x2 instance $k: env CUDA_VISIBLE_DEVICES=$gk $ek  args: $bk $extra  (taskset -c $cpk) > $arm.i$k.server.log" | sed "s#$HOME#~#g"
-      [ "$DRY" = 1 ] && { dry_exists "$ek $bk $extra"; continue; }
+      [ "$DRY" = 1 ] && { dry_exists "$ek $bk $extra"; [ -n "$tk" ] && rmdir "$tk"; tk=""; continue; }
       env $ek CUDA_VISIBLE_DEVICES=$gk timeout ${SRV_TO:-1700} taskset -c $cpk $NSL $PY -m sglang.launch_server $bk $extra > $OUT/$arm.i$k.server.log 2>&1 &
       XPIDS="$XPIDS $!"
     done
@@ -552,7 +561,7 @@ EOF
 done
 [ "$DRY" = 1 ] && { echo "== DRYRUN done (OUT $OUT removed)"; rm -rf $OUT; exit 0; }
 echo "== compare $(date +%T)"; $PY $VP_DIR/pd/x3_srv_cmp.py $OUT $ARMS 2>&1 | sed 's/^/   /'
-kill $SMI 2>/dev/null
+kill $SMI $CCPU 2>/dev/null
 rm -rf $OUT/tmp
 du -sh $OUT
 echo "== done $(date -Is)"

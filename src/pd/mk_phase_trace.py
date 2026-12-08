@@ -1,5 +1,5 @@
 """mk_phase_trace.py -- phase-shift trace for the 4-GPU comparison (pd/MULTIGPU_4GPU_COMPARE.md section 3.1).
-Segments alternate C (prefill-heavy: c-pool prompts, 8192 tokens, output OUT_C) and B (decode-heavy: b-pool prompts, 512 tokens,
+Segments alternate C (prefill-heavy: x3_pool_c prompts, 8192 tokens, output OUT_C) and B (decode-heavy: x3_pool2_b prompts, 512 tokens,
 output OUT_B), starting with C; NSEG segments of about SEG_S seconds each: segment count = round(SEG_S * rate of that phase).
 Writes into <out dir>:
   ph_trace.json  ShareGPT-format, in send order; the "gpt" turn is a filler text that re-encodes to exactly the output length
@@ -7,6 +7,7 @@ Writes into <out dir>:
   ph_sched.json  [[count, rate], ...] for clienthook53 VP_RATE_SCHEDULE
   ph_solo.json   warm / solo set: 32 C + 32 B prompts interleaved, same output lengths (SLO reference covers both lengths)
   ph_meta.json   segments (phase, first index, count, rate), parameters, prompt sources
+No prompt is reused (abort if a pool runs out; the registered rate range needs at most C 4,064 / B 16,160).
 Every entry is checked: prompt tokens + output tokens <= CTXLEN (else bench_serving would drop it and shift the schedule) and the
 filler re-encodes to exactly the output length.
 usage: python mk_phase_trace.py <out dir> <x3 dir> <tokenizer dir> <rate_c> <rate_b> [seg_s=120] [nseg=6] [out_c=128] [out_b=1024]
@@ -22,7 +23,10 @@ out_b = int(sys.argv[9]) if len(sys.argv) > 9 else 1024
 ctx = int(sys.argv[10]) if len(sys.argv) > 10 else 9216
 assert rc > 0 and rb > 0, "rates must be > 0"
 tok = AutoTokenizer.from_pretrained(tokdir)
-pool = {"C": json.load(open(f"{x3}/x3_pool_c.json")), "B": json.load(open(f"{x3}/x3_pool_b.json"))}
+pool = {"C": json.load(open(f"{x3}/x3_pool_c.json")), "B": []}   # C: 8000 prompts; B: x3_pool2_b_k0..8 (18,000, x3_pool2.py b=2000x9)
+for j in range(9):
+    pool["B"] += json.load(open(f"{x3}/x3_pool2_b_k{j}.json"))
+assert len(pool["C"]) == 8000 and len(pool["B"]) == 18000, {k: len(v) for k, v in pool.items()}
 OUT = {"C": out_c, "B": out_b}
 fill = {}
 for ph, n in OUT.items():   # a filler that re-encodes to exactly n tokens
@@ -35,7 +39,8 @@ cur = {"C": 0, "B": 0}
 
 
 def take(ph):
-    d = pool[ph][cur[ph] % len(pool[ph])]; cur[ph] += 1
+    assert cur[ph] < len(pool[ph]), f"{ph} pool exhausted ({len(pool[ph])} prompts): no prompt is reused"   # registered range: C <= 0.7*16, B <= 0.7*64
+    d = pool[ph][cur[ph]]; cur[ph] += 1
     p = d["conversations"][0]["value"]
     pl = len(tok.encode(p))
     assert pl + OUT[ph] <= ctx, f"{ph} prompt {pl} + {OUT[ph]} > ctx {ctx}"
@@ -58,7 +63,7 @@ os.makedirs(od, exist_ok=True)
 json.dump(trace, open(f"{od}/ph_trace.json", "w")); json.dump(sched, open(f"{od}/ph_sched.json", "w"))
 json.dump(solo, open(f"{od}/ph_solo.json", "w"))
 json.dump({"segments": segs, "rate_c": rc, "rate_b": rb, "seg_s": seg_s, "out_c": out_c, "out_b": out_b, "ctxlen": ctx,
-           "sources": {"C": "x3_pool_c.json", "B": "x3_pool_b.json"}, "fillers": {k: v[:8] for k, v in fill.items()}},
+           "sources": {"C": "x3_pool_c.json", "B": "x3_pool2_b_k0..8.json"}, "fillers": {k: v[:8] for k, v in fill.items()}},
           open(f"{od}/ph_meta.json", "w"), indent=1)
 dur = sum(n / r for n, r in sched)
 print(f"trace {len(trace)} requests, {nseg} segments {[(x['phase'], x['count'], x['rate']) for x in segs]}, nominal {dur:.0f} s; "

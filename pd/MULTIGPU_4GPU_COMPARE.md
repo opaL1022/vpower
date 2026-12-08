@@ -359,7 +359,8 @@ python -m sglang_router.launch_router --pd-disaggregation \
   - C 相 rate 由 J1 的 M (c) 結果算（`J1_DIR`）。
   - 任一 rate 落在網格外 ⇒ 停，不外插（`ph_rate.py` 回傳 exit 2）。
 - **換相 trace**：每相的 request 數＝round(120 s × rate)。
-  - C 相用 `x3_pool_c`（8192），out 128；B 相用 `x3_pool_b`（512），out 1024；C 開頭，共 6 段。
+  - C 相用 `x3_pool_c`（8192，8,000 條），out 128；B 相用 `x3_pool2_b_k0..8`（512，18,000 條，`x3_pool2.py b=2000x9` 另建），out 1024；C 開頭，共 6 段。
+  - **不重複用 prompt**：池用完就中止（原本是取模循環，B 在 0.7×64＝44.8 時要 16,160 條、舊 `x3_pool_b` 只有 8,000 條，會靜默重複 2 次）。登記的 rate 範圍內最多用 C 4,064、B 16,160 條，所以只有超出範圍才會中止，而超出範圍在 `ph_rate.py` 那步就已經停了。
   - 輸出長度由 completion 文字決定，「 ok」×n 重新編碼剛好 n 個 token，已驗證。
   - 每筆都檢查 prompt＋out ≤ 9216，否則 bench_serving 會丟掉那筆，排程就會錯位。
   - 每段的遙測用名目窗（trace 起點＋累計 count／rate），不是實際的到達時間。
@@ -370,7 +371,7 @@ python -m sglang_router.launch_router --pd-disaggregation \
 ### 8.3 驗證（0 SU）【已證】
 - **prompt 池**（nano4 登入節點，33 秒）：
   - passage 集合與 12k 那次相同（943 段、640,267 token）；
-  - 抽查的舊索引重新生成後逐字相同（a 10／10；c 8／8，另 2 個抽查點超出 c 的 10,800 範圍）；
+  - 抽查的舊索引重新生成後逐字相同（a 10／10；c 8／8，另 2 個抽查點超出 c 的 10,800 範圍；c 沒有新 prompt，另做全量比對：`x3_pool2_c` 10,800 條和原 `x3_pool_c_k*` 逐條相同；b 10／10，新增 6,000 條，長度 511）；
   - a 新增 6,000 條，重新編碼長度 2044–2047。
 - **`mg_cmp4.py` 離線回歸**：用 988825 的資料組成 x2 形式（同一份資料放兩個 instance）。
   - v1 與 k=3 goodput 和 `mg_gate4.txt` 逐值相同：M 24.83／24.08、12.41／9.21；S 21.51／15.33、13.02／12.09。
@@ -378,7 +379,7 @@ python -m sglang_router.launch_router --pd-disaggregation \
   - 平衡與遙測的程式路徑在合成窗上跑得通；換相的分段計分在合成 meta 上跑得通。
 - **clienthook53**（登入節點，真的 sharegpt loader＋tokenizer）：
   - `VP_NO_SHUFFLE` 下順序與檔案一致，C／B 交替，輸出 128／1024；
-  - 分段 rate 的平均間隔與 1/rate 相差 ≤6%（Poisson 抽樣誤差）。
+  - 分段 rate 的平均間隔與 1/rate 相差 ≤6.2%（Poisson 抽樣誤差）。
 - **dry-run（J0／J1／J2 都跑過，讀的是 nano4 上 stage 好的檔，不是本機模板）**：0 個 `DRY MISSING`。
   - J1：每點的 pool 片、筆數、rate 都對（(a) k2..k8 × 2,000；(c) k2..k8 × 1,200）。
   - J2：校準 `b1k` 用 out 1024、k0..k9；換相 trace 8,640 筆（dry 用的 rate 是 C 8、B 16），context 9216。
@@ -388,10 +389,30 @@ python -m sglang_router.launch_router --pd-disaggregation \
   - M 的 25 個 token 完全相同。
   - ⇒ 兩個臂和 §51 量的組態只差路徑與卡號。
 
+- **scorer 在 nano4 上用 stage 的檔、sglang venv 的 python 跑過**（DRYRUN 不會跑到 scorer，所以另外測）：
+  - 988825 fixture 的 `mg_cmp4.py`（smoke 與 ph 兩種）輸出和本機逐字相同；`ph_rate.py` 兩邊都是 17.381；
+  - `mg_gate2.py`／`mg_snap.py`／`score_multi.py` 的 md5 本機＝nano4。
+- **J2 在登記範圍的上限 dry-run**（C 11.2、B 44.8）：trace 20,160 筆，0 個 `DRY MISSING`。超出上限（B 50）時 trace build 報 `B pool exhausted` 並 FATAL，不會靜默跑下去。
+- **伺服器與 router 的旗標**：DRY 印出的每個 `--flag` 都出現在 `launch_server --help`／`launch_router --help` 裡。
+- **M′ 與 M**：去掉路徑後 env＋args 完全相同，seed 也相同（刻意的：M′ 是同一組請求的時間趨勢對照）。
+- **兩個 pyhook47 instance 同節點**：
+  - `bwa_tp2.py` 綁固定的 `$TMPDIR/vptt.sock`，兩個 instance 會互搶。只有 `VP_BWA=1`（BWA 臂）才會用到，現在的 S 候選不是 BWA 臂。
+  - 為了防協調者選 BWA 臂，jsrv53 在 x2 臂的 env 含 `VP_BWA=1` 時，給每個 instance 各自一個私有 `TMPDIR`。用 `_kb` 臂 dry-run 驗過；pyhook47 本身沒改。
+  - pyhook47 其他地方沒有固定的 `/dev/shm`、`/tmp` 名稱。
+
 ### 8.4 投遞前還要做的事
-- 等協調者通知 §51 結果與 S 的臂名；`S_ARM=<名稱> sbatch cmp4_j0.job.sh`。
+- 等協調者通知 §51 結果與 S 的臂名。
+- 投遞走 opsec-submit，和 990023 同一條路（job 名稱、路徑都去語意化）。例：`S_ARM=<名稱> OPSEC_BASE=/work/$USER/w opsec-submit.sh /work/$USER/vp/cmp4_j0.job.sh "<用途>"`。
+  - opsec-submit 會把腳本複製到 `w/r/<tag>/s`，所以 job 讀的 `cmp4_env.sh` 是 `/work/$USER/vp/cmp4_env.sh`（有 fallback）。
+  - sbatch 預設 `--export=ALL`，所以 `S_ARM`／`J1_DIR`／`XPD_UCX_TLS` 會帶進 job。
 - J0 之後：
   - 依 UCX protocol 行決定要不要設 `XPD_UCX_TLS`（規則見 §1.4）；
   - 確認 router 5xx 的 regex；
   - 確認 hook 在 disagg 下是惰性的；不惰性就 M 與 D 都改 `NOHOOK=1`。
 - J1 之後：`J1_DIR=$VP_DIR/cmp4c_<J1> sbatch cmp4_j2.job.sh`。
+
+### 8.5 J0 之前沒辦法在 0 SU 驗的（J0 要逐項確認）
+- D 臂的有效條件 regex 都還沒碰過真的 log：NIXL／UCX 初始化、cuda_ipc protocol 行、KV transfer 錯誤、router 5xx。
+- 兩個 TP2 instance 同節點、同時起來（記憶體、port、NCCL）。目前只用 dry-run 檢查過檔名與 port。
+- **client 端 CPU**：router 與 bench_serving 共用 2 顆 client CPU，最高 64 req/s（J2 的 trace 一次送 20k 筆）。jsrv53 每秒取樣這 2 顆的 `/proc/stat`（`clicpu.txt`），mg_cmp4 依每個 bench 窗報最忙那顆的平均與尖峰，**尖峰 ≥95% 算 FAIL**（client 會把到達過程拖慢）。只在合成資料上測過，J0 要看實際數字；尖峰超過約 80% 就把 router 移到 server CPU 的尾端，再跑 J1。
+

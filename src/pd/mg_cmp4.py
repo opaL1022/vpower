@@ -10,6 +10,7 @@ Validity (FAIL lines; exit 1 if any):
   x2 balance: per rate phase, |n0 - n1| / mean <= 5% (sum of '#new-seq' of TP0 'Prefill batch' lines inside the phase window).
   D: NIXL UCX backend initialised in both logs; UCX protocol info shows cuda_ipc; 0 KV-transfer error lines; hook inert under
     disagg (no '[vp_tp2 rX] router installed' / '[vp_pdmux]' lines); server_info base_gpu_id P 0 / D = TP.
+Client CPUs (jsrv53 clicpu.txt): busiest client CPU's busy share per bench window; FAIL if its 1-s peak reaches 95%.
 Report: score_multi v1 / deadline k=3 per arm (SLO = M's solo), the same per GPU (/ ngpu); tails per rate (TTFT p50/p90, TPOT
   p50, P99 ITL); per phase and per GPU pair: mean utilization.gpu, mean power, energy, J per v1-good output token.
   kind ph: attainment (v1, k=3) of the whole trace, per segment and per segment second half (by request index), with per-segment
@@ -129,6 +130,32 @@ def tele(t0, t1):
                 e += a[2] * (b[0] - a[0]).total_seconds()
         out[nm] = (st.mean(us) if us else float("nan"), st.mean(ps) if ps else float("nan"), e)
     return out
+
+
+CC = []   # client CPUs (jsrv53 clicpu.txt): [(epoch, busy share of the busiest client CPU over the previous ~1 s)]
+cp_ = os.path.join(D, "clicpu.txt")
+if os.path.exists(cp_):
+    prev, t = {}, None
+    for l in open(cp_, errors="replace"):
+        x = l.split()
+        if x[:1] == ["t"] and len(x) == 2:
+            t = float(x[1]); continue
+        if t is None or len(x) < 6 or not x[0].startswith("cpu"):
+            continue
+        v = list(map(int, x[1:9])); idle = v[3] + v[4]; tot = sum(v)
+        if x[0] in prev and tot > prev[x[0]][1]:
+            b = 1 - (idle - prev[x[0]][0]) / (tot - prev[x[0]][1])
+            if CC and CC[-1][0] == t:
+                CC[-1] = (t, max(CC[-1][1], b))
+            else:
+                CC.append((t, b))
+        prev[x[0]] = (idle, tot)
+
+
+def clicpu(t0, t1):
+    """mean / max over [t0, t1] (epoch) of the busiest client CPU's busy share, %"""
+    S = [b for t, b in CC if t0 <= t <= t1]
+    return (100 * st.mean(S), 100 * max(S)) if S else None
 
 
 # ---------------------------------------------------------------- per-request SLO (same definitions as score_multi.py, token mode)
@@ -302,13 +329,16 @@ else:
             tl = tele(LT(w[0][3]), LT(w[0][4])) if w and PAIRS else {}
             good = sum(o for v, _, o in fl if v)
             ej = sum(v[2] for v in tl.values())
+            cc = clicpu(w[0][1], w[0][2]) if w else None
+            if cc:
+                ck(cc[1] < 95, f"[{r}] {ph}: client CPU busiest mean {cc[0]:.0f}% max {cc[1]:.0f}% (< 95% at peak; else the client limits the arrival process)")
             rows.append((r, ph, j.get("median_ttft_ms"), j.get("p90_ttft_ms"), j.get("median_tpot_ms"), j.get("p99_itl_ms"),
-                         sum(v for v, _, _ in fl) / max(1, len(fl)), sum(d for _, d, _ in fl) / max(1, len(fl)), tl, ej / good if (good and tl) else float("nan")))
-    print("\n   | arm | phase | TTFT p50 / p90 ms | TPOT p50 ms | P99 ITL ms | v1 att | k=3 att | " + " | ".join(f"{p} util % / W" for p in PAIRS) + " | J per v1-good token |")
-    for r, ph, a, b, c, d, v1, k3, tl, jg in rows:
+                         sum(v for v, _, _ in fl) / max(1, len(fl)), sum(d for _, d, _ in fl) / max(1, len(fl)), tl, ej / good if (good and tl) else float("nan"), cc))
+    print("\n   | arm | phase | TTFT p50 / p90 ms | TPOT p50 ms | P99 ITL ms | v1 att | k=3 att | " + " | ".join(f"{p} util % / W" for p in PAIRS) + " | J per v1-good token | client CPU % mean / max |")
+    for r, ph, a, b, c, d, v1, k3, tl, jg, cc in rows:
         f = lambda x: f"{x:.1f}" if isinstance(x, (int, float)) else "-"
         print(f"   | {r} | {ph} | {f(a)} / {f(b)} | {f(c)} | {f(d)} | {v1:.3f} | {k3:.3f} | "
-              + " | ".join(f"{tl[p][0]:.0f} / {tl[p][1]:.0f}" if p in tl else "-" for p in PAIRS) + f" | {jg:.3f} |")
+              + " | ".join(f"{tl[p][0]:.0f} / {tl[p][1]:.0f}" if p in tl else "-" for p in PAIRS) + f" | {jg:.3f} | " + (f"{cc[0]:.0f} / {cc[1]:.0f}" if cc else "-") + " |")
     if KIND == "ph" and META:
         print("\n   phase-shift trace, per segment (index ranges from ph_meta; second half = later half of the segment's requests; "
               "telemetry on nominal windows)")

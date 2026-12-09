@@ -267,3 +267,31 @@
   - pack_lad_d3.lst dc7b21219a4e317dac8f9ebcd9fcdea6
   - pack_lad_x1.lst 120cccdca04c5b578a353d155d3ff1b7
   - pack_lad_x2.lst de46fea626545f299ec5f406c6c582d4
+
+## 修正 A3（2026-12-09；協調者核准；在 rep2 (a) 開始之前寫入）
+
+- **原因**：rep1 (a) 996956 裡 B0+S 的 v1@90 ≥20，撞到 (a) 格點上限 20 req/s，量不出數值。
+- **規則**（之後每個 workload 的 rep1 也照這條檢查，在該 workload 的 rep2 之前套用）：
+  - 在格點**尾端**追加點，套用到 rep2、rep3 的**全部 8 臂**。
+  - 既有的點保持原位置、seed、prompt slice，所以 rep1 的點仍可和 rep2、rep3 比。
+- **(a)**：RATES_a 由 `11 12 13 14 15 16 18 20` 改成 `11 12 13 14 15 16 18 20 22 24`，只用在 rep2、rep3。
+  - 新加的兩點是 j=8、9（seed 1008、1009），slice k14、k15。
+  - jsrv54 依序消耗 slice：warm k0、solo k1、LRATES k2–k5、RATES k6–k15。
+- **rep1 補跑**：B0+S (a) 用延伸後的格點補跑一趟，放在 **X2 的第 5 行**（X2 由 4 卡改成 5 卡）。
+  - 原本要放 X1，但 X1 已經滿 8 卡，所以改放 X2。
+  - 這趟的 trace 和 rep2、rep3 完全相同。它是不同 job、不同時間，報表會註明。
+- **slice 生成**：`src/pd/x3_pool_extend3.py`（x3_textlen.py seed 7，n=16000）。
+  - 先斷言所有既有 slice 都逐字重現，才寫新檔，且不覆寫任何既有檔：
+    - a、b：k0–k13
+    - c：k0–k11
+    - m：k0–k11，照 800 b＋200 c、`random.Random(100+k)` 的規則
+  - 結果 rc=0，全部重現。新檔的 sha256 前 16 碼：
+    - a k14 858dbd24eae2f08d、k15 d02afc41081765c3
+    - b k14 767901370f8854ad、k15 360612023325c8d6
+    - c k12 6ca94ae670631ec9、k13 8718ba96b5eeda8f、k14 c6ddca0159e5728a、k15 f43bfb35da8aabfe
+    - m k12 d5fc2ef97c212bd7、k13 28277517e8ab0a2c、k14 62b24a530afb5d5f、k15 26605ad64cf64744
+  - 先生成 (b)(c)(d) 的 slice，各 workload 的 rep1 結束後若撞格點上限，就同樣在尾端追加點。
+- 新的 pack md5（只有這三個變了，其他照 A2）：
+  - pack_lad_a2.lst 3885aefcfcbe34d1fa28c8d8d5cabddd
+  - pack_lad_a3.lst 648ce8df014e76d760123747d4218486
+  - pack_lad_x2.lst 07f2b4dcaebdd732d45acb2bfe24c206

@@ -1,0 +1,37 @@
+## ladder score: workload (a), ref pinned = 972794_g0_mixed_a.solo.json; brackets = same-job B0 solo as ref
+  v1 k = 7.5
+  TBT mode: step (merged deliveries)
+  ref: TPOT_solo = T_iter = 3.60 ms; TTFT_solo at L = 2045: 36 ms, 2046: 36 ms, 2047: 36 ms
+
+| arm | v1 @90 | v1 @99 | deadline k=3 @90 | deadline k=3 @99 | joint @90 | joint @99 | Sarathi p90 TBT<=5Ti | Sarathi p99 TBT<=5Ti |
+|--|--:|--:|--:|--:|--:|--:|--:|--:|
+| B0 | 15.49 (15.49) | 15.05 (15.05) | 6.96 (7.14) | 5.20 (5.21) | 1.15 (1.15) | 1.02 (1.02) | 11.00 (11.00) | 1.75 (1.75) |
+| B0+S | 18.47 (18.47) | 18.02 (18.02) | 9.10 (9.11) | 8.11 (8.11) | 1.15 (1.15) | 1.02 (1.02) | 6.50 (6.50) | 1.75 (1.75) |
+| L3 | 12.84 (12.88) | 10.73 (10.73) | 8.32 (8.32) | 8.02 (8.02) | 8.30 (8.30) | 8.03 (8.03) | 11.50 (11.50) | 9.50 (9.50) |
+| L3+S | 14.10 (14.17) | 8.65 (8.67) | 10.55 (10.61) | 8.26 (8.26) | 5.30 (5.30) | 5.03 (5.03) | 11.00 (11.00) | 6.50 (6.50) |
+
+### at the report rate r8 (TBT = step deliveries) and saturation
+| arm | TTFT P50 | TTFT P99 | TBT P50 | TBT P99 | out tok/s | total tok/s | accept len | sat. out tok/s (rate) |
+|--|--:|--:|--:|--:|--:|--:|--:|--:|
+| B0 | 53 | 104 | 8.9 | 32.5 | 1891 | 17007 | — | 4381 (r18) |
+| B0+S | 55 | 109 | 9.7 | 32.9 | 1936 | 17413 | 2.57 | 5137 (r21) |
+| L3 | 76 | 199 | 9.1 | 16.7 | 1890 | 17004 | — | 3716 (r15) |
+| L3+S | 82 | 176 | 9.9 | 19.2 | 1934 | 17398 | 2.54 | 5279 (r22) |
+
+### trace identity (sha256 of rate, n, input_lens, output_lens; first 16 hex)
+  r1: OK 6f174f167d418a90
+  r2.5: OK 24a7a2cfc2aa9968
+  r5: OK 09f9eed6de64aaca
+  r8: OK d877b58a88d8e736
+  r11: MISMATCH {"L3": "15cd75225c4e50f7"}
+  r12: MISMATCH {"L3": "b6803d6996d2f765"}
+  r13: MISMATCH {"L3": "a2253a9df1221d80"}
+  r14: MISMATCH {"B0": "1975a2b4070b728c", "L3": "698e4354675d4f12", "L3+S": "1975a2b4070b728c"}
+  r15: MISMATCH {"B0": "737faf82818bb4f7", "L3": "7fd516d15817fe6d"}
+  r16: MISMATCH {"B0": "3828fd657a921eec", "L3+S": "79924f2ea1baf54a"}
+  r17: MISMATCH {"B0": "9c92e4f3ff352cd7", "B0+S": "f5fe3cb8a46684b2"}
+  r18: MISMATCH {"B0": "9d219e6f97f19208", "B0+S": "547dd8b9c464fea3", "L3+S": "9dfb1e1d7a67662d"}
+  r19: MISMATCH {"B0+S": "d142fd33465a1d5a"}
+  r20: MISMATCH {"B0+S": "0c26d48ba770921b", "L3+S": "0c26d48ba770921b"}
+  r21: MISMATCH {"B0+S": "d4c408273a3db2c9"}
+  r22: MISMATCH {"L3+S": "cbaa251abe4b7476"}

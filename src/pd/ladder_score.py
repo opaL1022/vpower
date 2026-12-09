@@ -2,7 +2,8 @@
 usage: python ladder_score.py <wl a|b|c|d> <pinned ref solo json> <report rate> <label>=<path prefix up to the arm name> [...]
   e.g. B0=results/lad/a1_997000/g0/mixed4096_p256_v3
 Prints, per arm (all from the same raw files):
-  1. score_multi.py (TBT=step) v1 tight and deadline k=3 goodput @90 / @99, with the pinned ref, and again with the same-job B0
+  1. score_multi.py (TBT=step) v1 tight, deadline k=3 and joint goodput @90 / @99, and the Sarathi m=5 largest passing rate
+     (p90 / p99 TBT <= 5*T_iter, queueing median < 2 s; REPORT section 0 uses the p99 version), with the pinned ref, and again with the same-job B0
      solo as ref (bracketed) when a label B0 is given;
   2. at the report rate: TTFT P50 / P99, TBT (step deliveries, all tokens pooled) P50 / P99, output and total tok/s, accept length;
      saturation = max output tok/s over the grid;
@@ -38,15 +39,18 @@ def rates(prefix):
     return d
 
 
+FAMS = ("v1 tight", "deadline k=3", "joint", "sarathi m=5")   # sarathi m=5: columns are the p90 / p99-TBT versions (REPORT section 0)
+
+
 def score(refj):
-    env = dict(os.environ, TBT="step")
+    env = dict(os.environ, TBT="step", SARATHI_MS="5")
     cmd = [sys.executable, os.path.join(HERE, "score_multi.py"), refj] + [f"{l}={p}.r*.json" for l, p in arms]
     out = subprocess.run(cmd, env=env, capture_output=True, text=True).stdout
     res = {}; fam = None
     for line in out.splitlines():
         if line.startswith("#### "):
-            fam = line[5:].strip()
-        elif fam in ("v1 tight", "deadline k=3") and line.startswith("| ") and not line.startswith("| arm"):
+            fam = line[5:].strip().split(" (")[0]
+        elif fam in FAMS and line.startswith("| ") and not line.startswith("| arm"):
             c = [x.strip() for x in line.strip("|").split("|")]
             res[(fam, c[0])] = (c[1], c[2])
     return res, out.splitlines()[:3]
@@ -59,10 +63,11 @@ if b0 and os.path.exists(b0 + ".solo.json"):
     same, _ = score(b0 + ".solo.json")
 print(f"## ladder score: workload ({wl}), ref pinned = {os.path.basename(ref)}; brackets = same-job B0 solo as ref")
 print("\n".join("  " + h for h in hdr))
-print("\n| arm | v1 @90 | v1 @99 | deadline k=3 @90 | deadline k=3 @99 |\n|--|--:|--:|--:|--:|")
+print("\n| arm | v1 @90 | v1 @99 | deadline k=3 @90 | deadline k=3 @99 | joint @90 | joint @99 | Sarathi p90 TBT<=5Ti | Sarathi p99 TBT<=5Ti |\n"
+      "|--|--:|--:|--:|--:|--:|--:|--:|--:|")
 for lab, _ in arms:
     c = []
-    for fam in ("v1 tight", "deadline k=3"):
+    for fam in FAMS:
         p = pin.get((fam, lab), ("?", "?")); s = same.get((fam, lab), ("", ""))
         c += [f"{p[i]}" + (f" ({s[i]})" if s[i] else "") for i in (0, 1)]
     print(f"| {lab} | " + " | ".join(c) + " |")

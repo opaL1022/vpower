@@ -308,3 +308,8 @@
 - 這些臂和 rep1 **不同 job、不同時間、不同節點可能**，報表逐臂註明來源 job。
 - --time 1:20（依實際 elapsed 計費，寬上限不加成本）。
 - pack md5：pack_lad_y1.lst 714f6737f64b7f260582e74b5ce6e4d3、pack_lad_y2.lst 1a6031fba06181b7512fd3d2dc6bf15f
+- **semi-PD 的 MPS 範圍（協調者要求核對，Y1／Y2 投遞前）**：
+  - `pack5.job.sh:50`：每臂在自己的 subshell 裡 `export CUDA_VISIBLE_DEVICES=<i>`，然後 exec 該臂的 jsrv。
+  - `jsrv54.job.sh:256-265`（只有 `npdmps*` 臂走這段）：umask 077 下 `mktemp -d /tmp/$USER/mps.XXXXXX`（700），把 `CUDA_MPS_PIPE_DIRECTORY`／`LOG_DIRECTORY` 指到裡面，再在該 GPU 的 CUDA_VISIBLE_DEVICES 下啟動 `nvidia-cuda-mps-control -d`。所以**每個 semi-PD 臂一個 daemon，只看得到自己那張卡**。
+  - 這些 env 只存在該臂的行程樹；其他 7 臂是 pack5 另外 fork 的兄弟行程，不會繼承 pipe env，也不知道私有 pipe 路徑，所以無法 attach。臂結束時 `jsrv54.job.sh:328` 會 quit daemon、刪目錄、unset env。
+  - 前例：E2 job 858281（hgpn086）在 g1、g3 同時跑 npdmps50，兩邊各自印出 `MPS daemon (user, pipe dir private)`，即一卡一 daemon，與 Y1／Y2（semi-PD 在 Y1 g7、Y2 g3／g6／g7）一致。

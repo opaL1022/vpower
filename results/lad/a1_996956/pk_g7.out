@@ -1,0 +1,64 @@
+==== jsrvm2: wl a lrates 1 2.5 5 8 rates 11 12 13 14 15 16 18 20 07:27:18
+== node 25a-hgpn032 2026-12-09T07:27:19+08:00 port 29155 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=a in=2048 out=256 arms=pdspread40_p256_v3 rates=11 12 13 14 15 16 18 20 nreq=1000 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 42, 123.53 W, 465 MHz, 0x0000000000000001
+== health2: 0,0x0000000000000001,39,77.31,1.381,1470,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+   60 s load clock 1470 MHz (record only)
+== decode-attention gate 07:28:30
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0005707762320525944, "max_rel_graph": 0.0005707762320525944, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0004901961074210703, "max_rel_graph": 0.0004901961074210703, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0006476683774963021, "max_rel_graph": 0.0005555555690079927, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 86,87,88,89,90,91,92,93 | client 94,95 ; triton 3.7.1
+== arm pdspread40_p256_v3 07:28:39 40, 0x0000000000000000
+   env: PYTHONPATH=/work/<user>/vp/pyhook41 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=/work/<user>/vp/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_LAYOUT=spread40 VP_PDMUX_SMIDS=1 VP_PDMUX_PGRAPH=1 VP_PGRAPH_GROUP=1 VP_PDMUX_LOG=/work/<user>/vp/lada1a1_996956_g7/pdspread40_p256_v3.ctl.csv VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 VP_PD_ADAPT_LOG=/work/<user>/vp/lada1a1_996956_g7/pdspread40_p256_v3.adapt.csv  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 29155 --mem-fraction-static 0.80 --context-length 4096 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path /work/<user>/vp/lada1a1_996956_g7/pdmux40.yaml --cuda-graph-bs-prefill 128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3584 4096 4608 5120 6144 7168 8192 10240 12288 16384  --page-size 256    (taskset -c 86,87,88,89,90,91,92,93)
+   healthy=1 after ~201 s
+   pdspread40_p256_v3.warm uses prompt slice k0
+   pdspread40_p256_v3.warm rc=0 07:32:23 Output token throughput (tok/s)=3035.83 Median TTFT (ms)=1317.28 Median TPOT (ms)=14.92 P99 ITL (ms)=25.51 
+   kernel:       1 [vp_dec_attn] calls v3 1000 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] calls v3 1 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] installed mode v3
+   pdspread40_p256_v3.solo uses prompt slice k1
+   pdspread40_p256_v3.solo rc=0 07:33:58 Output token throughput (tok/s)=216.09 Median TTFT (ms)=44.87 Median TPOT (ms)=4.46 P99 ITL (ms)=5.03 
+   pdspread40_p256_v3.r1 uses prompt slice k2
+   pdspread40_p256_v3.r1 rc=0 07:38:58 Output token throughput (tok/s)=274.09 Median TTFT (ms)=55.75 Median TPOT (ms)=5.35 P99 ITL (ms)=10.00 
+   pdspread40_p256_v3.r2.5 uses prompt slice k3
+   pdspread40_p256_v3.r2.5 rc=0 07:41:36 Output token throughput (tok/s)=556.07 Median TTFT (ms)=59.45 Median TPOT (ms)=6.51 P99 ITL (ms)=13.52 
+   pdspread40_p256_v3.r5 uses prompt slice k4
+   pdspread40_p256_v3.r5 rc=0 07:42:58 Output token throughput (tok/s)=1227.90 Median TTFT (ms)=61.27 Median TPOT (ms)=9.66 P99 ITL (ms)=18.94 
+   pdspread40_p256_v3.r8 uses prompt slice k5
+   pdspread40_p256_v3.r8 rc=0 07:43:59 Output token throughput (tok/s)=1872.45 Median TTFT (ms)=68.35 Median TPOT (ms)=12.40 P99 ITL (ms)=21.88 
+   pdspread40_p256_v3.r11 uses prompt slice k6
+   pdspread40_p256_v3.r11 rc=0 07:45:56 Output token throughput (tok/s)=2720.46 Median TTFT (ms)=98.88 Median TPOT (ms)=16.32 P99 ITL (ms)=26.87 
+   pdspread40_p256_v3.r12 uses prompt slice k7
+   pdspread40_p256_v3.r12 rc=0 07:47:41 Output token throughput (tok/s)=3100.88 Median TTFT (ms)=98.34 Median TPOT (ms)=18.88 P99 ITL (ms)=30.49 
+   pdspread40_p256_v3.r13 uses prompt slice k8
+   pdspread40_p256_v3.r13 rc=0 07:49:21 Output token throughput (tok/s)=3295.87 Median TTFT (ms)=103.68 Median TPOT (ms)=19.72 P99 ITL (ms)=34.08 
+   pdspread40_p256_v3.r14 uses prompt slice k9
+   pdspread40_p256_v3.r14 rc=0 07:50:59 Output token throughput (tok/s)=3418.06 Median TTFT (ms)=107.35 Median TPOT (ms)=22.36 P99 ITL (ms)=34.30 
+   pdspread40_p256_v3.r15 uses prompt slice k10
+   pdspread40_p256_v3.r15 rc=0 07:52:31 Output token throughput (tok/s)=3684.67 Median TTFT (ms)=126.87 Median TPOT (ms)=24.60 P99 ITL (ms)=38.50 
+   pdspread40_p256_v3.r16 uses prompt slice k11
+   pdspread40_p256_v3.r16 rc=0 07:53:57 Output token throughput (tok/s)=4021.80 Median TTFT (ms)=159.12 Median TPOT (ms)=29.86 P99 ITL (ms)=45.33 
+   pdspread40_p256_v3.r18 uses prompt slice k12
+   pdspread40_p256_v3.r18 rc=0 07:55:19 Output token throughput (tok/s)=4316.62 Median TTFT (ms)=179.62 Median TPOT (ms)=36.20 P99 ITL (ms)=50.94 
+   pdspread40_p256_v3.r20 uses prompt slice k13
+   pdspread40_p256_v3.r20 rc=0 07:56:38 Output token throughput (tok/s)=4561.35 Median TTFT (ms)=239.71 Median TPOT (ms)=43.60 P99 ITL (ms)=64.23 
+   lp_probe: 8 prompts -> /work/<user>/vp/lada1a1_996956_g7/pdspread40_p256_v3.lp.json
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"5636784ab0974976
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled (prefill worker thread) loop
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled (prefill worker thread) loop
+   log: [vp_pdmux] layout=spread40 requested (92,40) -> prefill 92 SMs groups [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], decode 40 SMs groups [0, 1, 2, 3, 4]
+   log: [vp_pdmux] prefill stream runs on 92 SMs: [10, 11, 12, 13, 14, 15, 26, 27, 28, 29, 30, 31, 42, 43, 44, 45, 46, 47, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91,
+== compare 07:56:50
+   Traceback (most recent call last):
+     File "/work/<user>/vp/pd/x3_srv_cmp.py", line 13, in <module>
+       if j: print(f"{ph:5s} {a:24s} done={j.get('completed')} tpot_p50={j.get('median_tpot_ms', 0):.2f}ms ttft_p50={j.get('median_ttft_ms', 0):.1f}ms out_tok/s={j.get('output_throughput', 0):.0f}")
+                                           ^^^^^
+   AttributeError: 'list' object has no attribute 'get'
+55M	/work/<user>/vp/lada1a1_996956_g7
+== done 2026-12-09T07:56:50+08:00
+==== jsrvm2 done 07:56:50

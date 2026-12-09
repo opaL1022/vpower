@@ -1,0 +1,50 @@
+422M	/home/<user>/Documents/vpower/results/lad/a1_996956
+## ladder score: workload (a), ref pinned = 972794_g0_mixed_a.solo.json; brackets = same-job B0 solo as ref
+  v1 k = 7.5
+  TBT mode: step (merged deliveries)
+  ref: TPOT_solo = T_iter = 3.60 ms; TTFT_solo at L = 2045: 36 ms, 2046: 36 ms, 2047: 36 ms
+
+| arm | v1 @90 | v1 @99 | deadline k=3 @90 | deadline k=3 @99 |
+|--|--:|--:|--:|--:|
+| B0 | 15.85 (15.85) | 15.08 (15.09) | 7.09 (7.20) | 5.21 (5.22) |
+| B0+S | >=20 (>=20) | 18.49 (18.49) | 12.09 (12.10) | 8.60 (8.60) |
+| L1 | 12.21 (12.22) | 8.58 (8.65) | 7.31 (7.31) | 5.23 (5.23) |
+| M2048 | 15.38 (15.39) | 15.03 (15.04) | 6.96 (6.96) | 5.20 (5.20) |
+| L3 | 12.93 (12.97) | 10.50 (11.00) | 8.28 (8.28) | 6.80 (6.80) |
+| L3+S | 14.51 (14.57) | 10.31 (10.31) | 12.08 (12.10) | 8.61 (8.61) |
+| L4 | 15.33 (15.33) | 11.50 (12.00) | 8.27 (8.29) | 6.50 (7.25) |
+| GC40 | 14.36 (14.37) | 12.22 (12.22) | 5.21 (5.22) | 3.00 (3.00) |
+
+### at the report rate r11 (TBT = step deliveries) and saturation
+| arm | TTFT P50 | TTFT P99 | TBT P50 | TBT P99 | out tok/s | total tok/s | accept len | sat. out tok/s (rate) |
+|--|--:|--:|--:|--:|--:|--:|--:|--:|
+| B0 | 59 | 134 | 10.4 | 51.0 | 2736 | 24605 | — | 4689 (r20) |
+| B0+S | 64 | 147 | 11.5 | 53.2 | 2761 | 24832 | 2.58 | 4856 (r20) |
+| L1 | 160 | 322 | 12.6 | 20.7 | 2733 | 24578 | — | 4653 (r20) |
+| M2048 | 77 | 152 | 10.5 | 32.0 | 2735 | 24599 | — | 4641 (r20) |
+| L3 | 114 | 279 | 11.0 | 20.7 | 2735 | 24597 | — | 4647 (r20) |
+| L3+S | 120 | 287 | 11.9 | 23.8 | 2758 | 24806 | 2.54 | 4722 (r20) |
+| L4 | 107 | 272 | 11.0 | 22.0 | 2734 | 24591 | — | 4698 (r20) |
+| GC40 | 99 | 237 | 13.2 | 26.9 | 2720 | 24469 | — | 4561 (r20) |
+
+### trace identity (sha256 of rate, n, input_lens, output_lens; first 16 hex)
+  r1: OK 6f174f167d418a90
+  r2.5: OK 24a7a2cfc2aa9968
+  r5: OK 09f9eed6de64aaca
+  r8: OK d877b58a88d8e736
+  r11: OK 15cd75225c4e50f7
+  r12: OK b6803d6996d2f765
+  r13: OK a2253a9df1221d80
+  r14: OK 698e4354675d4f12
+  r15: OK 7fd516d15817fe6d
+  r16: OK ce2a833d033c722a
+  r18: OK 317bf7c26cf0ba8e
+  r20: OK 1decc81b41756361
+
+ladder_score rc=0
+ANCHOR B0 (a) v1@90 = 15.85: PASS [15.2, 16.0]
+ANCHOR L3 (a) v1@90 = 12.93: PASS [12.5, 13.4]
+ANCHOR L4 (a) v1@90 = 15.33: PASS [15.0, 15.8]
+L3 chunk decisions (batch > 64 tok): 0 of 5136  OK (L2==L3)
+
+[exited with code 0]

@@ -38,6 +38,8 @@
 | Sarathi P99 TBT ≤5·T_iter | pd_prio_go +46% | pd_prio_go +39% | pd_prio_go +84% | pd_prio_go +40% |
 | deadline k=3 @90% | PD+E3 +17% | PD+E3 +5% | PD+E3 +14% | PD+E3 +26% |
 
+> [!superseded] 2026-12-09：deadline k=3 這一列是在稀疏 rate 網格上內插得到的（883011：B0+S 只跑 1/2.5/5/8/17–21，PD+E3 跑 1/2.5/5/8/14…22，90% 交叉點落在 r8 之後的空檔）。同一支 `src/pd/ladder_score.py` 重算可重現原數字，所以不是計分器問題。密網格的 ladder rep1（996956）(a) 是 L3+S 12.08 對 B0+S 12.09＝**打平**。(b)(c)(d) 這一列同樣可能受稀疏網格影響，以 `pd/LADDER_RESULTS.md` 的三次重複為準。
+
 （勝者欄的 % 是勝者對第二名。）
 
 - **吞吐（v1）：** colocate 加 EAGLE3 在 (a)(b) 最強。長 prompt 的 (c) 是 PD+EAGLE3 與它打平。不加 spec 時，PD 只在 (c) 贏 colocate（+6.9%）。

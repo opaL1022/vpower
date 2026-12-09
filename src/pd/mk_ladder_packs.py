@@ -85,6 +85,12 @@ write("pack_lad_x1.lst", [line(wl, "SEMI", f"ladx1{wl}") for wl in "abc"] + [lin
       [line("d", "M1024", "ladx1d")])
 write("pack_lad_x2.lst", [line("d", x, "ladx2d") for x in ("MUX", "SEMI", "GC40", "L3c")] +
       [line("a", "B0+S", "ladx2a", ext=True)])   # A3: rep-1 catch-up of B0+S (a) on the extended grid (same traces as reps 2-3)
+# amendment A4 (12-09, user decision: n=1, reps 2-3 deferred): the remaining arms once each, in two 8-GPU jobs. rep2 (a) 997141 already
+# covers M1024 (a), L4+S (a) and B0+S (a) 22/24. (a) lines use the A3 extended grid (first 8 points identical to rep 1).
+write("pack_lad_y1.lst", [line(wl, "L4+S55", f"lady1{wl}") for wl in "bc"] + [line(wl, "M1024", f"lady1{wl}") for wl in "bc"] +
+      [line(wl, "MUX", f"lady1{wl}", ext=True) for wl in "abc"] + [line("a", "SEMI", "lady1a", ext=True)])
+write("pack_lad_y2.lst", [line("d", x, "lady2d") for x in ("L4+S55", "M1024", "MUX", "SEMI", "GC40", "L3c")] +
+      [line(wl, "SEMI", f"lady2{wl}") for wl in "bc"])
 # smoke (a): L1 at r8 / r14; L4+S at r8 / r14 / r16 (one full N=500 block with misses); L4+S pinned at Y1 (yield mechanics under EAGLE3)
 SG = 'LRATES="" LNREQ=300 RATES_a="8 14 16" NREQ=1000'
 sm = []

@@ -295,3 +295,16 @@
   - pack_lad_a2.lst 3885aefcfcbe34d1fa28c8d8d5cabddd
   - pack_lad_a3.lst 648ce8df014e76d760123747d4218486
   - pack_lad_x2.lst 07f2b4dcaebdd732d45acb2bfe24c206
+
+## 修正 A4（2026-12-09 09:5x；使用者決定：n=1，rep2、rep3 延後）
+
+- **n 改成 1**：每臂每 workload 先跑一次，之後再由使用者決定要不要補重複。原本 §7 的 n=3、rep2／rep3 全部延後（不刪，只是不投）。
+- rep2 (a) 997141 已在跑，照原樣跑完。它提供：L4+S (a)（pyhook55）、mixed1024 (a)、B0+S (a) 22／24（A3 延伸格點），以及 B0、B0+S、L1、L3、L3+S、L4 在 (a) 的第二次量測（臂對 GPU 已輪轉）。
+- **X1、X2 作廢**，改為 Y1、Y2 兩個 8 卡 job，涵蓋剩下的臂各一次：
+  - Y1：L4+S (b)(c)、mixed1024 (b)(c)、muxwise (a)(b)(c)、semi-PD npdmps50 (a)
+  - Y2：(d) 的 L4+S、mixed1024、muxwise、semi-PD、GC40、L3c；semi-PD (b)(c)
+  - B0+S (a) 的補跑取消（997141 已涵蓋）。
+- 臂字串、hook、常數全部不變；(a) 的行用 A3 延伸格點（前 8 點與 rep1 相同 trace）。Y 的每一行和先前已審過的 rep2／X1／X2 行只差 TAG 與 (a) 的格點。
+- 這些臂和 rep1 **不同 job、不同時間、不同節點可能**，報表逐臂註明來源 job。
+- --time 1:20（依實際 elapsed 計費，寬上限不加成本）。
+- pack md5：pack_lad_y1.lst 714f6737f64b7f260582e74b5ce6e4d3、pack_lad_y2.lst 1a6031fba06181b7512fd3d2dc6bf15f

@@ -137,7 +137,7 @@
 
 ### L1 對 L3 的 TTFT（prefill graph 這一階；協調者要求，同一份 raw；共同 rate）
 
-- v1 TTFT 門檻＝7.5×pinned mixed solo TTFT：(a) 7.5×36 = 270 ms、(b) 7.5×19 = 143 ms、(c) 7.5×146 ≈ 1,095 ms。L1 在 (b) 從 r2 起就超過門檻，所以 v1 判為 <2；graph 在短 prompt 上把 TTFT 降 2–3.5 倍，在 (c) 8192 token 上沒有差別（graph 只涵蓋小 bucket）。
+- v1 TTFT 門檻＝7.5×pinned mixed solo TTFT：(a) 7.5×36 = 270 ms、(b) 7.5×19 = 143 ms、(c) 7.5×146 ≈ 1,095 ms。L1 在 (b) 從 r2 起就超過門檻，所以 v1 判為 <2；graph 在短 prompt 上把 TTFT 降 2–3.5 倍，在 (c) 8192 token 上沒有差別（推論：長 prompt 的 launch 開銷相對計算可忽略，未另證）。
 
 | (b) rate | L1 TTFT P50／P99 (ms) | L3 TTFT P50／P99 (ms) | L1／L3 P50 |
 |--:|--:|--:|--:|

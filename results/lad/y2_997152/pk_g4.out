@@ -1,0 +1,64 @@
+==== jsrvm2: wl m lrates 1 2 3 4 rates 5 6.5 8 9.5 11 12.5 10:45:25
+== node 25a-hgpn020 2026-12-09T10:45:25+08:00 port 13060 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=m in=2048 out=256 arms=pdspread40_p256_v3 rates=5 6.5 8 9.5 11 12.5 nreq=600 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 45, 128.60 W, 1980 MHz, 0x0000000000000000
+== health2: 0,0x0000000000000001,42,81.02,1.384,1440,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+   60 s load clock 1440 MHz (record only)
+== decode-attention gate 10:46:36
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0005656108842231333, "max_rel_graph": 0.0005656108842231333, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0006793478387407959, "max_rel_graph": 0.0006793478387407959, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0006830600905232131, "max_rel_graph": 0.0006038647261448205, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 56,57,58,59,60,61,62,63 | client 64,65 ; triton 3.7.1
+== arm pdspread40_p256_v3 10:46:45 43, 0x0000000000000000
+   env: PYTHONPATH=/work/<user>/vp/pyhook41 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=/work/<user>/vp/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_LAYOUT=spread40 VP_PDMUX_SMIDS=1 VP_PDMUX_PGRAPH=1 VP_PGRAPH_GROUP=1 VP_PDMUX_LOG=/work/<user>/vp/lady2dm1_997152_g4/pdspread40_p256_v3.ctl.csv VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 VP_PD_ADAPT_LOG=/work/<user>/vp/lady2dm1_997152_g4/pdspread40_p256_v3.adapt.csv  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 13060 --mem-fraction-static 0.80 --context-length 9216 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path /work/<user>/vp/lady2dm1_997152_g4/pdmux40.yaml --cuda-graph-bs-prefill 128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3584 4096 4608 5120 6144 7168 8192 10240 12288 16384  --page-size 256    (taskset -c 56,57,58,59,60,61,62,63)
+   healthy=1 after ~222 s
+   pdspread40_p256_v3.warm uses prompt slice k0
+   pdspread40_p256_v3.warm rc=0 10:50:51 Output token throughput (tok/s)=2191.04 Median TTFT (ms)=2386.23 Median TPOT (ms)=17.80 P99 ITL (ms)=30.94 
+   kernel:       1 [vp_dec_attn] calls v3 1000 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] calls v3 1 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] installed mode v3
+   pdspread40_p256_v3.solo uses prompt slice k1
+   pdspread40_p256_v3.solo rc=0 10:52:27 Output token throughput (tok/s)=215.34 Median TTFT (ms)=22.00 Median TPOT (ms)=4.42 P99 ITL (ms)=5.04 
+   pdspread40_p256_v3.r1 uses prompt slice k2
+   pdspread40_p256_v3.r1 rc=0 10:57:27 Output token throughput (tok/s)=273.91 Median TTFT (ms)=30.30 Median TPOT (ms)=5.32 P99 ITL (ms)=10.27 
+   pdspread40_p256_v3.r2 uses prompt slice k3
+   pdspread40_p256_v3.r2 rc=0 11:00:39 Output token throughput (tok/s)=445.04 Median TTFT (ms)=31.82 Median TPOT (ms)=6.20 P99 ITL (ms)=12.98 
+   pdspread40_p256_v3.r3 uses prompt slice k4
+   pdspread40_p256_v3.r3 rc=0 11:02:42 Output token throughput (tok/s)=747.11 Median TTFT (ms)=35.52 Median TPOT (ms)=7.71 P99 ITL (ms)=16.07 
+   pdspread40_p256_v3.r4 uses prompt slice k5
+   pdspread40_p256_v3.r4 rc=0 11:04:21 Output token throughput (tok/s)=972.37 Median TTFT (ms)=39.35 Median TPOT (ms)=8.70 P99 ITL (ms)=18.82 
+   pdspread40_p256_v3.r5 uses prompt slice k6
+   pdspread40_p256_v3.r5 rc=0 11:06:45 Output token throughput (tok/s)=1255.82 Median TTFT (ms)=44.98 Median TPOT (ms)=10.23 P99 ITL (ms)=22.53 
+   pdspread40_p256_v3.r6.5 uses prompt slice k7
+   pdspread40_p256_v3.r6.5 rc=0 11:08:37 Output token throughput (tok/s)=1686.55 Median TTFT (ms)=46.15 Median TPOT (ms)=16.88 P99 ITL (ms)=28.22 
+   pdspread40_p256_v3.r8 uses prompt slice k8
+   pdspread40_p256_v3.r8 rc=0 11:10:14 Output token throughput (tok/s)=2040.07 Median TTFT (ms)=63.56 Median TPOT (ms)=19.35 P99 ITL (ms)=32.14 
+   pdspread40_p256_v3.r9.5 uses prompt slice k9
+   pdspread40_p256_v3.r9.5 rc=0 11:11:40 Output token throughput (tok/s)=2372.56 Median TTFT (ms)=117.92 Median TPOT (ms)=21.74 P99 ITL (ms)=35.31 
+   pdspread40_p256_v3.r11 uses prompt slice k10
+   pdspread40_p256_v3.r11 rc=0 11:12:57 Output token throughput (tok/s)=2763.03 Median TTFT (ms)=193.30 Median TPOT (ms)=24.37 P99 ITL (ms)=39.54 
+   pdspread40_p256_v3.r12.5 uses prompt slice k11
+   pdspread40_p256_v3.r12.5 rc=0 11:14:08 Output token throughput (tok/s)=3042.89 Median TTFT (ms)=219.93 Median TPOT (ms)=25.79 P99 ITL (ms)=40.99 
+   FileNotFoundError: [Errno 2] No such file or directory: '/work/<user>/vp/x3/x3_text_m.json'
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"3bbda28241fa46d1
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled (prefill worker thread) loop
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled (prefill worker thread) loop
+   log: [vp_pdmux] layout=spread40 requested (92,40) -> prefill 92 SMs groups [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], decode 40 SMs groups [0, 1, 2, 3, 4]
+   log: [vp_pdmux] prefill stream runs on 92 SMs: [10, 11, 12, 13, 14, 15, 26, 27, 28, 29, 30, 31, 42, 43, 44, 45, 46, 47, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91,
+== compare 11:14:18
+   r1    pdspread40_p256_v3       done=300 tpot_p50=5.32ms ttft_p50=30.3ms out_tok/s=274
+   r11   pdspread40_p256_v3       done=600 tpot_p50=24.37ms ttft_p50=193.3ms out_tok/s=2763
+   r2    pdspread40_p256_v3       done=300 tpot_p50=6.20ms ttft_p50=31.8ms out_tok/s=445
+   r3    pdspread40_p256_v3       done=300 tpot_p50=7.71ms ttft_p50=35.5ms out_tok/s=747
+   r4    pdspread40_p256_v3       done=300 tpot_p50=8.70ms ttft_p50=39.4ms out_tok/s=972
+   r5    pdspread40_p256_v3       done=600 tpot_p50=10.23ms ttft_p50=45.0ms out_tok/s=1256
+   r8    pdspread40_p256_v3       done=600 tpot_p50=19.35ms ttft_p50=63.6ms out_tok/s=2040
+   solo  pdspread40_p256_v3       done=64 tpot_p50=4.42ms ttft_p50=22.0ms out_tok/s=215
+   warm  pdspread40_p256_v3       done=64 tpot_p50=17.80ms ttft_p50=2386.2ms out_tok/s=2191
+30M	/work/<user>/vp/lady2dm1_997152_g4
+== done 2026-12-09T11:14:18+08:00
+==== jsrvm2 done 11:14:18

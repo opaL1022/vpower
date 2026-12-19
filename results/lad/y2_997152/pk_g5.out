@@ -1,0 +1,67 @@
+==== jsrvm2: wl m lrates 1 2 3 4 rates 5 6.5 8 9.5 11 12.5 10:45:25
+== node 25a-hgpn020 2026-12-09T10:45:25+08:00 port 13065 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=m in=2048 out=256 arms=pdpriogo_p256_v3_kE_kL_kI_kV4096_kX4_kC rates=5 6.5 8 9.5 11 12.5 nreq=600 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 45, 131.78 W, 1980 MHz, 0x0000000000000000
+== health2: 0,0x0000000000000001,42,81.00,1.394,1440,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+   60 s load clock 1440 MHz (record only)
+== decode-attention gate 10:46:35
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.000654450268484652, "max_rel_graph": 0.000654450268484652, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0006127451197244227, "max_rel_graph": 0.0006127451197244227, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0006756756920367479, "max_rel_graph": 0.0005733944708481431, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 66,67,68,69,70,71,72,73 | client 74,75 ; triton 3.7.1
+== arm pdpriogo_p256_v3_kE_kL_kI_kV4096_kX4_kC 10:46:44 44, 0x0000000000000000
+   env: PYTHONPATH=/work/<user>/vp/pyhook41 VP_PDMUX_FIX=1 VP_PDMUX_CTL=fixed VP_GC_LIB=/work/<user>/vp/vp_gc.so VP_PDMUX_ASYNC=1 VP_PDMUX_PRIO=1 VP_PDMUX_PGRAPH=1 VP_PDMUX_OVERLAP=1 VP_PDMUX_LOG=/work/<user>/vp/lady2dm1_997152_g5/pdpriogo_p256_v3_kE_kL_kI_kV4096_kX4_kC.ctl.csv VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 VP_PD_REUSECHK=1 VP_PD_ADAPT=4 VP_PD_PIPE=1 VP_PD_CHUNK=4096 VP_PD_FENCE=4 VP_PD_DEFER=1 VP_PD_ADAPT_LOG=/work/<user>/vp/lady2dm1_997152_g5/pdpriogo_p256_v3_kE_kL_kI_kV4096_kX4_kC.adapt.csv  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 13065 --mem-fraction-static 0.80 --context-length 9216 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size -1 --enable-pdmux --pdmux-config-path /work/<user>/vp/lady2dm1_997152_g5/pdmux.yaml --cuda-graph-bs-prefill 128 256 384 512 640 768 896 1024 1280 1536 1792 2048 2304 2560 2816 3072 3328 3584 3840 4096 4608 5120 5632 6144 6656 7168 7680 8192 8704 9216 9728 10240 10752 11264 11776 12288 12800 13312 13824 14336 14848 15360 15872 16384  --page-size 256    (taskset -c 66,67,68,69,70,71,72,73)
+   healthy=1 after ~156 s
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kX4_kC.warm uses prompt slice k0
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kX4_kC.warm rc=0 10:49:43 Output token throughput (tok/s)=2337.59 Median TTFT (ms)=2280.34 Median TPOT (ms)=17.06 P99 ITL (ms)=39.80 
+   kernel:       1 [vp_dec_attn] calls v3 1000 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] calls v3 1 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] installed mode v3
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kX4_kC.solo uses prompt slice k1
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kX4_kC.solo rc=0 10:51:04 Output token throughput (tok/s)=265.50 Median TTFT (ms)=19.66 Median TPOT (ms)=3.55 P99 ITL (ms)=3.93 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kX4_kC.r1 uses prompt slice k2
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kX4_kC.r1 rc=0 10:56:04 Output token throughput (tok/s)=274.17 Median TTFT (ms)=27.85 Median TPOT (ms)=4.26 P99 ITL (ms)=9.97 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kX4_kC.r2 uses prompt slice k3
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kX4_kC.r2 rc=0 10:59:17 Output token throughput (tok/s)=445.02 Median TTFT (ms)=29.47 Median TPOT (ms)=5.00 P99 ITL (ms)=12.44 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kX4_kC.r3 uses prompt slice k4
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kX4_kC.r3 rc=0 11:01:19 Output token throughput (tok/s)=748.71 Median TTFT (ms)=33.26 Median TPOT (ms)=6.29 P99 ITL (ms)=14.97 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kX4_kC.r4 uses prompt slice k5
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kX4_kC.r4 rc=0 11:02:58 Output token throughput (tok/s)=976.28 Median TTFT (ms)=35.73 Median TPOT (ms)=7.17 P99 ITL (ms)=16.17 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kX4_kC.r5 uses prompt slice k6
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kX4_kC.r5 rc=0 11:05:21 Output token throughput (tok/s)=1259.58 Median TTFT (ms)=42.80 Median TPOT (ms)=8.29 P99 ITL (ms)=18.54 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kX4_kC.r6.5 uses prompt slice k7
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kX4_kC.r6.5 rc=0 11:07:13 Output token throughput (tok/s)=1694.42 Median TTFT (ms)=59.40 Median TPOT (ms)=10.72 P99 ITL (ms)=30.80 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kX4_kC.r8 uses prompt slice k8
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kX4_kC.r8 rc=0 11:08:49 Output token throughput (tok/s)=2049.04 Median TTFT (ms)=101.91 Median TPOT (ms)=17.05 P99 ITL (ms)=32.98 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kX4_kC.r9.5 uses prompt slice k9
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kX4_kC.r9.5 rc=0 11:10:15 Output token throughput (tok/s)=2388.23 Median TTFT (ms)=190.57 Median TPOT (ms)=19.11 P99 ITL (ms)=34.17 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kX4_kC.r11 uses prompt slice k10
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kX4_kC.r11 rc=0 11:11:30 Output token throughput (tok/s)=2778.61 Median TTFT (ms)=261.83 Median TPOT (ms)=21.04 P99 ITL (ms)=35.65 
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kX4_kC.r12.5 uses prompt slice k11
+   pdpriogo_p256_v3_kE_kL_kI_kV4096_kX4_kC.r12.5 rc=0 11:12:42 Output token throughput (tok/s)=3068.01 Median TTFT (ms)=299.09 Median TPOT (ms)=21.83 P99 ITL (ms)=41.43 
+   FileNotFoundError: [Errno 2] No such file or directory: '/work/<user>/vp/x3/x3_text_m.json'
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"3e5cf20251ef46b1
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   yields: [vp_pdmux] prefill launches 4200 boosted 0 decode yields 0 chunk batches 970 parks 0 pipelined mid chunks 428 adaptive on/off 0/0 batches formed chunk-mode/whole-mode 3994/206 fences 3268293 req-pool reuse hits 0 (step still running; reuse after the step finis
+   yields: [vp_pdmux] prefill launches 4400 boosted 0 decode yields 0 chunk batches 1062 parks 0 pipelined mid chunks 434 adaptive on/off 0/0 batches formed chunk-mode/whole-mode 4189/211 fences 3463215 req-pool reuse hits 0 (step still running; reuse after the step fini
+   yields: [vp_pdmux] prefill launches 4600 boosted 0 decode yields 0 chunk batches 1162 parks 0 pipelined mid chunks 436 adaptive on/off 0/0 batches formed chunk-mode/whole-mode 4387/213 fences 3463591 req-pool reuse hits 0 (step still running; reuse after the step fini
+   log: [vp_pdmux] pdmux 'not compatible with overlap schedule' assertion removed
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled loop WITH decode-side overlap
+   log: [vp_pdmux] Scheduler.enable_overlap is thread-aware (prefill worker threads see False)
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] event_loop_pdmux replaced by the decoupled loop WITH decode-side overlap
+== compare 11:12:52
+   r1    pdpriogo_p256_v3_kE_kL_kI_kV4096_kX4_kC done=300 tpot_p50=4.26ms ttft_p50=27.9ms out_tok/s=274
+   r11   pdpriogo_p256_v3_kE_kL_kI_kV4096_kX4_kC done=600 tpot_p50=21.04ms ttft_p50=261.8ms out_tok/s=2779
+   r2    pdpriogo_p256_v3_kE_kL_kI_kV4096_kX4_kC done=300 tpot_p50=5.00ms ttft_p50=29.5ms out_tok/s=445
+   r3    pdpriogo_p256_v3_kE_kL_kI_kV4096_kX4_kC done=300 tpot_p50=6.29ms ttft_p50=33.3ms out_tok/s=749
+   r4    pdpriogo_p256_v3_kE_kL_kI_kV4096_kX4_kC done=300 tpot_p50=7.17ms ttft_p50=35.7ms out_tok/s=976
+   r5    pdpriogo_p256_v3_kE_kL_kI_kV4096_kX4_kC done=600 tpot_p50=8.29ms ttft_p50=42.8ms out_tok/s=1260
+   r8    pdpriogo_p256_v3_kE_kL_kI_kV4096_kX4_kC done=600 tpot_p50=17.05ms ttft_p50=101.9ms out_tok/s=2049
+   solo  pdpriogo_p256_v3_kE_kL_kI_kV4096_kX4_kC done=64 tpot_p50=3.55ms ttft_p50=19.7ms out_tok/s=265
+   warm  pdpriogo_p256_v3_kE_kL_kI_kV4096_kX4_kC done=64 tpot_p50=17.06ms ttft_p50=2280.3ms out_tok/s=2338
+31M	/work/<user>/vp/lady2dm1_997152_g5
+== done 2026-12-09T11:12:52+08:00
+==== jsrvm2 done 11:12:52

@@ -1,0 +1,51 @@
+== 25a-hgpn005 2026-12-19T10:06:07+08:00 cpus 17,19,20,21,22,73,75,76 77,78
+built in /work/<user>/vpr/work/build
+  wrote x3_pool_m_k13.json sha256 28277517e8ab0a2c
+  wrote x3_pool_m_k14.json sha256 62b24a530afb5d5f
+  wrote x3_pool_m_k15.json sha256 26605ad64cf64744
+m: every existing slice matches the rule
+prompts in /work/<user>/vpr/work/prompts
+== prompts done 2026-12-19T10:08:37+08:00
+prompt slices vs the recorded campaign: identical 64 different 0
+waiting for the server (model load + CUDA graph capture; log: /work/<user>/vpr/work/out/L4S_a/server.log)
+  warm: Output token throughput (tok/s): 2246.45 |Median TTFT (ms): 2853.05 |Median TPOT (ms): 10.52 |P99 ITL (ms): 79.16 
+  solo: Output token throughput (tok/s): 426.46 |Median TTFT (ms): 47.01 |Median TPOT (ms): 2.02 |P99 ITL (ms): 5.46 
+   controller SLO (reference solo 972794_g0_mixed_a.solo.json): TTFT 273 ms TPOT 27.0 ms per length 2045: 273, 2046: 273, 2047: 273
+  r8: Output token throughput (tok/s): 2015.49 |Median TTFT (ms): 85.79 |Median TPOT (ms): 4.35 |P99 ITL (ms): 16.94 
+  r14: Output token throughput (tok/s): 3668.33 |Median TTFT (ms): 162.21 |Median TPOT (ms): 6.87 |P99 ITL (ms): 25.48 
+  r16: Output token throughput (tok/s): 4101.25 |Median TTFT (ms): 141.75 |Median TPOT (ms): 8.86 |P99 ITL (ms): 44.48 
+      4 [vp_bwa] installed (pyhook41 loaded from /work/<user>/vpr/repo/src/pyhook55/ph41y.py)
+      1 [vp_bwa] SLO from reference solo 972794_g0_mixed_a.solo.json: TPOT 27.0 ms, TTFT 273 ms, per length [(2045, 273), (2046, 273), (2047, 273)]
+      1 [vp_dec_attn] installed mode v3 v6 max SM 64 v6 cfg 1402 flags 1 (BLOCK_N 128, warps 4, stages 2, min bs 32)
+results: /work/<user>/vpr/work/out/L4S_a
+== L4S rc=0 2026-12-19T10:19:54+08:00
+waiting for the server (model load + CUDA graph capture; log: /work/<user>/vpr/work/out/B0_a/server.log)
+  warm: Output token throughput (tok/s): 3324.25 |Median TTFT (ms): 1156.02 |Median TPOT (ms): 14.21 |P99 ITL (ms): 55.50 
+  solo: Output token throughput (tok/s): 267.49 |Median TTFT (ms): 36.49 |Median TPOT (ms): 3.61 |P99 ITL (ms): 3.72 
+  r8: Output token throughput (tok/s): 2009.44 |Median TTFT (ms): 53.52 |Median TPOT (ms): 11.01 |P99 ITL (ms): 33.33 
+  r14: Output token throughput (tok/s): 3603.29 |Median TTFT (ms): 79.18 |Median TPOT (ms): 19.02 |P99 ITL (ms): 56.11 
+  r16: Output token throughput (tok/s): 4021.71 |Median TTFT (ms): 89.38 |Median TPOT (ms): 22.95 |P99 ITL (ms): 61.04 
+      1 [vp_dec_attn] installed mode v3 v6 max SM 64 v6 cfg 1402 flags 1 (BLOCK_N 128, warps 4, stages 2, min bs 32)
+results: /work/<user>/vpr/work/out/B0_a
+== B0 rc=0 2026-12-19T10:28:40+08:00
+## ladder score: workload (a), ref pinned = 972794_g0_mixed_a.solo.json; brackets = same-job B0 solo as ref
+  v1 k = 7.5
+  TBT mode: step (merged deliveries)
+  ref: TPOT_solo = T_iter = 3.60 ms; TTFT_solo at L = 2045: 36 ms, 2046: 36 ms, 2047: 36 ms
+
+| arm | v1 @90 | v1 @99 | deadline k=3 @90 | deadline k=3 @99 | joint @90 | joint @99 | Sarathi p90 TBT<=5Ti | Sarathi p99 TBT<=5Ti |
+|--|--:|--:|--:|--:|--:|--:|--:|--:|
+| B0 | 14.88 (14.89) | 14.09 (14.09) | <8 (<8) | <8 (<8) | <8 (<8) | <8 (<8) | 11.00 (11.00) | <8 (<8) |
+| L4S | >=16 (>=16) | 8.55 (8.55) | 9.96 (9.99) | 8.04 (8.04) | <8 (<8) | <8 (<8) | 11.00 (11.00) | <8 (<8) |
+
+### at the report rate r14 (TBT = step deliveries) and saturation
+| arm | TTFT P50 | TTFT P99 | TBT P50 | TBT P99 | out tok/s | total tok/s | accept len | sat. out tok/s (rate) |
+|--|--:|--:|--:|--:|--:|--:|--:|--:|
+| B0 | 79 | 178 | 13.3 | 56.1 | 3603 | 32410 | — | 4022 (r16) |
+| L4S | 162 | 364 | 17.9 | 30.6 | 3668 | 32995 | 2.50 | 4101 (r16) |
+
+### trace identity (sha256 of rate, n, input_lens, output_lens; first 16 hex)
+  r8: OK a38d43970675014c
+  r14: OK 6a56faa95a9f5543
+  r16: OK f935112d3d341fe0
+== done 2026-12-19T10:28:46+08:00

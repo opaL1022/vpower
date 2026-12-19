@@ -1,0 +1,56 @@
+==== jsrvm2: wl c lrates 0.5 1 1.75 rates 3 3.5 4 4.5 5 10:07:55
+== node 25a-hgpn020 2026-12-09T10:07:55+08:00 port 13050 model /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 wl=c in=8192 out=256 arms=muxwise_p256_v3 rates=3 3.5 4 4.5 5 nreq=400 moecfg=/work/<user>/vp/moecfg_tuned
+NVIDIA H200, 44, 127.21 W, 1980 MHz, 0x0000000000000000
+== health2: 0,0x0000000000000001,42,80.96,1.382,1455,0x0000000000000004  (idx,reasons,temp,power,gemm_ms,load_mhz,load_reasons)  ref_ms 1.394
+   60 s load clock 1455 MHz (record only)
+== decode-attention gate 10:09:05
+   {"bs": 1, "max_rel_eager": 0.0, "max_rel_graph": 0.0, "nan": false}
+   {"bs": 7, "max_rel_eager": 0.0006097560981288552, "max_rel_graph": 0.0006097560981288552, "nan": false}
+   {"bs": 64, "max_rel_eager": 0.0006983240018598735, "max_rel_graph": 0.0006983240018598735, "nan": false}
+   {"bs": 128, "max_rel_eager": 0.0010245901066809893, "max_rel_graph": 0.0005122950533404946, "nan": false}
+   DECATTN_TEST PASS
+   cpus: server 76,77,78,79,80,81,82,83 | client 84,85 ; triton 3.7.1
+== arm muxwise_p256_v3 10:09:14 42, 0x0000000000000000
+   env: PYTHONPATH=/work/<user>/vp/pyhook41 VP_PDMUX_FIX=1 VP_GC_LIB=/work/<user>/vp/vp_gc.so VP_PDMUX_SMIDS=1 VP_DEC_ATTN=v3 VP_DEC_ATTN_LOG=1 VP_PD_ADAPT_LOG=/work/<user>/vp/lady1cc1_997151_g6/muxwise_p256_v3.adapt.csv  args: --model-path /work/<user>/models/Qwen3-30B-A3B-Instruct-2507-FP8 --host 127.0.0.1 --port 13050 --mem-fraction-static 0.80 --context-length 9216 --max-running-requests 256 --disable-radix-cache --chunked-prefill-size -1 --disable-overlap-schedule --enable-pdmux --pdmux-config-path /work/<user>/vp/lady1cc1_997151_g6/muxwise.yaml --sm-group-num 8  --page-size 256    (taskset -c 76,77,78,79,80,81,82,83)
+   healthy=1 after ~249 s
+   muxwise_p256_v3.warm uses prompt slice k0
+   muxwise_p256_v3.warm rc=0 10:13:59 Output token throughput (tok/s)=922.47 Median TTFT (ms)=6807.42 Median TPOT (ms)=33.39 P99 ITL (ms)=47.95 
+   kernel:       1 [vp_dec_attn] calls v3 1000 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] calls v3 1 v6 0 fa3 fallbacks 0
+   kernel:       1 [vp_dec_attn] installed mode v3
+   muxwise_p256_v3.solo uses prompt slice k1
+   muxwise_p256_v3.solo rc=0 10:15:42 Output token throughput (tok/s)=195.14 Median TTFT (ms)=139.85 Median TPOT (ms)=4.59 P99 ITL (ms)=5.02 
+   muxwise_p256_v3.r0.5 uses prompt slice k2
+   muxwise_p256_v3.r0.5 rc=0 10:20:21 Output token throughput (tok/s)=148.79 Median TTFT (ms)=169.28 Median TPOT (ms)=5.36 P99 ITL (ms)=15.32 
+   muxwise_p256_v3.r1 uses prompt slice k3
+   muxwise_p256_v3.r1 rc=0 10:23:21 Output token throughput (tok/s)=240.09 Median TTFT (ms)=174.12 Median TPOT (ms)=6.15 P99 ITL (ms)=23.33 
+   muxwise_p256_v3.r1.75 uses prompt slice k4
+   muxwise_p256_v3.r1.75 rc=0 10:25:05 Output token throughput (tok/s)=461.93 Median TTFT (ms)=186.69 Median TPOT (ms)=8.74 P99 ITL (ms)=30.38 
+   muxwise_p256_v3.r3 uses prompt slice k5
+   muxwise_p256_v3.r3 rc=0 10:27:43 Output token throughput (tok/s)=761.65 Median TTFT (ms)=424.28 Median TPOT (ms)=23.26 P99 ITL (ms)=48.03 
+   muxwise_p256_v3.r3.5 uses prompt slice k6
+   muxwise_p256_v3.r3.5 rc=0 10:29:59 Output token throughput (tok/s)=913.80 Median TTFT (ms)=739.85 Median TPOT (ms)=35.12 P99 ITL (ms)=53.08 
+   muxwise_p256_v3.r4 uses prompt slice k7
+   muxwise_p256_v3.r4 rc=0 10:32:10 Output token throughput (tok/s)=964.53 Median TTFT (ms)=1565.52 Median TPOT (ms)=38.28 P99 ITL (ms)=56.94 
+   muxwise_p256_v3.r4.5 uses prompt slice k8
+   muxwise_p256_v3.r4.5 rc=0 10:34:13 Output token throughput (tok/s)=1040.12 Median TTFT (ms)=4487.50 Median TPOT (ms)=40.04 P99 ITL (ms)=56.18 
+   muxwise_p256_v3.r5 uses prompt slice k9
+   muxwise_p256_v3.r5 rc=0 10:36:16 Output token throughput (tok/s)=1036.86 Median TTFT (ms)=12381.60 Median TPOT (ms)=40.12 P99 ITL (ms)=56.43 
+   lp_probe: 8 prompts -> /work/<user>/vp/lady1cc1_997151_g6/muxwise_p256_v3.lp.json
+   gen: {"text":" 2, 3, 5, 7, 11. What is the sum of the first five","output_ids":[220,17,11,220,18,11,220,20,11,220,22,11,220,16,16,13,3555,374,279,2629,315,279,1156,4236],"meta_info":{"id":"d056aea6f4c741e6
+   moecfg: Using MoE kernel config from /work/<user>/vp/moecfg_tuned/configs/triton_3_7_1/E=128
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+   log: [vp_pdmux] default spatial streams (112,20)
+   log: [vp_pdmux] prefill stream runs on 112 SMs: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 
+   log: [vp_pdmux] decode stream runs on 20 SMs: [76, 77, 90, 91, 104, 105, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131]
+   log: [vp_pdmux] default spatial streams (104,28)
+== compare 10:36:27
+   Traceback (most recent call last):
+     File "/work/<user>/vp/pd/x3_srv_cmp.py", line 13, in <module>
+       if j: print(f"{ph:5s} {a:24s} done={j.get('completed')} tpot_p50={j.get('median_tpot_ms', 0):.2f}ms ttft_p50={j.get('median_ttft_ms', 0):.1f}ms out_tok/s={j.get('output_throughput', 0):.0f}")
+                                           ^^^^^
+   AttributeError: 'list' object has no attribute 'get'
+16M	/work/<user>/vp/lady1cc1_997151_g6
+== done 2026-12-09T10:36:27+08:00
+==== jsrvm2 done 10:36:27

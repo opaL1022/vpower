@@ -1,0 +1,59 @@
+@S00Title
+這是我們的期末專題 vPower。
+在一張 H200 上，把 prefill 和 decode 分開排程。
+@S01Problem
+先看問題：SGLang 原版每一步，會把 prefill 切塊跟 decode 塞進同一批。
+長 prompt 一進來，decode 只能跟著等，token 之間的間隔一下子拉長。
+我們拆成兩條 stream：prefill 用低優先權，decode 用高優先權。
+一樣是同一張 GPU、也不切 SM，但 decode 的節奏不會被打斷。
+@S02Loop
+第一步是把排程迴圈拆開。
+有新的 prefill，就丟給另一個執行緒去跑。
+主迴圈自己只管 decode，一步接一步。
+prefill 跑完，再把那批 request 併進 decode。
+@S03Prio
+兩條 stream 用 CUDA 的優先權來分。
+prefill 拿最低、decode 拿最高，GPU 排 block 的時候會先排 decode。
+SM 兩邊都是整張卡，沒有切分區。
+@S04Fctx
+拆成兩個執行緒，馬上踩到第一個坑。
+SGLang 的 forward context 是全域變數，decode 一跑就把 prefill 的蓋掉。
+我們改成 threading.local，每個執行緒各一份。
+因為別的模組早就 import 了這些函式，所以直接換掉函式的 __code__。
+@S05Defer
+第二個坑在 KV cache。
+request 結束的時候，decode 那一步可能還在讀它的 KV。
+這時候馬上配給 prefill，就會被覆寫。
+所以釋放時先記一個 GPU event，等它完成才真的還回去。
+這樣 prefill 也不用去等 decode stream。
+@S06Pgraph
+prefill 原本是一層一層送 kernel，光 CPU 送 kernel 就要八十毫秒左右。
+我們把 prefill 也錄成 CUDA graph。
+它的輸入 buffer 和記憶體池要跟 decode 分開，不然並行時會互相覆寫。
+@S07Bwa
+BWA 決定 prefill 和 decode 要重疊多少。
+它看最近完成的 request：有幾個只有 TTFT 超標、幾個只有 TPOT 超標。
+哪一邊明顯比較多，就往那一邊調一格。
+門檻是 k 乘根號 n，免得被雜訊帶著跑。
+@S08Eagle
+開 EAGLE3 之後，控制器一直沒有啟動。
+追下去才發現，prefill 改走 forward_batch_generation 這個入口。
+所以只在非主執行緒、而且是 extend batch 的時候接過來。
+@S09Kernel
+最後是我們用 Triton 自己寫的 decode attention。
+K 和 V 用 TMA 直接從 paged KV cache 讀進來。
+接著做 online softmax。
+在 40 個 SM 上，從 FA3 的 217 微秒降到 159 微秒。
+@LIVE
+@S11Results
+正式實驗跑了四種負載，這是 90% 請求達標時的 goodput。
+我們比 SGLang 原版高兩到三成。
+不過看 99% 達標和 TBT 尾端，我們還是會輸；完整的表都在 repo 裡。
+@S12AI
+AI 的部分：方向和取捨是我們自己決定。
+Claude Code 幫忙寫程式、投 job、算分數、記錄。
+為了不要自己騙自己，計分規則在看結果之前就先定好。
+像 +17% 那個結果，後來發現是測試點太稀，就撤回了。
+@S13End
+程式碼和所有資料都在這個 repo。
+謝謝收看。

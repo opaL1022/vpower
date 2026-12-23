@@ -29,6 +29,11 @@ K=0; FAIL=0
 PIN=(); [ -n "${VP_CPUS_CLIENT:-}" ] && PIN=(taskset -c "$VP_CPUS_CLIENT")
 bench() {  # bench <name> <seed> <requests> <rate> [max concurrency]
   local f="$VP_OUT/$ARM.$1" mc=(); [ -n "${5:-}" ] && mc=(--max-concurrency "$5")
+  if [ -n "${VP_BARRIER:-}" ]; then   # demo only (off by default): start each phase together with the other arm(s)
+    touch "$VP_BARRIER/$ARM.$1"
+    local t0=$SECONDS
+    until [ $(ls "$VP_BARRIER" | grep -c "\.$1\$") -ge "${VP_BARRIER_N:-2}" ] || [ $((SECONDS - t0)) -ge "${VP_BARRIER_TIMEOUT:-900}" ]; do sleep 0.5; done
+  fi
   "${PIN[@]}" "$VP_PY" -m sglang.bench_serving --backend sglang --host 127.0.0.1 --port "$VP_PORT" --dataset-name sharegpt \
     --dataset-path "$PROMPTS/x3_pool_${POOL}_k$K.json" --sharegpt-output-len $OL --sharegpt-context-len $CTX \
     --num-prompts "$3" --request-rate "$4" "${mc[@]}" --seed "$2" --tokenizer "$VP_MODEL" --disable-tqdm \

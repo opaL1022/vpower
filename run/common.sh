@@ -4,6 +4,7 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 [ -f "$REPO/run/config.sh" ] && . "$REPO/run/config.sh"
 . "$REPO/run/config.example.sh"
 export PATH="${CUDA_HOME:-/usr/local/cuda}/bin:$PATH"
+case "$VP_PY" in */*) export PATH="$(dirname "$VP_PY"):$PATH" ;; esac   # tools of the same environment (SGLang JIT-compiles kernels with its ninja)
 BUILD="$VP_WORK/build"; PROMPTS="$VP_WORK/prompts"
 die() { echo "ERROR: $*" >&2; exit 1; }
 # workload -> input/output length, context length, prompt-file letter, controller SLO before the solo run, reference solo run

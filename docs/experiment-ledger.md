@@ -1195,3 +1195,25 @@ E2E／G it/s／平均 W：none 362、364、356／~354／~695；all（無人超�
   - sanitizer 在跑到並行之前，自己在主機端的 cuGraphLaunch 崩潰了，沒有派上用場。
   - 分區 48｜84 SM 時，並行 decode 慢 28%～39%：MoE 與 attention 各約 +30%，干擾來自記憶體系統。prefill 慢 19%～26%。
   - 整卡臂 (1) 有 1 個 token 的 argmax 與單跑不同，依關卡沒有量，待決定。
+
+## Demo 影片用：B0 與 L4S 並排實跑（2026-12-23；job 1104939，已投遞、結果待回填）
+
+- 目的：課程 demo 影片的實跑畫面。不是新實驗，不改任何正式數字。
+- 設定：nano4 一節點 2 張 H200，GPU 0 跑 B0、GPU 1 跑 L4S，同時進行；負載 (a)，rate 8／14／16，每點 1,000 個請求；rate 清單與 job 1067667 相同，所以請求序列相同。
+- 程式：本 repo `cdea442c` 的 `run/`、`src/`、`results/lad/ref`、`results/moecfg_tuned` 乾淨副本；job 腳本與設定在 nano4 的私有工作目錄（不進 repo）。
+- 啟動前檢查：`run/check_commands.py` 37 筆紀錄 0 差異；兩臂 `serve.sh --print` 正常。
+- 預估：約 20 分鐘、約 33 SU（--time 35 分，最壞約 58 SU）。
+- 1104939：COMPLETED 但 4 分 08 秒就停（billing 20，約 7 SU）。兩臂 server 都沒起來：SGLang 啟動時 JIT 編譯 kernel 找不到 `ninja`（在 venv 的 `bin/`，但 `run/` 只呼叫 `$VP_PY`，沒把該目錄加進 PATH）。修法：`run/common.sh` 把 `VP_PY` 所在目錄加進 PATH。
+- 重送 1104997（使用者同意）：設定相同，只差上述修正。
+- 結果：COMPLETED，elapsed 11:34，billing=20 ⇒ 約 19.3 SU（另 1104939 失敗約 7 SU）。trace 雜湊三個 rate 都 OK。
+  - 負載 (a)、rate 8／14／16（只有 3 個點，goodput 線性內插，n=1）：v1 k=7.5 @90 B0 14.88、L4S 15.77；@99 B0 14.09、L4S 8.97。
+  - r14：TTFT P50 B0 79／L4S 161 ms；TPOT 中位 18.90／6.74 ms；TBT P99（step）55.9／30.2 ms；accept len 2.51。
+  - 用途只是 demo 影片畫面；不取代 12-09 正式表（rate 網格較密）。
+- 12-23 晚重跑（影片 v2：畫面改用 SGLang 原生 log＋bench_serving＋nvidia-smi dmon 的 tmux 分割畫面；job 腳本只多加 `nvidia-smi dmon`）：
+  - 1105403：4 秒失敗（約 0.1 SU）。監看腳本先建了 `work/out/<arm>_a`，bench.sh 拒絕覆寫既有目錄。監看腳本改成只等待目錄出現。
+  - 1105458：COMPLETED，elapsed 11:16，billing=20 ⇒ 約 18.8 SU；trace 雜湊三個 rate 都 OK。v1 k=7.5 @90 B0 15.27、L4S ≥16（超出網格上緣）；@99 B0 14.13、L4S 8.98。r14：TTFT P50 76／158 ms，TBT P99（step）54.5／29.8 ms，bench_serving Median TPOT 18.42／6.64 ms、P99 ITL 54.48／24.78 ms。L4S 比 B0 晚約 2.5 分鐘開始測量（載入較久），兩臂不是同時刻跑同一個 rate。
+  - 與 1104997 一致（同 trace，差異在雜訊內）。
+- 12-23 深夜第三版（影片 v3）：負載 d、rate 8／9.5／11；run/bench.sh 加了預設關閉的同步點 `VP_BARRIER`（兩臂每個階段同時開始，逾時 900 秒；不設時行為不變，check_commands 37／37 一致）；probe.py 在每個 rate 開始 25 秒後對兩邊同時送同一個串流 chat 請求（temperature 0、max_tokens 320），每個 rate 多 1 個請求。
+  - 1105658：COMPLETED，elapsed 12:47，billing=20 ⇒ 約 21.3 SU；trace 雜湊三個 rate 都 OK；兩臂各階段開始時間相差 ≤1 秒。
+  - v1 k=7.5 @90：B0 <8、L4S 9.97（12-09 正式表 B0 8.20、L4S 10.82，同方向）。r9.5：bench_serving Median TPOT 19.47／6.74 ms、P99 ITL 79.02／35.61 ms、Median TTFT 54.73／83.20 ms。
+  - 串流探針完成時間（B0／L4S）：r8 5.8／4.0 s、r9.5 5.9／4.0 s、r11 7.4／6.0 s。兩臂輸出文字不完全相同（批次組成與浮點差異）。

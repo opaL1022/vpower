@@ -1217,3 +1217,79 @@ E2E／G it/s／平均 W：none 362、364、356／~354／~695；all（無人超�
   - 1105658：COMPLETED，elapsed 12:47，billing=20 ⇒ 約 21.3 SU；trace 雜湊三個 rate 都 OK；兩臂各階段開始時間相差 ≤1 秒。
   - v1 k=7.5 @90：B0 <8、L4S 9.97（12-09 正式表 B0 8.20、L4S 10.82，同方向）。r9.5：bench_serving Median TPOT 19.47／6.74 ms、P99 ITL 79.02／35.61 ms、Median TTFT 54.73／83.20 ms。
   - 串流探針完成時間（B0／L4S）：r8 5.8／4.0 s、r9.5 5.9／4.0 s、r11 7.4／6.0 s。兩臂輸出文字不完全相同（批次組成與浮點差異）。
+
+## 換 prefill MoE 的 smem 佔用，讓 decode block 同時駐留（2026-12-27；job 1135025，負結果）
+
+- **結論：不值得跑 serving。** 5 個替代設定在 4 格（T × bs）裡沒有一格贏現行設定；三個 80 KB 設定 4 格全輸。
+- 起因：現行 prefill MoE 每 SM 3 個 72 KB block，只剩約 11 KB smem，decode MoE（54 KB）進不來。想知道縮小或改變 prefill 的佔用，能不能讓兩邊同時駐留。
+- 做法：不改 kernel，只換 prefill `fused_moe` 的 Triton 設定。每 block smem＝`num_stages × BLOCK_K × (BLOCK_M + BLOCK_N)`，和 ncu 相符（C80a 多 1 KB）。單層連續滿載 microbench，harness 沿用 `bwattr.py`。
+- 檔案：判準 `docs/smem-footprint-prereg.md`；程式 `src/pd/smemfit.py`、`smemfit_an.py`、`smemfit_pairs.py`、`jobs/smemfit.job.sh`；資料 `results/smemfit/1135025/`。
+- 執行：hgpn003，COMPLETED，5:29，billing 2 ⇒ 約 0.91 SU；3 個 rep 都完整。prefill 輸出和 C72 比，相對誤差 ≤ 1.6e-4。
+- 判準在送出前寫好（檔案時間 02:05，送出 02:08），但**當時沒有先 commit**，和本 repo 的慣例不同。`smemfit.py`、`smemfit_an.py`、job 腳本和 job 內的副本 md5 相同。`smemfit_pairs.py` 是跑完才寫的。
+
+### 主表（3 rep 中位數；J＝T_v＋T_l，1.0＝輪流跑）
+
+| 設定 | BM／BN／stages | 每 block | 每 SM | prefill 單跑（2048／8192） | J：2048 bs32 | 2048 bs128 | 8192 bs32 | 8192 bs128 |
+|--|--|--:|--:|--|--:|--:|--:|--:|
+| C72（現行） | 64／128／3 | 72 KB | 3 | 1.000／1.000 | 1.096 | 1.049 | 1.052 | 1.036 |
+| C48 | 64／128／2 | 48 KB | 3 | 0.910／0.948 | 1.045 | 1.018 | 1.012 | 1.001 |
+| C96（對照） | 64／128／4 | 96 KB | 2 | 0.966／0.972 | 1.077 | 1.037 | 1.041 | 1.020 |
+| C80a | 64／256／2 | 81 KB | 2 | 0.708／0.768 | 0.895 | 0.915 | 0.864 | 0.875 |
+| C80b | 64／64／5 | 80 KB | 2 | 0.825／0.838 | 0.975 | 0.963 | 0.920 | 0.926 |
+| C80c | 32／128／4 | 80 KB | 2 | 0.817／0.805 | 0.972 | 0.961 | 0.890 | 0.906 |
+| C72＋duty 0.85 | 同 C72 | 72 KB | 3 | — | 1.094 | 1.045 | 1.061 | 1.033 |
+
+### 為什麼沒用
+
+1. **C48：卡在暫存器，不是 smem。【已證，ncu】** C72 和 C48 都用 165 個暫存器（配置 168）× 128 執行緒 × 3 個 block＝64,512，佔每 SM 65,536 的 98%。縮到 48 KB 空出約 83 KB smem，decode 還是沒有暫存器可用。
+   - 判準檔預測「每 SM 4 個，空位被 prefill 自己填滿」，**這個預測是錯的**，實際仍是 3 個。
+   - 混淆：Triton 只對 > 48 KB 的 kernel 設大 smem 偏好（`pd/MEASURE.md`「真實 serving kernel 的 smem／carveout 設定」），所以 C48 可能連 carveout 偏好也變了。
+2. **C80b／C80c：放得下，但 prefill 慢 16～20%。【已證】** 靜態容量算起來 decode MoE 8／8 都放得下。沒有直接量到兩邊的 block 真的同時在一個 SM 上。
+   - C80a 每 thread 用 255 個暫存器，2 個 block 就用滿，decode 放不下。
+3. **機制判準不成立。** decode MoE 完全落在 prefill MoE 期間的損失（中位數）：
+
+   | 設定 | 2048 bs32 | 2048 bs128 | 8192 bs32 | 8192 bs128 |
+   |--|--:|--:|--:|--:|
+   | C72 | 0.196 | 0.168 | 0.242 | 0.222 |
+   | C96 | 0.160 | 0.143 | 0.210 | 0.196 |
+   | C80b | 0.160 | 0.133 | 0.213 | 0.180 |
+   | C80c | 0.154 | 0.131 | 0.209 | 0.176 |
+
+   - bs128 是乾淨的對照（C96 旁邊放不下 54 KB）：C96 已拿到 C80b／C80c 降幅的 57～71%。所以好處多半來自 prefill block 變少，不是 decode 放得下。
+   - bs32 的對照不乾淨：decode 的 up 只要 30 KB，C96 剩的 35 KB 放得下。這是設計時漏掉的。
+4. 和 970823「施壓者 CTA 減半，受害者變快但 J 下降」同方向。
+
+### 事後拆解（不在判準內）：decode 多花的時間在哪一段
+
+`smemfit_pairs.py`，C72，每個 decode 層比單跑多出的 µs：
+
+| 格 | G1（qkv） | ATT（FA3） | G2（o_proj 段） | MoE | 合計 | G2 佔比 | MoE 佔比 |
+|--|--:|--:|--:|--:|--:|--:|--:|
+| 2048 bs32 | 14 | 36 | 79 | 39 | 169 | 47% | 23% |
+| 2048 bs128 | 34 | 22 | 78 | 45 | 180 | 44% | 25% |
+| 8192 bs32 | 34 | 15 | 364 | 46 | 458 | 79% | 10% |
+| 8192 bs128 | 30 | 18 | 361 | 52 | 461 | 78% | 11% |
+
+- **【觀察】** G2 段單跑只有約 13 µs，和 prefill MoE 重疊時變成 7～17 倍。G2 段包含 fp8 量化、DeepGEMM、一個 copy 和時間戳，沒有再細分是哪一個在等。
+- **【觀察】** serving 也不是 MoE 為主：attention＋GEMM 佔 kernel 拉長量六成以上，decode MoE 約四分之一（`pd/MEASURE.md`「decode 的上限」一節）。但那裡 fp8 GEMM 只有 ×1.57，所以本 microbench 的倍數不能搬到 serving。
+- **【推論，未驗證】** 兩個候選原因：
+  - decode 的 DeepGEMM 每 block 要 99～211 KB，要等 SM 上的 prefill block 走光才進得去；
+  - SM 的 carveout 要重設（971385、971459 量過 100～300 µs 的等待）。
+  - 反例：G1 的佔用一樣大，在 prefill MoE 下只有 2.5～2.9 倍，所以單看佔用大小解釋不了。
+
+### 功耗
+
+- 一起跑時 `sw_power_cap` 幾乎一直是真，約 700 W。prefill 單跑就已經封頂。
+- 時脈中位數：decode 單跑 1,974／1,980 MHz（bs32／128），prefill 單跑 1,712／1,562 MHz（2048／8192），一起跑 1,600～1,752 MHz。
+- decode 的時脈掉 11～19%，層速率掉 35～70%。所以在這個 harness 裡，時脈不是 decode 損失的主因。`clocks.sm` 在有 tensor 工作時約高估 9%。
+
+### 限制
+
+- 單一節點、單一行程。T＝2048 的絕對值在本 harness 會跨 job 跳動（`docs/bandwidth-attribution-and-direct-control.md` 5.3 之後各節），只看同一個 job 內的相對比較。
+- decode 路由是合成的：bs128 143 個 tile、bs32 96 個，真實約 185／137。
+- decode attention 用 FA3 page 1，不是 serving 的 v3／v6。沒有載模型，權重是隨機的；`SF_MODEL` 只需要一份 `config.json`（附在結果目錄）。
+
+### 下一步
+
+- 關閉「調 prefill MoE 的 smem／stages」這條線。重開條件：暫存器用量明顯變少、速度又不輸現行設定的 prefill MoE kernel。
+- 先查 G2 段是哪一個 kernel 在等、等什麼，再決定要不要改 decode 的 GEMM。

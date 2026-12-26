@@ -1,0 +1,58 @@
+decode alone us bs 32 {'G1': 10.4, 'ATT': 43.2, 'G2': 13.0, 'MOE': 130.1}
+decode alone us bs 128 {'G1': 11.3, 'ATT': 143.0, 'G2': 13.4, 'MOE': 164.7}
+
+T2048 bs32: extra us per decode layer, by decode segment
+  C72   {'G1': 14, 'ATT': 36, 'G2': 79, 'MOE': 39} total 169  MOE share 23%
+  C48   {'G1': 16, 'ATT': 36, 'G2': 92, 'MOE': 42} total 186  MOE share 22%
+  C96   {'G1': 10, 'ATT': 28, 'G2': 104, 'MOE': 33} total 176  MOE share 19%
+  C80b  {'G1': 8, 'ATT': 26, 'G2': 148, 'MOE': 34} total 215  MOE share 16%
+  C80c  {'G1': 8, 'ATT': 26, 'G2': 149, 'MOE': 31} total 214  MOE share 15%
+    slowdown of decode G1   when >=90% covered by prefill {'G1': '1.92x n9', 'ATT': '-', 'G2': '3.79x n8', 'MOE': '2.68x n2852'}
+    slowdown of decode ATT  when >=90% covered by prefill {'G1': '1.74x n2', 'ATT': '2.61x n4', 'G2': '2.34x n34', 'MOE': '1.41x n2854'}
+    slowdown of decode G2   when >=90% covered by prefill {'G1': '-', 'ATT': '5.69x n1', 'G2': '7.52x n1389', 'MOE': '6.92x n2878'}
+    slowdown of decode MOE  when >=90% covered by prefill {'G1': '-', 'ATT': '-', 'G2': '1.66x n8', 'MOE': '1.24x n2843'}
+
+T2048 bs128: extra us per decode layer, by decode segment
+  C72   {'G1': 34, 'ATT': 22, 'G2': 78, 'MOE': 45} total 180  MOE share 25%
+  C48   {'G1': 39, 'ATT': 22, 'G2': 88, 'MOE': 46} total 195  MOE share 24%
+  C96   {'G1': 28, 'ATT': 18, 'G2': 100, 'MOE': 40} total 186  MOE share 22%
+  C80b  {'G1': 21, 'ATT': 20, 'G2': 148, 'MOE': 38} total 226  MOE share 17%
+  C80c  {'G1': 24, 'ATT': 17, 'G2': 147, 'MOE': 37} total 224  MOE share 16%
+    slowdown of decode G1   when >=90% covered by prefill {'G1': '4.60x n4', 'ATT': '7.14x n57', 'G2': '5.48x n6', 'MOE': '2.90x n2206'}
+    slowdown of decode ATT  when >=90% covered by prefill {'G1': '1.33x n3', 'ATT': '-', 'G2': '1.50x n4', 'MOE': '1.14x n2211'}
+    slowdown of decode G2   when >=90% covered by prefill {'G1': '4.37x n1', 'ATT': '6.08x n1', 'G2': '7.23x n1090', 'MOE': '6.68x n2214'}
+    slowdown of decode MOE  when >=90% covered by prefill {'G1': '-', 'ATT': '-', 'G2': '1.53x n11', 'MOE': '1.20x n2200'}
+
+T8192 bs32: extra us per decode layer, by decode segment
+  C72   {'G1': 34, 'ATT': 15, 'G2': 364, 'MOE': 46} total 458  MOE share 10%
+  C48   {'G1': 31, 'ATT': 14, 'G2': 348, 'MOE': 72} total 466  MOE share 15%
+  C96   {'G1': 13, 'ATT': 11, 'G2': 249, 'MOE': 136} total 410  MOE share 33%
+  C80b  {'G1': 24, 'ATT': 9, 'G2': 474, 'MOE': 40} total 547  MOE share 7%
+  C80c  {'G1': 24, 'ATT': 10, 'G2': 492, 'MOE': 46} total 572  MOE share 8%
+    slowdown of decode G1   when >=90% covered by prefill {'G1': '-', 'ATT': '-', 'G2': '11.62x n600', 'MOE': '2.49x n2108'}
+    slowdown of decode ATT  when >=90% covered by prefill {'G1': '1.19x n3', 'ATT': '-', 'G2': '1.52x n247', 'MOE': '1.37x n1803'}
+    slowdown of decode G2   when >=90% covered by prefill {'G1': '11.73x n24', 'ATT': '-', 'G2': '-', 'MOE': '16.92x n2376'}
+    slowdown of decode MOE  when >=90% covered by prefill {'G1': '-', 'ATT': '7.96x n24', 'G2': '1.23x n423', 'MOE': '1.31x n2398'}
+
+T8192 bs128: extra us per decode layer, by decode segment
+  C72   {'G1': 30, 'ATT': 18, 'G2': 361, 'MOE': 52} total 461  MOE share 11%
+  C48   {'G1': 29, 'ATT': 17, 'G2': 390, 'MOE': 53} total 489  MOE share 11%
+  C96   {'G1': 21, 'ATT': 15, 'G2': 393, 'MOE': 46} total 474  MOE share 10%
+  C80b  {'G1': 16, 'ATT': 19, 'G2': 472, 'MOE': 48} total 555  MOE share 9%
+  C80c  {'G1': 17, 'ATT': 14, 'G2': 504, 'MOE': 46} total 580  MOE share 8%
+    slowdown of decode G1   when >=90% covered by prefill {'G1': '-', 'ATT': '1.05x n1', 'G2': '8.37x n500', 'MOE': '2.77x n1569'}
+    slowdown of decode ATT  when >=90% covered by prefill {'G1': '1.34x n28', 'ATT': '-', 'G2': '1.15x n95', 'MOE': '1.14x n1509'}
+    slowdown of decode G2   when >=90% covered by prefill {'G1': '8.84x n26', 'ATT': '68.54x n7', 'G2': '7.11x n5', 'MOE': '15.82x n1962'}
+    slowdown of decode MOE  when >=90% covered by prefill {'G1': '-', 'ATT': '6.22x n3', 'G2': '1.38x n422', 'MOE': '1.28x n1977'}
+
+power: W from the energy counter, mean clock, fraction of samples with sw_power_cap
+D|bs32             W 595 clk 1974 cap 0.43
+D|bs128            W 675 clk 1980 cap 0.00
+P2048:C72|alone    W 685 clk 1712 cap 1.00
+P2048:C80b|alone   W 686 clk 1847 cap 1.00
+P8192:C72|alone    W 680 clk 1562 cap 1.00
+P8192:C80b|alone   W 671 clk 1721 cap 1.00
+P2048:C72|bs32     W 670 clk 1752 cap 1.00
+P2048:C72|bs128    W 755 clk 1696 cap 1.00
+P8192:C72|bs32     W 681 clk 1611 cap 1.00
+P8192:C72|bs128    W 747 clk 1600 cap 1.00

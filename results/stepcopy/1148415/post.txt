@@ -1,0 +1,19 @@
+== p2048.sqlite: 209 steps, 19.30 ms per step = kernels 17.77 + waits 1.77 + stream idle (nothing issued) -0.24
+   prefill kernel time share: fused_moe 53%, small kernels 33%, DeepGEMM 7%, FA3 attention 6%
+   extra decode time (waits + slower kernels) per ms of prefill kernel time: fused_moe 0.31 (1.81 / 5.84 ms per step), small kernels 0.32 (1.15 / 3.61 ms per step), DeepGEMM 0.59 (0.47 / 0.80 ms per step), FA3 attention 0.89 (0.63 / 0.71 ms per step)
+   waits, ms / step, by the prefill kernel met     : FA3 attention 0.52, fused_moe 0.48, DeepGEMM 0.28, small kernels 0.26, no prefill kernel 0.22
+   waits, ms / step, by decode op                  : other small 0.67, norms 0.37, FP8 quant 0.25, router GEMM (nvjet) 0.19, MoE (fused_moe) 0.12, DeepGEMM qkv+o 0.11, attention (v3 / FA3) 0.06
+   slower kernels, ms / step, by the prefill kernel: fused_moe 1.32, small kernels 0.89, DeepGEMM 0.19, FA3 attention 0.11 (total 2.51; reference exists for 100% of kernel time)
+   slower kernels, ms / step, by decode op         : attention (v3 / FA3) 0.55, other small 0.47, MoE (fused_moe) 0.44, DeepGEMM qkv+o 0.37, FP8 quant 0.36, norms 0.28, router GEMM (nvjet) 0.05
+   single waits > 50 us: FA3 attention: 4.51 per step, mean 112 us, max 1854 us, together 0.50 ms / step, DeepGEMM: 1.95 per step, mean 88 us, max 164 us, together 0.17 ms / step, small kernels: 0.39 per step, mean 74 us, max 164 us, together 0.03 ms / step
+   other stream 49: 1.03 same-GPU memcpy per step, 632 B, start - API call mean 219.3 us, max 2401
+   other stream 29: 0.57 same-GPU memcpy per step, 24 B, start - API call mean 19155.8 us, max 260694
+== p8192.sqlite: 229 steps, 17.71 ms per step = kernels 13.60 + waits 4.03 + stream idle (nothing issued) 0.09
+   prefill kernel time share: fused_moe 47%, small kernels 26%, FA3 attention 21%, DeepGEMM 6%
+   extra decode time (waits + slower kernels) per ms of prefill kernel time: fused_moe 0.26 (1.47 / 5.71 ms per step), small kernels 0.34 (1.06 / 3.16 ms per step), FA3 attention 0.98 (2.52 / 2.58 ms per step), DeepGEMM 0.86 (0.63 / 0.74 ms per step)
+   waits, ms / step, by the prefill kernel met     : FA3 attention 2.33, DeepGEMM 0.58, fused_moe 0.44, small kernels 0.37, no prefill kernel 0.30
+   waits, ms / step, by decode op                  : other small 1.27, FP8 quant 1.05, norms 1.01, router GEMM (nvjet) 0.23, DeepGEMM qkv+o 0.18, attention (v3 / FA3) 0.17, MoE (fused_moe) 0.12
+   slower kernels, ms / step, by the prefill kernel: fused_moe 1.03, small kernels 0.69, FA3 attention 0.18, DeepGEMM 0.05 (total 1.96; reference exists for 100% of kernel time)
+   slower kernels, ms / step, by decode op         : other small 0.54, DeepGEMM qkv+o 0.38, FP8 quant 0.31, norms 0.27, MoE (fused_moe) 0.26, attention (v3 / FA3) 0.15, router GEMM (nvjet) 0.05
+   single waits > 50 us: FA3 attention: 1.79 per step, mean 1307 us, max 2002 us, together 2.33 ms / step, DeepGEMM: 3.60 per step, mean 160 us, max 298 us, together 0.57 ms / step, small kernels: 1.83 per step, mean 88 us, max 1860 us, together 0.16 ms / step
+   other stream 49: 1.03 same-GPU memcpy per step, 40 B, start - API call mean 816.9 us, max 4154

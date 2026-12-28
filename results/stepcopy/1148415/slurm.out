@@ -1,0 +1,89 @@
+   91cb061b19dcf0a75d8c462a6fe8777d  job.sh
+   1225447985aaa0e1dae773add46edd47  serve.sh
+   e7bfc4843ed3d60c27ce1eb92fb0d285  sitecustomize.py
+   b2538e075f8ef9a2f109f0e4a3715d3f  stepcopy_an.py
+   88548bd53810f22dea5f541f64fbe8f4  stepcopy_load.py
+   882d469c20895e76abf33d3a96b66e4b  step-copy-prereg.md
+== node 25a-hgpn015 2026-12-29T02:50:06+08:00 reasons 0x0000000000000001 repo 8d94ff05 dirty 0
+built in /home/<user>/vp/stepcopy/1148415/work/build
+== server ok=1 after 181 s
+      1 
+  0%|          | 0/36 [00:00<?, ?it/s]
+      1 
+Cap
+      1 
+Cap
+      2 [vp_dec_attn] fallback to FA3: bs<32
+      1 [vp_dec_attn] installed mode v3 v6 max SM 64 v6 cfg 1402 flags 1 (BLOCK_N 128, warps 4, stages 2, min bs 32)
+      1 [vp_pdmux] decoupled loop with SGLang overlap schedule on the decode side
+      2 [vp_pdmux] event_loop_pdmux replaced by the decoupled loop WITH decode-side overlap
+      1 [vp_pdmux] overlap PRIO streams: prefill 0, decode -3, boosted prefill none (VP_PF_BOOST=off)
+      2 [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+      1 [vp_pdmux] pdmux 'not compatible with overlap schedule' assertion removed
+      1 [vp_pdmux] prefill-share knobs: boost=off yield_k=0 trig=0
+      1 [vp_pdmux] priority sharing: 3 groups, prefill prio 0, decode prio -3, no SM partition
+== warm 02:53:10
+   warm rc=0 ok 48/48 in 12.6 s, median TTFT 8362.1 ms, TPOT 14.5 ms; first error None
+== p2048 2048 420 14 02:53:23
+   window p2048 stopped 02:53:48
+   p2048 rc=0 ok 420/420 in 32.1 s, median TTFT 254.6 ms, TPOT 19.3 ms; first error None
+== p8192 8192 120 4 02:53:55
+   window p8192 stopped 02:54:20
+   p8192 rc=0 ok 120/120 in 34.1 s, median TTFT 572.4 ms, TPOT 19.9 ms; first error None
+== server stopped 02:54:35; tracebacks 0
+== p2048 export rc=0 16M
+== p2048.sqlite: window 4.03 s, 244124 kernels, 1162 memcpys, api rows 54653, decode stream 16, prefill stream 29, 209 decode steps, 19.30 ms per step
+   decode fused_moe grid p10/p50/p90 1884/2640/5152; prefill grid p50 6128
+   prefill kernels cover 57% of the window
+   same-GPU memcpys per stream: {49: 215, 16: 209, 29: 119, 53: 24}
+   | op on the decode stream | where | n / step | dur us | wait us mean | p90 | wait ms / step | wait us, prefill running | not running | of the long waits (>50 us), start within 20 us of the end of the prefill kernel they met |
+   |--|--|--:|--:|--:|--:|--:|--:|--:|--:|
+   | memcpy D2D | eager | 1.00 | 1.7 | 3.3 | 5.0 | 0.003 | 4.9 | 1.6 | 1/1 |
+   | kernel_cutlass_kernel_flashinfernormkernelsfus | graph | 96.00 | 4.5 | 2.7 | 5.3 | 0.259 | 4.4 | 0.6 | 167/205 |
+   | per_token_group_quant_flat_kernel | graph | 192.00 | 3.7 | 1.3 | 0.3 | 0.246 | 2.2 | 0.2 | 266/420 |
+   | nvjet_sm90_tst_64x8_64x16_2x4_h_bz_TNT | graph | 48.00 | 6.3 | 3.7 | 11.9 | 0.179 | 6.3 | 0.6 | 19/24 |
+   | fused_moe_kernel | graph | 96.00 | 79.4 | 1.3 | 0.9 | 0.120 | 2.0 | 0.4 | 66/74 |
+   | sm90_fp8_gemm_1d2d_impl | graph | 96.00 | 12.2 | 1.2 | 3.2 | 0.112 | 2.1 | 0.1 | 36/41 |
+   | fused_qknorm_warp | graph | 48.00 | 4.7 | 2.3 | 8.0 | 0.109 | 3.9 | 0.2 | 133/149 |
+   | count_and_sort_expert_tokens_kernel | graph | 48.00 | 2.2 | 2.2 | 1.0 | 0.104 | 3.5 | 0.7 | 133/141 |
+   | vectorized_elementwise_kernel | graph | 48.00 | 1.3 | 2.1 | 2.2 | 0.100 | 3.4 | 0.5 | 47/70 |
+   | _router_triton_kernel | graph | 48.00 | 4.3 | 2.1 | 2.2 | 0.100 | 2.9 | 1.1 | 85/91 |
+   | moe_align_block_size_kernel | graph | 48.00 | 3.4 | 2.0 | 1.2 | 0.095 | 3.3 | 0.5 | 118/120 |
+   | moe_sum_reduce_kernel | graph | 48.00 | 5.2 | 1.9 | 0.5 | 0.091 | 3.2 | 0.3 | 38/44 |
+   | fused_rope_store_kernel | graph | 48.00 | 3.7 | 1.3 | 1.5 | 0.063 | 1.4 | 1.2 | 13/13 |
+   | _vp_dec_kernel | graph | 48.00 | 98.1 | 1.3 | 2.1 | 0.062 | 2.0 | 0.5 | 14/27 |
+   | elementwise_kernel | graph | 48.00 | 5.3 | 0.8 | 0.8 | 0.037 | 1.0 | 0.5 | 2/12 |
+   | vectorized_gather_kernel | graph | 1.00 | 3.0 | 17.4 | 9.9 | 0.017 | 28.3 | 5.2 | 0/4 |
+   | unrolled_elementwise_kernel | eager | 3.13 | 1.3 | 3.6 | 4.8 | 0.011 | 5.9 | 1.6 | 6/7 |
+   D2D sizes (bytes: n): {1284: 136, 1156: 54, 1028: 10, 1412: 9} | prefill kernel in front: {'sm90_fp8_gemm_1d2d_impl': 1}
+   TOTAL wait on the decode stream 1.769 ms / step (9.2%); eager ops 0.063; same-GPU memcpy 0.003 ms / step (0.02% of the step)
+   VERDICT CLOSED
+== p8192 export rc=0 16M
+== p8192.sqlite: window 4.05 s, 254425 kernels, 884 memcpys, api rows 35388, decode stream 16, prefill stream 29, 229 decode steps, 17.71 ms per step
+   decode fused_moe grid p10/p50/p90 1536/3072/4096; prefill grid p50 26100
+   prefill kernels cover 69% of the window
+   same-GPU memcpys per stream: {49: 235, 16: 229, 29: 43, 53: 5}
+   | op on the decode stream | where | n / step | dur us | wait us mean | p90 | wait ms / step | wait us, prefill running | not running | of the long waits (>50 us), start within 20 us of the end of the prefill kernel they met |
+   |--|--|--:|--:|--:|--:|--:|--:|--:|--:|
+   | memcpy D2D | eager | 1.00 | 2.1 | 13.0 | 5.4 | 0.013 | 19.3 | 2.8 | 3/8 |
+   | per_token_group_quant_flat_kernel | graph | 192.00 | 3.4 | 5.5 | 0.3 | 1.052 | 8.2 | 0.8 | 262/474 |
+   | kernel_cutlass_kernel_flashinfernormkernelsfus | graph | 96.00 | 5.2 | 6.7 | 6.1 | 0.647 | 9.9 | 1.3 | 153/179 |
+   | fused_qknorm_warp | graph | 48.00 | 3.8 | 7.4 | 9.2 | 0.355 | 11.4 | 0.7 | 86/152 |
+   | _moe_sum_reduce_kernel | graph | 48.00 | 4.1 | 4.8 | 0.1 | 0.229 | 6.9 | 1.1 | 78/133 |
+   | count_and_sort_expert_tokens_kernel | graph | 36.45 | 2.1 | 5.9 | 0.9 | 0.213 | 9.5 | 0.4 | 42/64 |
+   | vectorized_elementwise_kernel | graph | 48.00 | 1.4 | 3.9 | 2.1 | 0.185 | 5.5 | 1.1 | 60/171 |
+   | fused_rope_store_kernel | graph | 48.00 | 3.1 | 3.8 | 1.3 | 0.184 | 5.4 | 1.1 | 38/53 |
+   | sm90_fp8_gemm_1d2d_impl | graph | 96.00 | 11.5 | 1.9 | 1.5 | 0.181 | 2.9 | 0.2 | 27/63 |
+   | device_kernel | graph | 96.00 | 38.5 | 1.8 | 3.1 | 0.169 | 2.5 | 0.5 | 26/81 |
+   | fused_moe_kernel | graph | 96.00 | 53.8 | 1.3 | 0.2 | 0.121 | 1.9 | 0.2 | 52/105 |
+   | _router_triton_kernel | graph | 48.00 | 4.8 | 2.5 | 1.5 | 0.119 | 3.2 | 1.3 | 13/28 |
+   | nvjet_sm90_tst_64x8_64x16_2x2_h_bz_TNT | graph | 29.73 | 6.4 | 3.7 | 3.8 | 0.109 | 5.2 | 0.5 | 20/64 |
+   | moe_align_block_size_kernel | graph | 36.45 | 3.6 | 2.8 | 1.2 | 0.103 | 4.4 | 0.5 | 33/39 |
+   | elementwise_kernel | graph | 48.00 | 4.6 | 1.5 | 0.8 | 0.074 | 2.1 | 0.6 | 14/57 |
+   | nvjet_sm90_tst_8x64_64x16_4x1_v_bz_TNN | graph | 11.55 | 7.1 | 6.2 | 3.9 | 0.071 | 6.9 | 4.1 | 12/19 |
+   | vectorized_elementwise_kernel | eager | 2.14 | 2.0 | 12.9 | 5.3 | 0.028 | 14.3 | 8.5 | 6/9 |
+   D2D sizes (bytes: n): {260: 101, 132: 55, 196: 41, 388: 32} | prefill kernel in front: {'sm90_fp8_gemm_1d2d_impl': 4, 'fused_rope_store_kernel': 2, '': 1, 'device_kernel': 1}
+   TOTAL wait on the decode stream 4.026 ms / step (22.7%); eager ops 0.123; same-GPU memcpy 0.013 ms / step (0.07% of the step)
+   VERDICT CLOSED
+114M	/home/<user>/vp/stepcopy/1148415
+== done 2026-12-29T02:54:40+08:00

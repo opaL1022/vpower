@@ -1348,9 +1348,64 @@ E2E／G it/s／平均 W：none 362、364、356／~354／~695；all（無人超�
 
 - **T_v 受影響大，J 受影響小。** 8192 bs32 的 T_v 從 0.30 變 0.52，J 只從 1.06 變 1.09。等待的時間是讓給 prefill，不是憑空消失。
 - **`bwattr.py` 有同樣的 copy**（decode、prefill 都有），所以 `docs/bandwidth-attribution-and-direct-control.md` 裡 T＝8192 的 decode 損失絕對值很可能偏高。相對結論有沒有變，**沒有重驗**。
+> [!superseded] 2026-12-29 更正（job 1148415，見下一節）：下面這條推論不成立。實測每步的同卡 memcpy 只等 0.003～0.013 ms；`input_ids` 等 buffer 用的是一般 kernel。
+
 - **serving 可能也會遇到。【推論，沒有量】** SGLang 的 decode 每一步在重播 graph 前，會用同卡 `copy_` 更新 `input_ids`、`positions` 等 buffer（`decode_cuda_graph_runner.py`）。若此時 prefill MoE 在跑，每步可能多等一次。`pd/MEASURE.md` 估的每步 1.0～1.4 ms 只算 kernel 執行時間，不含這種等待。
 
 ### 下一步
 
+> 2026-12-29：第一點已量，結果是不用改，見下一節。
+
 - 在 serving 量 decode 每步開頭的 copy 等多久。若明顯，改成一般 kernel 做 copy，不用動模型 kernel。
 - 決定 bwattr 的 T＝8192 要不要在沒有 copy 的情況下重驗。
+
+## serving 的 decode 每步同卡 copy 會不會等 prefill（2026-12-29；job 1148415）
+
+- **結論（登記判準：關閉）：幾乎不等。** 每步只有 1 個同卡 memcpy，等 0.003 ms（2048 輸入）／0.013 ms（8192 輸入），遠低於 0.05 ms。和送出前的預測一致。
+- **上一節「serving 可能也會遇到」的推論不成立。** `input_ids` 等 buffer 走 `torch._foreach_copy_`，是一般 kernel，不是 memcpy。
+- **事後發現：每 1 ms 的 prefill 裡，傷 decode 最多的是 FA3 attention，不是 MoE。** 這也回答了 `pd/MEASURE.md` 閘門那節一直沒跑的「第 0 步」。
+- 檔案：判準 `docs/step-copy-prereg.md`（送出前 commit：`8d94ff05`）；程式 `src/pd/stepcopy_an.py`、`stepcopy_load.py`、`jobs/stepcopy.job.sh`；跑完才寫的 `stepcopy_post.py`、`stepcopy_s49.py`；資料 `results/stepcopy/1148415/`（trace 不進 repo）。
+- 執行：hgpn015，COMPLETED，4:35，billing 10 ⇒ 約 3.8 SU。L3 臂（pyhook41）、亂數權重、nsys 逐節點追蹤，兩段各 4 秒。
+- 有效條件都符合：209／229 個 decode 步，prefill 佔窗口 57%／69%，沒有 Traceback，請求全部完成。
+
+### 同卡 memcpy
+
+| 負載 | 每步幾個 | 每次等 | 每步等 | 每步時間 |
+|--|--:|--:|--:|--:|
+| 2048／256 @ 14 req/s | 1.00 | 3.3 µs | 0.003 ms | 19.30 ms |
+| 8192／256 @ 4 req/s | 1.00 | 13.0 µs | 0.013 ms | 17.71 ms |
+
+- 排程用的 stream 每步也有 1 個同卡 memcpy，它確實會等（平均 46／159 µs，最久 1.7 ms）。但 decode 的工作早就排在前面，沒有觀察到 decode 因此變慢（0.000 ms／步）。
+
+### 事後拆解（不在判準內）：decode 每步多花的時間來自哪一類 prefill kernel
+
+等待＝輪到它卻還不能開始的時間；變慢＝比同視窗內沒和 prefill 重疊的同形狀 kernel 多跑的時間。單位 ms／步。
+
+| 負載 | prefill kernel | 等待 | 變慢 | 合計 | 該類 prefill 時間 | **每 1 ms prefill 的傷害** |
+|--|--|--:|--:|--:|--:|--:|
+| 2048 | fused_moe | 0.48 | 1.32 | 1.81 | 5.84 | 0.31 |
+| 2048 | FA3 attention | 0.52 | 0.11 | 0.63 | 0.71 | **0.89** |
+| 2048 | DeepGEMM | 0.28 | 0.19 | 0.47 | 0.80 | 0.59 |
+| 2048 | 小 kernel | 0.26 | 0.89 | 1.15 | 3.61 | 0.32 |
+| 8192 | fused_moe | 0.44 | 1.03 | 1.47 | 5.71 | 0.26 |
+| 8192 | FA3 attention | 2.33 | 0.18 | 2.52 | 2.58 | **0.98** |
+| 8192 | DeepGEMM | 0.58 | 0.05 | 0.63 | 0.74 | 0.86 |
+| 8192 | 小 kernel | 0.37 | 0.69 | 1.06 | 3.16 | 0.34 |
+
+1. **FA3 每 1 ms 的傷害約是 MoE 的 3～4 倍。** 閘門那節登記的條件是「MoE 要 ≥ FA3 與 GEMM 的 2 倍才往下做」，這裡方向相反，所以只擋 MoE 的閘門擋錯對象。
+2. **傷害的方式不同。** FA3 讓 decode 完全停住：8192 時每步約 1.8 次、每次平均 1.3 ms、最久 2.0 ms。MoE 讓 decode 跑得慢一點，很少讓它停住。
+3. 停住的多半是 decode 的小 kernel（量化、norm），因為它們數量最多，剛好輪到誰就是誰。
+4. 和既有紀錄一致：FA3 prefill 是 persistent、grid 132，stream priority 不能搶占（`pd/MEASURE.md` M3，原本標為推測）。
+5. **若 FA3 能完全讓位，上限是每步省 0.6 ms（3%，2048）／2.5 ms（14%，8192）。** 這是上限，不是預期收益；prefill 也會因此變慢。
+
+### 限制
+
+- 亂數權重、兩段各 4 秒、只跑一次。nsys 逐節點追蹤會拉長步時間，絕對值不能和正式結果比。
+- 8192 負載的 decode 批次小，部分步低於 32，attention 會退回 FA3，和 v3 的行為不同。
+- 沒有 BWA、沒有 EAGLE3，不是最終系統 L4S。
+- 等待裡可能混有等其他 stream event 的時間；在 graph 外的 op 加上 graph 第一個 op，合計上限是 0.08／0.14 ms／步。
+
+### 下一步
+
+- 同卡 copy 這條線關閉。
+- 值得試的是讓 FA3 prefill 讓位：microbench 已經有兩種做法（`fa3vp` 的讓位版、切片，`pd/MEASURE.md` 893717、962527），但 `run/` 的系統裡沒有用到。先看長輸入的負載，那裡上限最大。

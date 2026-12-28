@@ -1,0 +1,94 @@
+   94cccb000ead76f7174873213d5fe544  fa3np_an.py
+   23cf3115cea53d2c05945939da97b9a0  fa3np_load.py
+   c58c56eba9c5937557917d19f75d209d  fa3-np-prereg.md
+   62cc90ece56b2421cd5370aad6df9a95  job.sh
+   1225447985aaa0e1dae773add46edd47  serve.sh
+   c4df5a53347fac90a11c1976b57d4b51  sitecustomize.py
+   fb1345716df4799eca22bf14777aace5  stepcopy_post.py
+   03f10549924cad470763ffdeeaf45fbc  fa3_B.so
+   21a467a2544aeef3faefbf982b3f24b1  fa3_N.so
+== node 25a-hgpn002 2026-12-29T03:16:19+08:00 reasons 0x0000000000000001 repo 636403cf dirty 0
+built in /home/<user>/vp/fa3np/1148567/work/build
+== server ok=1 after 142 s
+      1 [vp_fa3n] prefill FA3 switch installed (libs ['sgl_kernel.flash_attn', 'vp_fa3_B', 'vp_fa3_N'])
+      1 [vp_pdmux] decoupled loop with SGLang overlap schedule on the decode side
+      2 [vp_pdmux] event_loop_pdmux replaced by the decoupled loop WITH decode-side overlap
+      1 [vp_pdmux] overlap PRIO streams: prefill 0, decode -3, boosted prefill none (VP_PF_BOOST=off)
+      2 [vp_pdmux] patched SchedulerMultiplexMixin: missing attrs fall back to self.ps
+      1 [vp_pdmux] pdmux 'not compatible with overlap schedule' assertion removed
+      1 [vp_pdmux] prefill-share knobs: boost=off yield_k=0 trig=0
+      1 [vp_pdmux] priority sharing: 3 groups, prefill prio 0, decode prio -3, no SM partition
+      2 [vp_pdmux] Scheduler.enable_overlap is thread-aware (prefill worker threads see False)
+      1 [vp_pgraph] breakable prefill graph: private graph pool (0, 1)
+      1 [vp_pgraph] prefill calls: graph 0 eager 1 (last 6 tok)
+      1 [vp_pgraph] prefill graph captured on stream-group-0 prefill stream <torch.cuda.Stream device=cuda:0 cuda_stream=0x562e359f8f70> (sm_counts (132, 132))
+      2 [vp_pgraph] prefill graph: private (eager) logits, not the shared decode logits buffer
+      2 [vp_pgraph] sglang.srt.model_executor.input_buffers.share_input_buffer: prefill-runner buffers private
+== warm 03:18:45
+   03:18:48 warm_S       S    ok 12/12   2.4 s  TTFT p50 1120.9  TPOT p50 13.3 ms  prefill FA3 calls [576, 0, 0, 0]  
+   03:18:50 warm_B       B    ok 12/12   2.3 s  TTFT p50 1075.3  TPOT p50 13.1 ms  prefill FA3 calls [0, 336, 0, 0]  
+   03:18:53 warm_N       N    ok 12/12   2.3 s  TTFT p50 1100.8  TPOT p50 10.5 ms  prefill FA3 calls [0, 0, 336, 0]  
+   03:18:55 warm_M32     M32  ok 12/12   2.3 s  TTFT p50 1113.3  TPOT p50 10.0 ms  prefill FA3 calls [0, 0, 0, 336]  
+== ab 03:18:55
+   03:19:27 r0_S         S    ok 120/120  31.5 s  TTFT p50 509.7  TPOT p50 23.3 ms  prefill FA3 calls [3984, 0, 0, 0]  
+   03:20:00 r0_B         B    ok 120/120  31.6 s  TTFT p50 517.0  TPOT p50 23.6 ms  prefill FA3 calls [0, 3984, 0, 0]  
+   03:20:33 r0_N         N    ok 120/120  31.9 s  TTFT p50 1399.3  TPOT p50 20.7 ms  prefill FA3 calls [0, 0, 3264, 0]  
+   03:21:06 r0_M32       M32  ok 120/120  31.6 s  TTFT p50 732.0  TPOT p50 23.3 ms  prefill FA3 calls [0, 0, 0, 3648]  
+   03:21:40 r1_B         B    ok 120/120  32.4 s  TTFT p50 485.5  TPOT p50 21.3 ms  prefill FA3 calls [0, 3984, 0, 0]  
+   03:22:14 r1_N         N    ok 120/120  32.7 s  TTFT p50 1023.2  TPOT p50 20.0 ms  prefill FA3 calls [0, 0, 3408, 0]  
+   03:22:48 r1_M32       M32  ok 120/120  32.5 s  TTFT p50 558.2  TPOT p50 21.3 ms  prefill FA3 calls [0, 0, 0, 3744]  
+   03:23:22 r1_S         S    ok 120/120  32.5 s  TTFT p50 475.5  TPOT p50 21.1 ms  prefill FA3 calls [4032, 0, 0, 0]  
+   03:23:54 r2_N         N    ok 120/120  31.6 s  TTFT p50 2542.3  TPOT p50 20.8 ms  prefill FA3 calls [0, 0, 3120, 0]  
+   03:24:26 r2_M32       M32  ok 120/120  29.9 s  TTFT p50 1088.3  TPOT p50 25.2 ms  prefill FA3 calls [0, 0, 0, 3264]  
+   03:24:57 r2_S         S    ok 120/120  29.6 s  TTFT p50 739.9  TPOT p50 27.9 ms  prefill FA3 calls [3552, 0, 0, 0]  
+   03:25:28 r2_B         B    ok 120/120  29.7 s  TTFT p50 740.7  TPOT p50 28.0 ms  prefill FA3 calls [0, 3552, 0, 0]  
+   03:26:00 r3_M32       M32  ok 120/120  31.0 s  TTFT p50 605.9  TPOT p50 24.9 ms  prefill FA3 calls [0, 0, 0, 3792]  
+   03:26:32 r3_S         S    ok 120/120  30.9 s  TTFT p50 503.4  TPOT p50 25.6 ms  prefill FA3 calls [4032, 0, 0, 0]  
+   03:27:04 r3_B         B    ok 120/120  30.9 s  TTFT p50 507.9  TPOT p50 25.3 ms  prefill FA3 calls [0, 4032, 0, 0]  
+   03:27:38 r3_N         N    ok 120/120  31.9 s  TTFT p50 1111.6  TPOT p50 20.9 ms  prefill FA3 calls [0, 0, 3312, 0]  
+   ab rc=0
+== trace S 03:27:39
+   03:28:05 trace_S      S    ok 90/90  26.3 s  TTFT p50 386.0  TPOT p50 19.0 ms  prefill FA3 calls [3216, 0, 0, 0]  
+== trace N 03:28:05
+   03:28:32 trace_N      N    ok 90/90  26.4 s  TTFT p50 489.1  TPOT p50 16.8 ms  prefill FA3 calls [0, 0, 3072, 0]  
+== server stopped 03:28:37; tracebacks 0
+complete reps [0, 1, 2, 3]
+
+| arm | TPOT p50 | TPOT p99 | ITL p50 | ITL p99 | ITL max | TTFT p50 | TTFT p99 | block s |
+|--|--:|--:|--:|--:|--:|--:|--:|--:|
+| S | 24.48 | 32.42 | 21.36 | 39.91 | 53.75 | 507 | 1796 | 31.23 |
+| B | 24.44 | 32.23 | 21.26 | 40.06 | 53.07 | 512 | 1778 | 31.22 |
+| N | 20.73 | 21.02 | 20.84 | 22.84 | 35.47 | 1255 | 2668 | 31.85 |
+| M32 | 24.14 | 31.20 | 21.78 | 37.82 | 51.72 | 669 | 2071 | 31.28 |
+
+change against S, paired inside a rep: median [min, max] in %
+
+| arm | TPOT p50 | TPOT p99 | ITL p50 | ITL p99 | TTFT p50 | TTFT p99 |
+|--|--:|--:|--:|--:|--:|--:|
+| B | +0.7 [-1.2, +1.0] | -0.2 [-0.6, +0.6] | -0.6 [-0.7, -0.2] | +0.2 [-1.1, +1.4] | +1.2 [+0.1, +2.1] | -0.1 [-1.8, +0.3] |
+| N | -15.0 [-25.5, -5.5] | -35.2 [-37.0, -27.4] | -2.4 [-10.4, -0.3] | -42.5 [-44.5, -41.8] | +147.7 [+115.2, +243.6] | +43.4 [+29.2, +125.1] |
+| M32 | -1.3 [-9.4, +0.8] | -3.6 [-4.8, -2.2] | -0.2 [-9.5, +3.2] | -4.6 [-5.9, -4.2] | +32.0 [+17.4, +47.1] | +20.9 [+11.0, +32.1] |
+
+valid: True (all blocks complete and pure True, reps 4 >= 3, |B - S| TPOT +0.7% <= 2, TTFT +1.2% <= 5)
+VERDICT N: TRADE-OFF  TPOT p50 -15.0%, TTFT p50 +147.7%
+VERDICT M32: CLOSED  TPOT p50 -1.3%, TTFT p50 +32.0%
+== trace_S.sqlite: 210 steps, 19.35 ms per step = kernels 14.28 + waits 4.64 + stream idle (nothing issued) 0.44
+   prefill kernel time share: fused_moe 47%, small kernels 26%, FA3 attention 21%, DeepGEMM 6%
+   extra decode time (waits + slower kernels) per ms of prefill kernel time: fused_moe 0.30 (2.06 / 6.91 ms per step), small kernels 0.38 (1.44 / 3.77 ms per step), FA3 attention 0.98 (3.02 / 3.07 ms per step), DeepGEMM 0.86 (0.75 / 0.87 ms per step)
+   waits, ms / step, by the prefill kernel met     : FA3 attention 2.83, DeepGEMM 0.67, fused_moe 0.54, small kernels 0.43, no prefill kernel 0.16
+   waits, ms / step, by decode op                  : other small 1.83, FP8 quant 1.12, norms 0.89, attention (v3 / FA3) 0.22, router GEMM (nvjet) 0.21, MoE (fused_moe) 0.20, DeepGEMM qkv+o 0.17
+   slower kernels, ms / step, by the prefill kernel: fused_moe 1.51, small kernels 1.01, FA3 attention 0.19, DeepGEMM 0.07 (total 2.78; reference exists for 100% of kernel time)
+   slower kernels, ms / step, by decode op         : attention (v3 / FA3) 0.66, other small 0.60, MoE (fused_moe) 0.39, FP8 quant 0.39, DeepGEMM qkv+o 0.36, norms 0.31, router GEMM (nvjet) 0.05
+   single waits > 50 us: FA3 attention: 2.35 per step, mean 1205 us, max 1802 us, together 2.83 ms / step, DeepGEMM: 4.51 per step, mean 145 us, max 264 us, together 0.66 ms / step, small kernels: 1.99 per step, mean 87 us, max 1549 us, together 0.17 ms / step
+   other stream 49: 1.03 same-GPU memcpy per step, 88 B, start - API call mean 862.9 us, max 4247
+== trace_N.sqlite: 252 steps, 16.08 ms per step = kernels 13.74 + waits 2.18 + stream idle (nothing issued) 0.17
+   prefill kernel time share: fused_moe 43%, FA3 attention 28%, small kernels 23%, DeepGEMM 6%
+   extra decode time (waits + slower kernels) per ms of prefill kernel time: fused_moe 0.36 (1.96 / 5.40 ms per step), FA3 attention 0.53 (1.88 / 3.52 ms per step), small kernels 0.45 (1.32 / 2.96 ms per step), DeepGEMM 0.84 (0.59 / 0.71 ms per step)
+   waits, ms / step, by the prefill kernel met     : FA3 attention 0.72, DeepGEMM 0.52, fused_moe 0.44, small kernels 0.36, no prefill kernel 0.13
+   waits, ms / step, by decode op                  : other small 0.75, FP8 quant 0.46, norms 0.36, router GEMM (nvjet) 0.21, attention (v3 / FA3) 0.17, DeepGEMM qkv+o 0.12, MoE (fused_moe) 0.10
+   slower kernels, ms / step, by the prefill kernel: fused_moe 1.52, FA3 attention 1.15, small kernels 0.96, DeepGEMM 0.07 (total 3.70; reference exists for 100% of kernel time)
+   slower kernels, ms / step, by decode op         : MoE (fused_moe) 0.98, attention (v3 / FA3) 0.90, other small 0.56, DeepGEMM qkv+o 0.53, FP8 quant 0.40, norms 0.29, router GEMM (nvjet) 0.05
+   single waits > 50 us: DeepGEMM: 3.65 per step, mean 141 us, max 252 us, together 0.51 ms / step, small kernels: 1.64 per step, mean 84 us, max 251 us, together 0.14 ms / step, FA3 attention: 0.92 per step, mean 68 us, max 1897 us, together 0.06 ms / step
+   other stream 49: 1.04 same-GPU memcpy per step, 80 B, start - API call mean 784.2 us, max 3635
+120M	/home/<user>/vp/fa3np/1148567
+== done 2026-12-29T03:28:45+08:00

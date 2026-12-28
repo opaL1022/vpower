@@ -1,0 +1,16 @@
+median over reps
+| arm | e2e | e2e_mean | running | ttft_mean | tpot_mean | reqs_per_call | slo |
+| S | 6.77 | 6.47 | 22.62 | 640.72 | 23.08 | 2.87 | 63.75 |
+| B | 6.76 | 6.46 | 22.59 | 643.04 | 23.04 | 2.89 | 65.42 |
+| N | 6.26 | 5.99 | 17.72 | 1287.40 | 18.45 | 3.50 | 42.92 |
+| M32 | 6.83 | 6.45 | 21.87 | 802.74 | 22.35 | 3.12 | 67.50 |
+paired change against S, %, median [min, max]
+| B | +0.5 [-0.8, +1.1] | +0.4 [-0.9, +0.7] | +0.4 [-0.8, +0.8] | +0.2 [-1.5, +0.4] | +0.4 [-0.8, +0.7] |
+| N | -2.8 [-13.7, +1.7] | -6.6 [-9.8, -5.0] | -21.6 [-31.0, -15.5] | +117.9 [+66.4, +121.4] | -20.0 [-26.5, -15.0] |
+| M32 | +0.4 [-0.3, +2.0] | -0.3 [-1.1, +0.3] | -3.3 [-6.7, -3.1] | +26.1 [+19.0, +37.7] | -3.2 [-5.8, -3.0] |
+   gpu S: clock p50 1860 MHz, power p50 690 W, power-capped samples 94%
+   gpu B: clock p50 1845 MHz, power p50 690 W, power-capped samples 94%
+   gpu N: clock p50 1815 MHz, power p50 693 W, power-capped samples 98%
+   gpu M32: clock p50 1830 MHz, power p50 691 W, power-capped samples 95%
+   trace S: 523 prefill FA3 kernels, grid p50 132, duration mean 1.23 p50 1.55 max 1.94 ms; prefill kernels busy 76% of the window; prefill kernel time per FA3 call: FA3 1.23, all kernels 5.87 ms
+   trace N: 500 prefill FA3 kernels, grid p50 4096, duration mean 1.77 p50 2.16 max 2.68 ms; prefill kernels busy 80% of the window; prefill kernel time per FA3 call: FA3 1.77, all kernels 6.34 ms

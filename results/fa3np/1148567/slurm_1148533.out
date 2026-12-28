@@ -1,0 +1,52 @@
+== node 25a-hgpn015 2026-12-29T03:08:46+08:00 reasons 0x0000000000000001 repo 34643b08 dirty 0
+g++ (GCC) 11.5.0 20240719 (Red Hat 11.5.0-5)
+Build cuda_13.0.r13.0/compiler.36260728_0
+apply_vp: ok
+apply_yld ok
+1
+1
+== compile 03:08:54
+   prep rc=0 35 s
+   api rc=0 39 s
+   ext_B rc=0 18 s
+   ext_N rc=0 19 s
+   combine rc=0 62 s
+   paged rc=0 132 s
+   paged_split rc=0 133 s
+   pre_N rc=0 147 s
+   pre_B rc=0 150 s
+   packgqa rc=0 152 s
+   split rc=0 154 s
+== link 03:11:28
+   fa3_B.so rc=0
+   fa3_N.so rc=0
+total 1774
+drwx------  0 Dec 29 03:11 .
+drwx------  0 Dec 29 03:08 ..
+-rwx------208 Dec 29 03:11 fa3_B.so
+-rwx------656 Dec 29 03:11 fa3_N.so
+== check 03:11:29
+0:2048         S    bitwise same  alone      91 us (1.000x)  grid [[132, 1, 1]] ['persistent']  ok
+0:2048         B    bitwise same  alone      98 us (1.072x)  grid [[132, 1, 1]] ['persistent']  ok
+0:2048         N    bitwise same  alone      98 us (1.071x)  grid [[132, 1, 1]] ['persistent']  BAD (want single-tile grid 512)
+0:2048         M32  bitwise same  alone     116 us (1.275x)  grid [[100, 1, 1]] ['persistent']  ok
+0:4096         S    bitwise same  alone     255 us (1.000x)  grid [[132, 1, 1]] ['persistent']  ok
+0:4096         B    bitwise same  alone     254 us (0.999x)  grid [[132, 1, 1]] ['persistent']  ok
+0:4096         N    bitwise same  alone     254 us (1.000x)  grid [[132, 1, 1]] ['persistent']  BAD (want single-tile grid 1024)
+0:4096         M32  bitwise same  alone     310 us (1.218x)  grid [[100, 1, 1]] ['persistent']  ok
+4096:4096      S    bitwise same  alone     620 us (1.000x)  grid [[132, 1, 1]] ['persistent']  ok
+4096:4096      B    bitwise same  alone     620 us (1.001x)  grid [[132, 1, 1]] ['persistent']  ok
+4096:4096      N    bitwise same  alone     637 us (1.028x)  grid [[132, 1, 1]] ['persistent']  BAD (want single-tile grid 1024)
+4096:4096      M32  bitwise same  alone     840 us (1.355x)  grid [[100, 1, 1]] ['persistent']  ok
+mixed batch    S    bitwise same  alone     746 us (1.000x)  grid [[132, 1, 1]] ['persistent']  ok
+mixed batch    B    bitwise same  alone     761 us (1.020x)  grid [[132, 1, 1]] ['persistent']  ok
+mixed batch    N    bitwise same  alone     761 us (1.020x)  grid [[132, 1, 1]] ['persistent']  BAD (want single-tile grid 3072)
+mixed batch    M32  bitwise same  alone    1034 us (1.386x)  grid [[100, 1, 1]] ['persistent']  ok
+0:137          S    bitwise same  alone      51 us (1.000x)  grid [[132, 1, 1]] ['persistent']  ok
+0:137          B    bitwise same  alone      50 us (0.995x)  grid [[132, 1, 1]] ['persistent']  ok
+0:137          N    bitwise same  alone      51 us (1.009x)  grid [[132, 1, 1]] ['persistent']  BAD (want single-tile grid 64)
+0:137          M32  bitwise same  alone      51 us (1.007x)  grid [[100, 1, 1]] ['persistent']  ok
+CHECK FAIL
+03f10549924cad470763ffdeeaf45fbc  fa3_B.so
+3f4a15e3c74904235e2250cf2cc23f91  fa3_N.so
+== done 2026-12-29T03:11:38+08:00

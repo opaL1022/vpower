@@ -3,7 +3,9 @@ Active only with VP_FA3N_CTL=<file of 8 int32, shared mmap> and VP_FA3N_LIB=<dir
   0 S    installed sgl_kernel FA3        1 B  self-built stock copy (control for the build)
   2 N    VP_NP=1 build: one tile per CTA, so SMs are handed back after every tile and the high-priority decode stream gets them first
   3 M32  installed FA3 with sm_margin=32 (persistent grid of 100)
-ctl[1 + arm] counts the calls served by each arm. Prefill FA3 calls are eager in L3 (they sit between the pieces of the prefill graph), so the switch acts at once.
+  4 Q    per call: N while the scheduler's waiting queue is empty, else S (docs/fa3-switch-prereg.md; arms 4 and 5 added after job 1148567)
+  5 W    per call: N while no waiting request is older than VP_FA3N_WAIT_MS (default 300), else S
+ctl[1 + k] counts the calls served by build k = 0..3 (arms 4 and 5 count under 0 or 2); ctl[5] = 1 once the scheduler object has been found. Prefill FA3 calls are eager in L3 (they sit between the pieces of the prefill graph), so the switch acts at once.
 Calls with max_seqlen_q <= 1 (decode) and calls made while a graph is being captured always use the installed kernel."""
 import os, sys
 _PH41 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "pyhook41", "sitecustomize.py")
@@ -14,11 +16,24 @@ if os.environ.get("VP_FA3N_CTL") and os.environ.get("VP_FA3N_LIB"):
     import importlib.abc, importlib.machinery
 
     def _patch(mod):
-        import inspect, mmap, threading, types
+        import gc, inspect, mmap, threading, time, types
         import torch
         fd = os.open(os.environ["VP_FA3N_CTL"], os.O_RDWR); ctl = memoryview(mmap.mmap(fd, 32)).cast("i")
         orig = mod.flash_attn_with_kvcache; src = open(mod.__file__).read(); P = list(inspect.signature(orig).parameters); iq, im = P.index("max_seqlen_q"), P.index("sm_margin")
-        fns = [orig]; lock = threading.Lock()
+        fns = [orig]; lock = threading.Lock(); sch = []; wait_s = float(os.environ.get("VP_FA3N_WAIT_MS", "300")) / 1e3
+
+        def waiting():
+            if not sch:
+                sch.extend(o for o in gc.get_objects() if any(c.__name__ == "Scheduler" for c in type(o).__mro__) and isinstance(getattr(o, "waiting_queue", None), list)); ctl[5] = len(sch)
+                print(f"[vp_fa3n] scheduler objects found: {len(sch)}", file=sys.stderr, flush=True)
+            return list(sch[0].waiting_queue) if len(sch) == 1 else None
+
+        def choose(arm):
+            q = waiting()
+            if q is None: return 0
+            if arm == 4: return 0 if q else 2
+            now = time.perf_counter(); return 0 if any(now - (r.time_stats.wait_queue_entry_time or now) > wait_s for r in q) else 2
+
         for v, ns in (("B", "sgl_kernel_fb"), ("N", "sgl_kernel_fn")):
             torch.ops.load_library(os.path.join(os.environ["VP_FA3N_LIB"], f"fa3_{v}.so")); m = types.ModuleType("vp_fa3_" + v)
             exec(compile(src.replace("torch.ops.sgl_kernel.", f"torch.ops.{ns}."), m.__name__, "exec"), m.__dict__); fns.append(m.flash_attn_with_kvcache)
@@ -27,7 +42,8 @@ if os.environ.get("VP_FA3N_CTL") and os.environ.get("VP_FA3N_LIB"):
             mq = a[iq] if len(a) > iq else kw.get("max_seqlen_q")
             if mq is None or mq <= 1 or torch.cuda.is_current_stream_capturing(): return orig(*a, **kw)
             arm = ctl[0]
-            if not 0 <= arm <= 3: arm = 0
+            if arm in (4, 5): arm = choose(arm)
+            elif not 0 <= arm <= 3: arm = 0
             with lock: ctl[1 + arm] += 1
             if arm == 3:
                 if len(a) > im: a = a[:im] + (32,) + a[im + 1:]

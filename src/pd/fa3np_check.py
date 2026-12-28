@@ -37,6 +37,6 @@ def case(name, reqs):
         for x in (g[0] if g and g[0] else [0]): gn *= x
         ok = eq and sch == [want] and gn == (tiles if a == "N" else 132 - m); bad += not ok; out.append((a, st.median(T)))
         print(f"{name:14s} {a:4s} bitwise {'same' if eq else 'DIFFERENT'}  alone {st.median(T):7.0f} us ({st.median(T) / out[0][1]:.3f}x)  grid {g} {sch}  {'ok' if ok else 'BAD (want ' + want + ' grid ' + str(tiles if a == 'N' else 132 - m) + ')'}", flush=True)
-case("0:2048", [(0, 2048)]); case("0:4096", [(0, 4096)]); case("4096:4096", [(4096, 4096)]); case("mixed batch", [(4096, 4096), (0, 700), (1024, 2048)]); case("0:137", [(0, 137)])
+case("0:2048", [(0, 2048)]); case("0:4096", [(0, 4096)]); case("4096:4096", [(4096, 4096)]); case("mixed batch", [(4096, 4096), (0, 700), (1024, 2048)]); case("0:137", [(0, 137)]); case("0:8192", [(0, 8192)]); case("2 x 0:8192", [(0, 8192), (0, 8192)])
 print("CHECK FAIL" if bad else "CHECK OK")
 sys.exit(1 if bad else 0)

@@ -58,3 +58,4 @@
 ## 跑後補記（2026-12-29，以上內容未改）
 
 - job 1148567 已跑完：有效條件都符合。N 判「只是取捨」（TPOT −15.0%、TTFT +147.7%），M32 判「關閉」，機制成立。TTFT 的預測（差 3% 以內）錯了。詳見 `docs/experiment-ledger.md` 最後一節。
+- 更正：上面「L3 每個 chunk 是 4096，context 是 0 或 4096」是錯的，純 8192 負載不切塊，context 0。見 `docs/fa3-switch-prereg.md` 最後一節。

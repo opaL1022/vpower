@@ -1,0 +1,22 @@
+complete reps [0, 1, 2, 3, 4, 5, 6, 7], invalid blocks []
+| arm | within targets | x0.8 | x1.25 | only TTFT miss | only TPOT miss | both | TTFT p50 | TTFT p99 | TPOT p50 | TPOT p99 | ITL p99 | mean latency s |
+|--|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| S | 85.7% | 61.9% | 96.6% | 51 | 64 | 22 | 479 | 1694 | 19.18 | 30.92 | 38.64 | 5.60 |
+| Q | 86.5% | 64.2% | 95.7% | 103 | 20 | 7 | 554 | 1793 | 17.60 | 29.84 | 37.82 | 5.35 |
+| L4 | 85.8% | 62.2% | 96.2% | 50 | 63 | 23 | 478 | 1697 | 19.10 | 31.20 | 38.68 | 5.59 |
+per rep, %: S 97.5 80.0 97.5 94.2 72.5 92.5 90.8 60.8; Q 91.7 81.7 93.3 89.2 78.3 90.8 88.3 78.3; L4 97.5 80.8 97.5 94.2 71.7 93.3 90.8 60.8
+L4 rungs, share of contended windows per rep:
+   r0 (505 windows) pmoe 100%
+   r1 (492 windows) pmoe 100%
+   r2 (511 windows) pmoe 100%
+   r3 (506 windows) pmoe 100%
+   r4 (482 windows) pmoe 100%
+   r5 (499 windows) pmoe 100%
+   r6 (490 windows) pmoe 100%
+   r7 (469 windows) pmoe 100%
+Q: share of prefill FA3 calls on the yielding build 74%
+Q - S: per rep [-5.8, 1.7, -4.2, -5.0, 5.8, -1.7, -2.5, 17.5] mean +0.7 points, paired t 95% -5.8 .. +7.2, not worse in 3/8
+Q - L4: per rep [-5.8, 0.8, -4.2, -5.0, 6.7, -2.5, -2.5, 17.5] mean +0.6 points, paired t 95% -6.0 .. +7.2, not worse in 3/8
+L4 - S: per rep [0.0, 0.8, 0.0, 0.0, -0.8, 0.8, 0.0, 0.0] mean +0.1 points, paired t 95% -0.3 .. +0.6, not worse in 7/8
+VERDICT 1 (Q against S): NOT REPRODUCED
+VERDICT 2 (Q against L4): n/a (Q closed)

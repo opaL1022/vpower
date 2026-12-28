@@ -1,0 +1,43 @@
+   a93988ef02b4abc63554d153a178386c  fa3l4_an.py
+   9001e02dcba84bd01548064fdd26d06d  fa3-l4-prereg.md
+   2b8487c365197b4e5207187f9d0e0aa7  fa3np_load.py
+   8ddb67ec1955dd8ef271d7ff34bb5f1b  job.sh
+   487acef5eca3150de987e3841c05a9e1  pyhook41n.py
+   8fe6359d2feca9bd1779bb7f9a03ab05  pyhook45.py
+   1225447985aaa0e1dae773add46edd47  serve.sh
+== node 25a-hgpn035 2026-12-29T04:28:45+08:00 reasons 0x0000000000000001 repo 3c20e605 dirty 0 smoke 1 limit 330 s
+built in /home/<user>/vp/fa3l4/1148756/work/build
+== server l4 (L4) ok=1 after 149 s, 04:31:17
+   04:31:20 warm_L4      L4   ok 12/12   2.4 s  TTFT p50 1128.5  TPOT p50 13.2 ms  prefill FA3 calls [0, 0, 0, 0]  
+   solo ok 8/8  TTFT p50 123.8  TPOT p50 3.76 ms
+   04:32:04 r0_L4        L4   ok 120/120  33.0 s  TTFT p50 466.0  TPOT p50 19.3 ms  prefill FA3 calls [0, 0, 0, 0]  
+   rc=0
+      1 [vp_bwa] all graphs of SGLang (decode + whole-card prefill): 3.03 GiB
+      3 [vp_bwa] APIServerReqTimeStats: created_time propagated to the scheduler (TTFT basis = API-server arrival)
+      2 [vp_bwa] DecodeCudaGraphRunner.execute: completions timed
+      1 [vp_bwa] evidence cleared at the SLO load: 20 requests dropped
+      1 [vp_bwa] FlashAttentionBackend.forward_extend: layer pacing at the eager attention breaks (slot 0; nothing launched at infinity)
+      1 [vp_bwa] forward_batch_split_prefill: rung stream + completion timing
+      1 [vp_bwa] green contexts part 92 SM groups [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], pm@40 40 SM groups [0, 1, 2, 3, 4] (placement measured, p40 sides (2, 3), [])
+      4 [vp_bwa] installed (pyhook41 loaded from ~/vpower/src/pyhook45/ph41y.py)
+      1 [vp_bwa] ModelRunner.init_cuda_graphs: + one prefill graph per SM rung
+      1 [vp_bwa] pacer ready (~/vp/fa3l4/1148756/work/build/vp_pace.so)
+      1 [vp_bwa] pacing at layer, lead k 4, SM axis on; controller M2b (k 2.0, eps 0.0005, pmax_tech 400, pop_cap 4000), ladder ['Y1', 'Y2', 'Y4', 'pmoe', 'pm85', 'pm70', 'pm55', 'pm40', 'pm@40'] origin 3, fixed None
+      2 [vp_bwa] prefill graph capture stream: overridable per SM rung
+      1 [vp_bwa] prefill graph for part (92 SM): captured in 4.0 s, memory 4.38 GiB (after empty_cache 2.34 GiB), shapes 9, pool shared with whole-card graph: True ((0, 1))
+      1 [vp_bwa] prefill graph for pm@40 (40 SM): captured in 5.9 s, memory 4.39 GiB (after empty_cache 2.35 GiB), shapes 9, pool shared with whole-card graph: True ((0, 1))
+      1 [vp_bwa] reference table ~/vpower/src/pyhook43/tref.json: decode bs 1..127 (25), prefill ntok 256..16384 (14), mode fill
+      1 [vp_bwa] SLO from scoring targets: TPOT 28.2 ms, TTFT 1090 ms
+      2 [vp_bwa] TokenizerManager: API-server TTFT sent per request to the scheduler hook ('~/vp/fa3l4/1148756/tmp/vptt.sock')
+      1 [vp_bwa] TTFT channel bound ('~/vp/fa3l4/1148756/tmp/vptt.sock')
+== server stopped 04:32:11; tracebacks 0
+complete reps [0], invalid blocks []
+| arm | within targets | x0.8 | x1.25 | only TTFT miss | only TPOT miss | both | TTFT p50 | TTFT p99 | TPOT p50 | TPOT p99 | ITL p99 | mean latency s |
+|--|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| L4 | 97.5% | 69.2% | 100.0% | 3 | 0 | 0 | 470 | 1126 | 19.33 | 26.37 | 38.00 | 5.52 |
+per rep, %: L4 97.5
+L4 rungs, share of contended windows per rep:
+   r0 (509 windows) pmoe 100%
+tref log: 1 rows, last: {"t": 1589545.26198427, "nwin": 0, "n_est": 17, "n_upd": 0, "n_new": 1, "dec": {"1": 3.6002, "3": 4.896, "4": 4.8352, "7": 5.9865, "8": 5.8828, "15": 7.4291, "16": 7.3283, "23": 8.5922, "31": 9.2666, "32": 9.4215, "39": 9.8253, "47": 10.3615, "48": 10.2934, "55": 10.8765, "63": 11.5036, "64": 11.3256, "71": 12.4784, "79": 12.8013, "87": 13.1959, "95": 13.58, "96": 13.5065, "103": 15.1397, "111": 15.6069, "119": 15.924, "127": 16.3131}, "pre": {"6": 1.7557, "256": 0.2069, "512": 0.2617, "1024": 0.344, "2048": 0.5626, "3072": 0.8018, "4000": 1.0951, "4096": 0.9902, "6144": 1.4423, "8192": 1.8778, "10240": 2.3903, "12288": 2.8681, "14336": 3.3343, "16368": 3.841, "16384": 3.8448}}
+4.6M	/home/<user>/vp/fa3l4/1148756
+== done 2026-12-29T04:32:11+08:00 after 207 s

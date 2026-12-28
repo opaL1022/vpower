@@ -1,4 +1,4 @@
-"""fa3sw_an.py -- verdict of docs/fa3-switch-prereg.md. usage: python3 fa3sw_an.py OUTDIR      OUTDIR/rate4 (4 reps, judged) and OUTDIR/rate3 (2 reps, record only)"""
+"""fa3sw_an.py -- verdict of docs/fa3-switch-prereg.md. usage: python3 fa3sw_an.py OUTDIR      OUTDIR/rate4 (4 reps, judged) and OUTDIR/rate35 (2 reps at 3.5 req/s, record only)"""
 import glob, json, math, statistics as st, sys
 O = sys.argv[1]; A = ["S", "N", "Q", "W"]; T, P = 1090.0, 28.2
 def load(d):
@@ -22,7 +22,7 @@ def table(d):
         u = sum(x and not y for r in R for x, y in zip(att(D[r, a]), att(D[r, "S"]))); v = sum(y and not x for r in R for x, y in zip(att(D[r, a]), att(D[r, "S"]))); m = u + v
         p = min(1, 2 * sum(math.comb(m, k) for k in range(min(u, v) + 1)) / 2 ** m) if m else 1; print(f"   {a} against S, same requests: gained {u}, lost {v} (sign test p {p:.3f}; requests in one block are not independent)")
     return {a: st.mean(H[a]) for a in A}, H, R, bad
-r = table("rate4"); table("rate3"); print()
+r = table("rate4"); table("rate35"); print()
 if r is None: print("INVALID: no complete rep"); sys.exit(1)
 M, H, R, bad = r; best = max(M["S"], M["N"]); valid = len(R) >= 3 and not bad
 for a in ("Q", "W"):

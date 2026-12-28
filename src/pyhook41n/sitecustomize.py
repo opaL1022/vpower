@@ -16,17 +16,24 @@ if os.environ.get("VP_FA3N_CTL") and os.environ.get("VP_FA3N_LIB"):
     import importlib.abc, importlib.machinery
 
     def _patch(mod):
-        import gc, inspect, mmap, threading, time, types
+        import inspect, mmap, threading, time, types
         import torch
         fd = os.open(os.environ["VP_FA3N_CTL"], os.O_RDWR); ctl = memoryview(mmap.mmap(fd, 32)).cast("i")
         orig = mod.flash_attn_with_kvcache; src = open(mod.__file__).read(); P = list(inspect.signature(orig).parameters); iq, im = P.index("max_seqlen_q"), P.index("sm_margin")
-        fns = [orig]; lock = threading.Lock(); sch = []; wait_s = float(os.environ.get("VP_FA3N_WAIT_MS", "300")) / 1e3
+        fns = [orig]; lock = threading.Lock(); sch = []; hooked = []; wait_s = float(os.environ.get("VP_FA3N_WAIT_MS", "300")) / 1e3
 
         def waiting():
-            if not sch:
-                sch.extend(o for o in gc.get_objects() if any(c.__name__ == "Scheduler" for c in type(o).__mro__) and isinstance(getattr(o, "waiting_queue", None), list)); ctl[5] = len(sch)
-                print(f"[vp_fa3n] scheduler objects found: {len(sch)}", file=sys.stderr, flush=True)
-            return list(sch[0].waiting_queue) if len(sch) == 1 else None
+            # the scheduler is taken from its own loop: SGLang freezes the GC after warm-up, so gc.get_objects() no longer lists it (job 1148627)
+            if not sch and not hooked:
+                m = sys.modules.get("sglang.srt.managers.scheduler")
+                if m is None: return None
+                hooked.append(1); f = m.Scheduler.process_input_requests
+
+                def process_input_requests(self, *a, **kw):
+                    if not sch: sch.append(self); ctl[5] = 1; m.Scheduler.process_input_requests = f; print("[vp_fa3n] scheduler found", file=sys.stderr, flush=True)
+                    return f(self, *a, **kw)
+                m.Scheduler.process_input_requests = process_input_requests
+            return list(sch[0].waiting_queue) if sch else None
 
         def choose(arm):
             q = waiting()

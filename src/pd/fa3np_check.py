@@ -1,5 +1,5 @@
 """fa3np_check.py -- correctness and solo cost of the self-built prefill FA3 (jobs/fa3np_build.job.sh) against the installed sgl_kernel, in the L3 serving shape:
-Qwen3-30B-A3B attention (32 q / 4 kv heads, d 128, bf16), page_size 256, varlen q, causal, no pack_gqa, scheduler metadata computed once.
+Qwen3-30B-A3B attention (32 q / 4 kv heads, d 128, bf16), page_size 256, varlen q (so pack_gqa), causal, scheduler metadata computed once.
 usage: python3 fa3np_check.py LIBDIR      libs: fa3_B.so (stock source, ops in sgl_kernel_fb)  fa3_N.so (VP_NP=1 on the prefill unit, ops in sgl_kernel_fn)
 prints one line per case and arm: bitwise equality with the installed kernel, median time alone, grid and scheduler seen by the profiler. last line: CHECK OK | CHECK FAIL"""
 import collections, ctypes, json, os, random, statistics as st, sys, tempfile, types
@@ -25,7 +25,7 @@ def case(name, reqs):
     q = torch.randn(sum(n), 32, 128, device=dev, dtype=torch.bfloat16)
     md = meta(b, max(n), mp * P, 32, 4, 128, sl, cu_seqlens_q=cu, page_size=P, causal=True)
     kw = dict(cache_seqlens=sl, page_table=pt, cu_seqlens_q=cu, max_seqlen_q=max(n), softmax_scale=128 ** -0.5, causal=True, scheduler_metadata=md)
-    ref = F["S"][0](q, kc, vc, **kw); tiles = -(-max(n) // 128) * 32 * b; out = []
+    ref = F["S"][0](q, kc, vc, **kw); tiles = -(-max(n) * 8 // 128) * 4 * b; out = []
     for a, (f, m) in F.items():
         eq = all(torch.equal(f(q, kc, vc, sm_margin=m, **kw), ref) for _ in range(5)); T = []
         for _ in range(40):

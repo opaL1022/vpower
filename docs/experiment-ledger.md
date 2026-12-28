@@ -1259,6 +1259,8 @@ E2E／G it/s／平均 W：none 362、364、356／~354／~695；all（無人超�
    - bs32 的對照不乾淨：decode 的 up 只要 30 KB，C96 剩的 35 KB 放得下。這是設計時漏掉的。
 4. 和 970823「施壓者 CTA 減半，受害者變快但 J 下降」同方向。
 
+> [!superseded] 2026-12-29 更正（job 1147905，見下一節）：下面的 G2 段包含測試框架自己加的 `xm.copy_`，它會等 prefill 的 kernel 跑完，還會連帶拉長 DeepGEMM 的等待。拿掉 copy 後，MoE 是最大的單一項（35～45%），G2 段降到 22～28%。下表的 G2 佔比不能引用，數字保留供對照。
+
 ### 事後拆解（不在判準內）：decode 多花的時間在哪一段
 
 `smemfit_pairs.py`，C72，每個 decode 層比單跑多出的 µs：
@@ -1279,6 +1281,8 @@ E2E／G it/s／平均 W：none 362、364、356／~354／~695；all（無人超�
 
 ### 功耗
 
+> 2026-12-29 補充（job 1147905）：拿掉 copy 後，decode 層速率掉 27～48%，時脈掉 9～15%。「時脈不是主因」不變。
+
 - 一起跑時 `sw_power_cap` 幾乎一直是真，約 700 W。prefill 單跑就已經封頂。
 - 時脈中位數：decode 單跑 1,974／1,980 MHz（bs32／128），prefill 單跑 1,712／1,562 MHz（2048／8192），一起跑 1,600～1,752 MHz。
 - decode 的時脈掉 11～19%，層速率掉 35～70%。所以在這個 harness 裡，時脈不是 decode 損失的主因。`clocks.sm` 在有 tensor 工作時約高估 9%。
@@ -1291,5 +1295,62 @@ E2E／G it/s／平均 W：none 362、364、356／~354／~695；all（無人超�
 
 ### 下一步
 
+> 2026-12-29：第一點在沒有 copy 的情況下重驗，仍成立。第二點已查，見下一節。
+
 - 關閉「調 prefill MoE 的 smem／stages」這條線。重開條件：暫存器用量明顯變少、速度又不輸現行設定的 prefill MoE kernel。
 - 先查 G2 段是哪一個 kernel 在等、等什麼，再決定要不要改 decode 的 GEMM。
+
+## decode 的 G2 段是誰在等；拿掉測試框架的 copy 重驗 smemfit（2026-12-29；job 1147905）
+
+- **結論 1（登記判準：混合）。** G2 段多花的時間，copy 佔 43～50%，DeepGEMM 佔 42～51%，兩者都沒到 70%。
+- **結論 2：smemfit 的負結果成立。** 沒有 copy 時，C80b 在 3／4 格較差、C80c 在 4／4 格較差，C96 和現行設定打平，沒有一個設定較好。
+- **結論 3：上一節「多花的時間以 G2 段最多」主要是測試框架造成的，要更正。** 沒有 copy 時，MoE 是最大的單一項（35～45%），兩段 GEMM 合計 36～49%，attention 14～24%。
+- 檔案：判準 `docs/g2-split-prereg.md`（送出前 commit：`36c26a52`）；程式 `src/pd/g2split.py`、`g2split_an.py`、`jobs/g2split.job.sh`；跑完才寫的 `g2split_post.py`、`g2split_trace.py`；資料 `results/g2split/1147905/`（sqlite 不進 repo）。
+- 執行：hgpn020，COMPLETED，6:02，billing 2 ⇒ 約 1.0 SU；4 個 rep 都完整。所有設定、以及「輸出到另一塊記憶體」的寫法，輸出都和原寫法相同（相對誤差 0）。
+- 重現：1135025 的 4 格 T_v 是 0.534／0.645／0.298／0.415，這次 0.537／0.650／0.299／0.420（不同節點）。
+
+### 誰在等（C72；每個 decode 層比同變體單跑多出的 µs，4 rep 中位數）
+
+| 格 | 變體 | qkv 段 | attention | o_proj 量化 | o_proj DeepGEMM | copy | MoE | 合計 | T_v | T_l |
+|--|--|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| 2048 bs32 | 有 copy | 13 | 33 | 4 | 34 | 37 | 37 | 160 | 0.545 | 0.567 |
+| 2048 bs32 | 無 copy | 23 | 17 | 6 | 19 | — | 52 | 117 | 0.629 | 0.490 |
+| 2048 bs128 | 有 copy | 37 | 19 | 8 | 33 | 38 | 41 | 175 | 0.656 | 0.408 |
+| 2048 bs128 | 無 copy | 22 | 22 | 6 | 23 | — | 50 | 123 | 0.728 | 0.341 |
+| 8192 bs32 | 有 copy | 31 | 14 | 28 | 171 | 162 | 41 | 451 | 0.307 | 0.759 |
+| 8192 bs32 | 無 copy | 24 | 44 | 8 | 33 | — | 73 | 183 | 0.519 | 0.575 |
+| 8192 bs128 | 有 copy | 24 | 22 | 25 | 175 | 155 | 56 | 457 | 0.423 | 0.624 |
+| 8192 bs128 | 無 copy | 43 | 36 | 11 | 49 | — | 73 | 211 | 0.611 | 0.446 |
+
+1. **copy 是在等，不是在跑。【已證，現象】**
+   - nsys（8192 bs128，只有 0.12 s，含追蹤開銷）：copy 本身 2.6 µs，前面平均空等 215 µs，p90 770 µs。2048 bs128 是等 34 µs。
+   - 時間戳：copy 若在 prefill MoE 的 down kernel 執行中發出，幾乎都在該 kernel 結束的 20 µs 內才完成。
+   - 改用一般 kernel 做同樣的 copy，多花的時間只剩 3～10 µs。所以問題出在 `cudaMemcpyAsync` 這個 op，不是搬資料。
+   - 和 `pd/MEASURE.md`「copy engine」一致：同卡 memcpy 要用 SM，SM 被佔滿時不前進。【推論】它沒有吃到 decode stream 的優先權。
+2. **DeepGEMM 的長等待來自 prefill 的 FA3，不是 prefill MoE。【觀察】** T＝8192 有 copy 時，o_proj 的 DeepGEMM 若在 prefill 的 qkv 段發出，平均要 830 µs，接近整個 FA3 prefill（約 910 µs）。在 prefill MoE 期間發出只要 15～33 µs。
+   - FA3 prefill 每 SM 佔 163 KB、整段不讓位，DeepGEMM 要 99～211 KB，放不進去。
+   - 無 copy 時這種撞期仍會發生，單次平均一樣要 640～810 µs，只是次數變少。【推論】copy 把 decode 的節奏對齊到 prefill 的 kernel 邊界，撞期才變多。
+3. **登記的「灌水」判準是 2／4 格，沒過 3／4。** T＝8192 整層多花時間降到 40～47%，兩格都過；T＝2048 降到 68～79%，沒過。
+
+### smemfit 重判（沒有 copy）
+
+| 設定 | J 差：2048 bs32 | 2048 bs128 | 8192 bs32 | 8192 bs128 | 贏 duty 曲線 |
+|--|--:|--:|--:|--:|--:|
+| C96 | +0.001 | −0.004 | +0.002 | −0.005 | 0／4 |
+| C80b | −0.031 | −0.031 | −0.026 | −0.031 | 0／4 |
+| C80c | −0.042 | −0.036 | −0.049 | −0.043 | 0／4 |
+
+- C72 的 J 是 1.119／1.070／1.093／1.056，仍然只比輪流跑快 6～12%。
+- C80b 讓 decode 變快（2048 bs32：T_v 0.629 → 0.785），但 prefill 掉更多（T_l 0.490 → 0.298）。效果等同把 prefill 放慢，比直接用 duty pacing 差。
+- 差距比 1135025（−0.07～−0.16）小，因為那次 prefill MoE 變長會讓 copy 等更久。
+
+### 影響範圍
+
+- **T_v 受影響大，J 受影響小。** 8192 bs32 的 T_v 從 0.30 變 0.52，J 只從 1.06 變 1.09。等待的時間是讓給 prefill，不是憑空消失。
+- **`bwattr.py` 有同樣的 copy**（decode、prefill 都有），所以 `docs/bandwidth-attribution-and-direct-control.md` 裡 T＝8192 的 decode 損失絕對值很可能偏高。相對結論有沒有變，**沒有重驗**。
+- **serving 可能也會遇到。【推論，沒有量】** SGLang 的 decode 每一步在重播 graph 前，會用同卡 `copy_` 更新 `input_ids`、`positions` 等 buffer（`decode_cuda_graph_runner.py`）。若此時 prefill MoE 在跑，每步可能多等一次。`pd/MEASURE.md` 估的每步 1.0～1.4 ms 只算 kernel 執行時間，不含這種等待。
+
+### 下一步
+
+- 在 serving 量 decode 每步開頭的 copy 等多久。若明顯，改成一般 kernel 做 copy，不用動模型 kernel。
+- 決定 bwattr 的 T＝8192 要不要在沒有 copy 的情況下重驗。

@@ -1,0 +1,66 @@
+prefill alone T2048 us {'G1': 56, 'ATT': 78, 'G2': 94, 'sort': 16, 'up': 190, 'act': 30, 'down': 125, 'red': 24}
+prefill alone T8192 us {'G1': 165, 'ATT': 911, 'G2': 140, 'sort': 46, 'up': 634, 'act': 84, 'down': 381, 'red': 78}
+
+# decode Cf, prefill c: us per decode layer (median over reps); rows = decode op, columns = prefill kernel running at its start
+T2048 bs32 total 159 | by prefill kernel {'G1': '2 (1%)', 'ATT': '21 (13%)', 'G2': '27 (17%)', 'sort': '13 (8%)', 'up': '42 (26%)', 'act': '1 (1%)', 'down': '52 (33%)'}
+     q1   {'up': 1} sum 2
+     dg1  {'G1': 2, 'up': 6, 'down': 2} sum 11
+     att  {'ATT': 21, 'up': 6, 'down': 5} sum 33
+     q2   {'G2': 1, 'up': 1, 'down': 2} sum 4
+     dg2  {'G2': 24, 'up': 7, 'down': 3} sum 34
+     cp   {'up': 14, 'down': 23} sum 37
+     moe  {'sort': 13, 'up': 6, 'down': 18} sum 37
+T2048 bs128 total 174 | by prefill kernel {'G1': '22 (13%)', 'ATT': '5 (3%)', 'G2': '27 (15%)', 'sort': '13 (7%)', 'up': '47 (27%)', 'act': '2 (1%)', 'down': '59 (34%)'}
+     q1   {'up': 4, 'act': 1} sum 6
+     dg1  {'G1': 22, 'up': 8} sum 31
+     att  {'ATT': 5, 'up': 7, 'down': 6} sum 19
+     q2   {'G2': 3, 'up': 2, 'down': 2} sum 8
+     dg2  {'G2': 24, 'up': 7, 'down': 3} sum 33
+     cp   {'up': 13, 'down': 25} sum 38
+     moe  {'sort': 13, 'up': 6, 'down': 22} sum 40
+T8192 bs32 total 445 | by prefill kernel {'G1': '189 (42%)', 'ATT': '22 (5%)', 'G2': '18 (4%)', 'CP': '2 (1%)', 'sort': '9 (2%)', 'up': '115 (26%)', 'act': '15 (3%)', 'down': '74 (17%)', 'red': '2 (0%)'}
+     q1   {'G2': 13, 'up': 2, 'act': 1, 'down': 2} sum 19
+     dg1  {'G2': 5, 'up': 5, 'act': 1, 'down': 2} sum 13
+     att  {'CP': 2, 'up': 4, 'act': 2, 'down': 3} sum 12
+     q2   {'G1': 26} sum 28
+     dg2  {'G1': 163, 'up': 5, 'act': 1, 'down': 2} sum 171
+     cp   {'ATT': 11, 'up': 95, 'act': 2, 'down': 54} sum 163
+     moe  {'ATT': 10, 'sort': 9, 'up': 4, 'act': 7, 'down': 11} sum 40
+T8192 bs128 total 454 | by prefill kernel {'G1': '195 (43%)', 'ATT': '28 (6%)', 'G2': '9 (2%)', 'CP': '3 (1%)', 'sort': '10 (2%)', 'up': '116 (26%)', 'act': '16 (4%)', 'down': '75 (17%)', 'red': '1 (0%)'}
+     q1   {'G2': 5, 'up': 2, 'act': 1, 'down': 2} sum 10
+     dg1  {'G2': 5, 'up': 6, 'act': 1, 'down': 2} sum 13
+     att  {'G1': 4, 'CP': 3, 'up': 5, 'act': 3, 'down': 4} sum 19
+     q2   {'G1': 21, 'up': 2, 'down': 1} sum 25
+     dg2  {'G1': 168, 'up': 4, 'act': 1, 'down': 2} sum 175
+     cp   {'ATT': 8, 'up': 93, 'act': 2, 'down': 53} sum 156
+     moe  {'G1': 2, 'ATT': 19, 'sort': 10, 'up': 4, 'act': 7, 'down': 13} sum 55
+
+# decode N, prefill n: us per decode layer (median over reps); rows = decode op, columns = prefill kernel running at its start
+T2048 bs32 total 115 | by prefill kernel {'G1': '27 (24%)', 'ATT': '10 (9%)', 'G2': '11 (9%)', 'sort': '2 (2%)', 'up': '34 (30%)', 'act': '8 (7%)', 'down': '19 (16%)', 'red': '4 (4%)'}
+     q1   {'up': 1, 'down': 2} sum 4
+     dg1  {'G2': 10, 'up': 5, 'down': 3} sum 19
+     att  {'sort': 2, 'up': 7, 'down': 3, 'red': 3} sum 16
+     q2   {'G1': 3, 'up': 2, 'down': 1} sum 6
+     dg2  {'G1': 8, 'up': 8, 'down': 2} sum 19
+     moe  {'G1': 16, 'ATT': 10, 'up': 11, 'act': 7, 'down': 8} sum 51
+T2048 bs128 total 119 | by prefill kernel {'G1': '18 (15%)', 'ATT': '12 (10%)', 'G2': '12 (10%)', 'sort': '7 (6%)', 'up': '33 (27%)', 'act': '6 (5%)', 'down': '23 (20%)', 'red': '8 (7%)'}
+     q1   {'up': 3, 'down': 1} sum 5
+     dg1  {'G1': 7, 'G2': 1, 'up': 4, 'down': 2} sum 16
+     att  {'G1': 4, 'ATT': 2, 'up': 6, 'act': 2, 'down': 4} sum 20
+     q2   {'G2': 1, 'up': 2, 'down': 2} sum 6
+     dg2  {'G1': 6, 'G2': 9, 'up': 5, 'down': 2} sum 23
+     moe  {'ATT': 9, 'sort': 6, 'up': 12, 'act': 1, 'down': 11, 'red': 7} sum 48
+T8192 bs32 total 157 | by prefill kernel {'G1': '35 (22%)', 'ATT': '26 (17%)', 'G2': '11 (7%)', 'sort': '3 (2%)', 'up': '44 (28%)', 'act': '5 (3%)', 'down': '27 (17%)', 'red': '7 (4%)'}
+     q1   {'G1': 1, 'G2': 2, 'up': 2, 'down': 1} sum 7
+     dg1  {'G1': 4, 'G2': 2, 'up': 7, 'down': 3} sum 17
+     att  {'G1': 5, 'ATT': 23, 'up': 8, 'down': 5, 'red': 1} sum 44
+     q2   {'G1': 2, 'G2': 2, 'down': 1} sum 8
+     dg2  {'G1': 18, 'G2': 3, 'up': 9, 'down': 3} sum 33
+     moe  {'G1': 4, 'ATT': 3, 'G2': 2, 'sort': 2, 'up': 17, 'act': 3, 'down': 13, 'red': 4} sum 47
+T8192 bs128 total 198 | by prefill kernel {'G1': '77 (39%)', 'ATT': '8 (4%)', 'G2': '12 (6%)', 'sort': '3 (2%)', 'up': '52 (26%)', 'act': '6 (3%)', 'down': '32 (16%)', 'red': '7 (4%)'}
+     q1   {'G2': 4, 'up': 4, 'down': 2} sum 11
+     dg1  {'G1': 17, 'G2': 2, 'up': 9, 'down': 3} sum 32
+     att  {'G1': 10, 'ATT': 5, 'sort': 2, 'up': 7, 'act': 1, 'down': 7} sum 34
+     q2   {'G1': 4, 'up': 3, 'down': 2} sum 10
+     dg2  {'G1': 35, 'G2': 3, 'up': 8, 'down': 3} sum 49
+     moe  {'G1': 11, 'ATT': 3, 'G2': 2, 'sort': 1, 'up': 21, 'act': 3, 'down': 15, 'red': 5} sum 62
